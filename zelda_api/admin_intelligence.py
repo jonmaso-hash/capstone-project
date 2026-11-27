@@ -200,7 +200,8 @@ class DocumentChunkAdmin(admin.ModelAdmin):
     def is_key_insight_badge(self, obj):
         """Display key insight status."""
         if obj.is_key_insight:
-            return format_html('<span style="color: #ff6600;">★ Key</span>')
+            # Django 6 raises TypeError for format_html() without arguments.
+            return format_html('<span style="color: #ff6600;">{}</span>', '★ Key')
         return '—'
     is_key_insight_badge.short_description = 'Key Insight'
     
