@@ -5,6 +5,7 @@ from django.shortcuts import render, redirect, get_object_or_404
 from django.contrib.auth.decorators import login_required
 from django.urls import reverse
 from django.utils import timezone
+from django.views.decorators.http import require_POST
 from .models import Article, Comment
 from .forms import ArticleUploadForm
 from notifications.models import Notification
@@ -90,6 +91,9 @@ def add_comment(request, pk):
     return redirect('blog:blog_view')
 
 @login_required # Added to prevent anonymous user errors when liking
+# State-changing: POST only, so a link or <img> on another site can't
+# like, favorite or notify on a signed-in visitor's behalf (CSRF covers POST).
+@require_POST
 def like_article(request, pk):
     article = get_object_or_404(Article, pk=pk)
 
@@ -124,6 +128,9 @@ def article_detail(request, pk):
     return render(request, 'blog/article_detail.html', {'article': article})
 
 @login_required
+# State-changing: POST only, so a link or <img> on another site can't
+# like, favorite or notify on a signed-in visitor's behalf (CSRF covers POST).
+@require_POST
 def toggle_favorite(request, pk):
     article = get_object_or_404(Article, pk=pk)
     is_ajax = request.headers.get('X-Requested-With') == 'XMLHttpRequest'
@@ -155,6 +162,9 @@ def toggle_favorite(request, pk):
     return redirect('blog:article_detail', pk=pk)
 
 @login_required
+# State-changing: POST only, so a link or <img> on another site can't
+# like, favorite or notify on a signed-in visitor's behalf (CSRF covers POST).
+@require_POST
 def toggle_comment_like(request, pk):
     comment = get_object_or_404(Comment, pk=pk)
     is_ajax = request.headers.get('X-Requested-With') == 'XMLHttpRequest'

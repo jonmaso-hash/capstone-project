@@ -304,3 +304,63 @@ class ArticleImageStorageCleanupTests(TestCase):
             article.delete()
 
         self.assertFalse(storage.exists(path))
+
+
+@override_settings(MEDIA_ROOT=tempfile.mkdtemp(),
+                   PASSWORD_HASHERS=['django.contrib.auth.hashers.MD5PasswordHasher'])
+class StateChangingTogglesRequirePostTests(TestCase):
+    """
+    like_article, toggle_favorite and toggle_comment_like used to change state
+    on any method. A GET carries no CSRF check, so a link or <img> on another
+    site could make a signed-in visitor like or favorite an article -- and send
+    its author a notification in their name. They now answer GET with 405.
+    """
+
+    def setUp(self):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        self.author = User.objects.create_user('toggle_author', password='x')
+        self.article = Article.objects.create(author=self.author, title='T', body='b',
+                                              image=SimpleUploadedFile('a.gif', b'GIF89a', content_type='image/gif'))
+        self.comment = Comment.objects.create(article=self.article, author=self.author, body='c')
+        self.visitor = User.objects.create_user('toggle_visitor', password='x')
+        self.client.force_login(self.visitor)
+
+    def _state(self):
+        from notifications.models import Notification
+        return (self.article.likes.filter(pk=self.visitor.pk).exists(),
+                self.article.favorites.filter(pk=self.visitor.pk).exists(),
+                self.comment.likes.filter(pk=self.visitor.pk).exists(),
+                Notification.objects.filter(recipient=self.author).count())
+
+    def _urls(self):
+        return (reverse('blog:like_article', args=[self.article.pk]),
+                reverse('blog:toggle_favorite', args=[self.article.pk]),
+                reverse('blog:toggle_comment_like', args=[self.comment.pk]))
+
+    def test_a_get_changes_nothing(self):
+        for url in self._urls():
+            with self.subTest(url=url):
+                self.assertEqual(self.client.get(url).status_code, 405)
+        self.assertEqual(self._state(), (False, False, False, 0))
+
+    def test_a_post_still_toggles_and_notifies(self):
+        for url in self._urls():
+            self.assertIn(self.client.post(url, HTTP_X_REQUESTED_WITH='XMLHttpRequest').status_code, (200, 302))
+        self.assertEqual(self._state(), (True, True, True, 2))
+
+    def test_a_cross_site_post_without_a_token_is_refused(self):
+        from django.test import Client
+        csrf_client = Client(enforce_csrf_checks=True)
+        csrf_client.force_login(self.visitor)
+        for url in self._urls():
+            with self.subTest(url=url):
+                self.assertEqual(csrf_client.post(url).status_code, 403)
+        self.assertEqual(self._state(), (False, False, False, 0))
+
+    def test_signed_out_visitors_are_still_sent_to_sign_in(self):
+        self.client.logout()
+        for url in self._urls():
+            with self.subTest(url=url):
+                response = self.client.get(url)
+                self.assertEqual(response.status_code, 302)
+                self.assertIn('login', response.url)
