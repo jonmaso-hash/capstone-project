@@ -78,3 +78,47 @@ class AdminInsightEscapingTests(TestCase):
         content = response.content.decode()
         self.assertIn('&lt;img src=x onerror=alert(1)&gt;', content)
         self.assertNotIn(PAYLOAD, content)
+
+
+class KeyInsightBadgeTests(TestCase):
+    """
+    DocumentChunkAdmin lists is_key_insight_badge, which also called
+    format_html() with no arguments: once staff ticked "is key insight" on a
+    chunk, every chunk changelist page showing it returned 500 on Django 6.
+    """
+    def setUp(self):
+        _mock_embedding_generation(self)
+        from zelda_api.vector_models import DocumentChunk
+        owner = User.objects.create_user('chunk_owner', password='x')
+        document = DocumentSource.objects.create(uploaded_by=owner, filename='deck.pdf', source_entity='Co',
+                                                 document_type='pitch_deck', status='analyzed')
+        self.key = DocumentChunk.objects.create(document=document, chunk_index=0, raw_text='a', token_count=1,
+                                                is_key_insight=True)
+        DocumentChunk.objects.create(document=document, chunk_index=1, raw_text='b', token_count=1)
+
+    @mock.patch('accounts.staff_mfa.is_verified', return_value=True)
+    def test_the_chunk_changelist_renders_with_a_key_insight(self, _verified):
+        staff = User.objects.create_user('staff_chunks', password='x', is_staff=True, is_superuser=True)
+        self.client.force_login(staff)
+        response = self.client.get(reverse('admin:zelda_api_documentchunk_changelist'))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, '★ Key</span>', count=1)
+
+    def test_no_format_html_call_without_arguments_in_project_source(self):
+        import ast
+        from pathlib import Path
+        root = Path(__file__).resolve().parents[1]
+        offenders = []
+        for path in root.rglob('*.py'):
+            if {'venv', '.venv', 'node_modules', 'site-packages'} & set(path.parts):
+                continue
+            try:
+                tree = ast.parse(path.read_text(encoding='utf-8'))
+            except (SyntaxError, UnicodeDecodeError):
+                continue
+            for node in ast.walk(tree):
+                func = getattr(node, 'func', None)
+                name = getattr(func, 'id', None) or getattr(func, 'attr', None)
+                if isinstance(node, ast.Call) and name == 'format_html' and len(node.args) <= 1 and not node.keywords:
+                    offenders.append(f'{path.relative_to(root)}:{node.lineno}')
+        self.assertEqual(offenders, [], 'format_html() needs placeholders and arguments (Django 6 raises TypeError)')
