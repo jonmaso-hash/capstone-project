@@ -180,33 +180,40 @@ def user_search(request):
     if len(query) < 2:
         return JsonResponse({'results': []})
 
-    matches = User.objects.filter(
-        Q(username__icontains=query)
-        | Q(match_founder_profile__company_name__icontains=query)
-        | Q(match_investor_profile__company_name__icontains=query)
-        | Q(match_seller_profile__company_name__icontains=query)
-        | Q(match_buyer_profile__company_name__icontains=query)
-    ).filter(
-        is_staff=False, is_superuser=False, is_active=True,
-    ).exclude(id=request.user.id).distinct()[:8]
+    # Search is a discovery surface, so the picker follows the rule Zelda's
+    # username search uses (zelda_api.views._discoverable_accounts): a private,
+    # archived or DENIED role profile is not offered here, its company name is
+    # not matched, and an account holding only hidden roles is not listed.
+    # Before this, typing part of a private company's name returned the
+    # founder's username and company to any signed-in user.
+    from matchmaking.models import Application, BuyerApplication, InvestorApplication, SellerApplication
+    from zelda_api.views import _discoverable_accounts
+
+    roles = (
+        ('match_founder_profile', Application, 'Founder'),
+        ('match_investor_profile', InvestorApplication, 'Investor'),
+        ('match_seller_profile', SellerApplication, 'Seller'),
+        ('match_buyer_profile', BuyerApplication, 'Buyer'),
+    )
+    visible = {attr: model.objects.discoverable().exclude(review_status='DENIED') for attr, model, _label in roles}
+    name_match = Q(username__icontains=query)
+    for attr, profiles in visible.items():
+        name_match |= Q(**{f'{attr}__in': profiles.filter(company_name__icontains=query)})
+    matches = list(
+        _discoverable_accounts().filter(name_match).exclude(id=request.user.id).distinct()[:8]
+    )
+    shown = {
+        attr: dict(profiles.filter(user__in=matches).values_list('user_id', 'company_name'))
+        for attr, profiles in visible.items()
+    }
 
     results = []
     for user in matches:
-        if hasattr(user, 'match_founder_profile'):
-            display_name = user.match_founder_profile.company_name or user.username
-            role_label = 'Founder'
-        elif hasattr(user, 'match_investor_profile'):
-            display_name = user.match_investor_profile.company_name or user.username
-            role_label = 'Investor'
-        elif hasattr(user, 'match_seller_profile'):
-            display_name = user.match_seller_profile.company_name or user.username
-            role_label = 'Seller'
-        elif hasattr(user, 'match_buyer_profile'):
-            display_name = user.match_buyer_profile.company_name or user.username
-            role_label = 'Buyer'
-        else:
-            display_name = user.username
-            role_label = 'Member'
+        display_name, role_label = user.username, 'Member'
+        for attr, _model, label in roles:
+            if user.id in shown[attr]:
+                display_name, role_label = shown[attr][user.id] or user.username, label
+                break
 
         results.append({
             'id': user.id,
