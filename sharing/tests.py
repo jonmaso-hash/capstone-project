@@ -401,3 +401,63 @@ class UserSearchTests(TestCase):
         response = self.client.get(reverse('sharing:user_search'), {'q': 'findable'})
         self.assertEqual(response.status_code, 302)
         self.assertIn('/login', response.url)
+
+
+class UserSearchDiscoveryTests(TestCase):
+    """
+    The share picker is a discovery surface. It used to match and describe
+    every role profile, so typing part of a private, archived or DENIED
+    company's name returned that founder's username and company to any
+    signed-in user. It now follows the rule Zelda's username search uses
+    (zelda_api.views._discoverable_accounts).
+    """
+
+    def setUp(self):
+        _mock_embedding_generation(self)
+        self.client.force_login(User.objects.create_user('usd_searcher', password='x'))
+
+    def _founder(self, username, company, **extra):
+        user = User.objects.create_user(username, password='x')
+        Application.objects.create(user=user, company_name=company, founder_name='F', email=f'{username}@t.com',
+                                   description='test', sector='SaaS', stage='Seed', **extra)
+        return user
+
+    def _usernames(self, q):
+        response = self.client.get(reverse('sharing:user_search'), {'q': q})
+        self.assertEqual(response.status_code, 200)
+        return sorted(r['username'] for r in response.json()['results'])
+
+    def test_only_the_discoverable_founder_is_offered(self):
+        from django.utils import timezone
+        self._founder('usd_public', 'Qvx Public Co')
+        self._founder('usd_private', 'Qvx Private Co', is_private=True)
+        self._founder('usd_archived', 'Qvx Archived Co', archived_at=timezone.now())
+        self._founder('usd_denied', 'Qvx Denied Co', review_status='DENIED')
+        self._founder('usd_internal', 'Qvx Internal Co', is_internal_profile=True)
+        self.assertEqual(self._usernames('Qvx'), ['usd_public'])
+
+    def test_a_hidden_founder_is_not_found_by_username_either(self):
+        self._founder('usd_hidden_by_name', 'Hidden Name Co', is_private=True)
+        self.assertEqual(self._usernames('usd_hidden_by_name'), [])
+
+    def test_a_hidden_role_is_neither_matched_nor_described(self):
+        # Discoverable as an investor, private as a founder: listed for the
+        # investor role only, and the private company name finds nothing.
+        user = self._founder('usd_two_roles', 'Secret Founder Co', is_private=True)
+        InvestorApplication.objects.create(user=user, full_name='I', company_name='Open Capital', email='o@t.com',
+                                           investment_focus='SaaS', investment_stage='Seed')
+        self.assertEqual(self._usernames('Secret Founder'), [])
+        result = self.client.get(reverse('sharing:user_search'), {'q': 'usd_two_roles'}).json()['results']
+        self.assertEqual([(r['display_name'], r['role_label']) for r in result], [('Open Capital', 'Investor')])
+
+    def test_a_member_without_a_role_is_still_offered(self):
+        User.objects.create_user('usd_plain_member', password='x')
+        result = self.client.get(reverse('sharing:user_search'), {'q': 'usd_plain_member'}).json()['results']
+        self.assertEqual([(r['username'], r['role_label']) for r in result], [('usd_plain_member', 'Member')])
+
+    def test_a_founder_who_goes_private_drops_out(self):
+        user = self._founder('usd_goes_private', 'Going Dark Co')
+        self.assertEqual(self._usernames('Going Dark'), ['usd_goes_private'])
+        user.match_founder_profile.is_private = True
+        user.match_founder_profile.save(update_fields=['is_private'])
+        self.assertEqual(self._usernames('Going Dark'), [])

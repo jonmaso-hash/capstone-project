@@ -79,6 +79,19 @@ class JobDetailView(DetailView):
     template_name = 'jobs/job_detail.html'
     context_object_name = 'job'
 
+    def get_queryset(self):
+        # A deactivated listing (taken down by staff or its poster) is gone for
+        # everyone else, as it already is in the list and in shared links.
+        # The poster and staff can still open it.
+        qs = JobListing.objects.all()
+        user = self.request.user
+        if user.is_authenticated and user.is_staff:
+            return qs
+        visible = models.Q(is_active=True)
+        if user.is_authenticated:
+            visible |= models.Q(poster=user)
+        return qs.filter(visible)
+
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         # Skip the poster viewing their own listing — matches the pattern used
@@ -106,6 +119,9 @@ class JobCreateView(LoginRequiredMixin, CreateView):
 class JobApplyView(LoginRequiredMixin, View):
     def post(self, request, pk):
         job = get_object_or_404(JobListing, pk=pk, is_active=True)
+        if job.is_expired:
+            messages.error(request, "This listing has closed and is no longer accepting applications.")
+            return redirect('jobs:detail', pk=pk)
         resume = request.FILES.get('resume_attachment')
         problem = _resume_problem(resume) if resume else None
         if problem:
