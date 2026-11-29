@@ -1586,18 +1586,44 @@ def confirm_analyze_founder_profile(request, founder_username):
         if not has_usable_text(raw_text):
             return JsonResponse({'status': 'error', 'message': UNREADABLE_DOCUMENT_MESSAGE}, status=422)
 
-        doc = DocumentSource.objects.create(
-            uploaded_by=founder_user,
-            filename=application.pitch_deck.name,
-            source_entity=application.company_name or founder_user.username,
-            document_type='pitch_deck',
-            raw_text_preview=strip_page_markers(raw_text)[:1000],
-            raw_text_full=raw_text,
-            total_pages=page_count,
-            status='ingested',
-        )
+        # The checks above ran before the slow extraction, so a second confirm
+        # (another investor, or this one double-submitting) could have passed
+        # them too. Re-check and charge under row locks: the founder's row so
+        # only one analysis is created per deck, the investor's row so two
+        # confirms can't both spend the last credit. Locked rows only, no
+        # select_related (Postgres refuses FOR UPDATE on a nullable join).
+        from django.db import transaction
         from .models import AnalysisCreditCharge
-        AnalysisCreditCharge.objects.create(document=doc, user=request.user, job_type='memo')
+        with transaction.atomic():
+            type(application).objects.select_for_update().filter(pk=application.pk).first()
+            get_user_model().objects.select_for_update().filter(pk=request.user.pk).first()
+
+            existing = _usable_pitch_deck_document(founder_user)
+            if existing:
+                return JsonResponse({
+                    'status': 'ready',
+                    'document_id': existing.id,
+                    'filename': existing.filename,
+                    'company': application.company_name or founder_user.username,
+                    'has_memo': hasattr(existing, 'memo'),
+                })
+            if not has_credits_for(request.user, 'memo'):
+                return JsonResponse({
+                    'status': 'error',
+                    'message': upgrade_message(request.user),
+                }, status=402)
+
+            doc = DocumentSource.objects.create(
+                uploaded_by=founder_user,
+                filename=application.pitch_deck.name,
+                source_entity=application.company_name or founder_user.username,
+                document_type='pitch_deck',
+                raw_text_preview=strip_page_markers(raw_text)[:1000],
+                raw_text_full=raw_text,
+                total_pages=page_count,
+                status='ingested',
+            )
+            AnalysisCreditCharge.objects.create(document=doc, user=request.user, job_type='memo')
 
         process_document_pipeline.delay(doc.id, raw_text)
 
