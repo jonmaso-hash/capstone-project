@@ -137,3 +137,70 @@ class JobShareButtonTests(TestCase):
     def test_share_button_hidden_for_anonymous_visitor(self):
         response = self.client.get(reverse('jobs:detail', args=[self.job.pk]))
         self.assertNotContains(response, "openContentShare('JOB'")
+
+
+@override_settings(PASSWORD_HASHERS=['django.contrib.auth.hashers.MD5PasswordHasher'])
+class ClosedListingAccessTests(TestCase):
+    """A deactivated listing is gone for everyone but its poster and staff, and a
+    listing that is deactivated or expired takes no applications (same rule as
+    the job list and shared links)."""
+
+    def setUp(self):
+        from datetime import timedelta
+        from django.utils import timezone
+        self._media = tempfile.TemporaryDirectory()
+        self.addCleanup(self._media.cleanup)
+        media = override_settings(MEDIA_ROOT=self._media.name)
+        media.enable()
+        self.addCleanup(media.disable)
+        self.poster = User.objects.create_user('closed_poster', password='x')
+        self.other = User.objects.create_user('closed_other', password='x')
+        self.staff = User.objects.create_user('closed_staff', password='x', is_staff=True)
+        self.inactive = JobListing.objects.create(
+            poster=self.poster, company_name='Co', title='Taken down', description='d', is_active=False,
+        )
+        self.expired = JobListing.objects.create(
+            poster=self.poster, company_name='Co', title='Closed', description='d',
+            expires_at=timezone.now() - timedelta(days=1),
+        )
+        self.open = JobListing.objects.create(poster=self.poster, company_name='Co', title='Open', description='d')
+
+    def _detail(self, job):
+        return self.client.get(reverse('jobs:detail', args=[job.pk]))
+
+    def _apply(self, job):
+        resume = SimpleUploadedFile('cv.pdf', b'%PDF-1.4 test', content_type='application/pdf')
+        return self.client.post(reverse('jobs:apply', args=[job.pk]),
+                                {'cover_letter': 'hi', 'resume_attachment': resume})
+
+    def test_inactive_listing_is_not_found_for_anonymous_and_other_users(self):
+        self.assertEqual(self._detail(self.inactive).status_code, 404)
+        self.client.force_login(self.other)
+        self.assertEqual(self._detail(self.inactive).status_code, 404)
+
+    def test_inactive_listing_stays_visible_to_poster_and_staff(self):
+        for user in (self.poster, self.staff):
+            self.client.force_login(user)
+            response = self._detail(self.inactive)
+            self.assertEqual(response.status_code, 200)
+            self.assertNotContains(response, reverse('jobs:apply', args=[self.inactive.pk]))
+
+    def test_open_listing_still_visible_and_applicable(self):
+        self.assertEqual(self._detail(self.open).status_code, 200)
+        self.client.force_login(self.other)
+        self.assertContains(self._detail(self.open), reverse('jobs:apply', args=[self.open.pk]))
+        self._apply(self.open)
+        self.assertTrue(JobApplication.objects.filter(job=self.open, applicant=self.other).exists())
+
+    def test_expired_listing_refuses_applications(self):
+        self.client.force_login(self.other)
+        response = self._apply(self.expired)
+        self.assertRedirects(response, reverse('jobs:detail', args=[self.expired.pk]))
+        self.assertFalse(JobApplication.objects.filter(job=self.expired).exists())
+
+    def test_expired_listing_hides_the_apply_form(self):
+        self.client.force_login(self.other)
+        response = self._detail(self.expired)
+        self.assertEqual(response.status_code, 200)
+        self.assertNotContains(response, reverse('jobs:apply', args=[self.expired.pk]))
+        self.assertContains(response, 'no longer accepting applications')

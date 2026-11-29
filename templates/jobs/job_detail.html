@@ -53,6 +53,8 @@
                 <button class="btn btn-secondary rounded-pill px-4" disabled>
                     <i class="bi bi-check-circle me-1"></i> Application Submitted
                 </button>
+                {% elif job.is_expired or not job.is_active %}
+                <p class="text-muted mb-0">This listing has closed and is no longer accepting applications.</p>
                 {% else %}
                 <form method="post" action="{% url 'jobs:apply' job.pk %}" enctype="multipart/form-data">
                     {% csrf_token %}
