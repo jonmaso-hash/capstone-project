@@ -1,0 +1,22 @@
+<section class="card border-0 shadow-sm rounded-4 mb-4" id="current-membership-access" aria-labelledby="access-heading">
+    <div class="card-body p-4">
+        <h3 class="h5 fw-bold" id="access-heading">Your current access</h3>
+        <p>{{ membership.role|title }} tools: <strong>{% if membership.is_premium %}Premium{% else %}Free{% endif %}</strong>.{% if membership.firm %} Firm seat: {{ membership.firm.firm.name }}.{% endif %}</p>
+        {% if subscription.is_active and not membership.is_premium %}<p class="small">Your subscription is active, but Premium tool access is not enabled on your profile. <a href="{% url 'pages:contact' %}">Contact support about your access</a>.</p>{% endif %}
+        <ul class="small">{% for benefit in membership.benefits %}<li>{{ benefit }}</li>{% endfor %}</ul>
+        {% if membership.staff %}
+        <p class="small">Staff AI-analysis access is exempt from the ordinary allowances.</p>
+        {% else %}
+        <p><strong>{{ membership.ai_remaining }} of {{ membership.ai_limit }} AI analyses remaining</strong> in the rolling {{ membership.ai_window_days }}-day window; <strong>{{ membership.weekly_remaining }} of {{ membership.weekly_limit }}</strong> remaining in the rolling {{ membership.weekly_days }}-day window.</p>
+        <p class="small text-muted">Both limits apply. Usage leaves each total as it becomes older than that window, independently of your subscription renewal date. Standalone valuation access has its own allowance; purchased Truth Delta credits have a separate wallet balance.</p>
+        {% endif %}
+        {% if membership.truth_delta_credits != None %}<p>Purchased Truth Delta credits: <strong>{{ membership.truth_delta_credits }}</strong>. These report credits are separate from your AI-analysis allowance.</p>{% endif %}
+        {% if membership.storage_mb %}<p class="small">Data Room storage limit: {{ membership.storage_mb }} MB.</p>{% endif %}
+        {% if membership.highlight %}
+        <p class="small">Highlight: {% if membership.highlight.active %}active until {{ membership.highlight.ends_at|date:"M j, Y H:i T" }}.{% elif membership.highlight.available %}available to activate from your dashboard.{% else %}next available {{ membership.highlight.available_at|date:"M j, Y H:i T" }}.{% endif %}</p>
+        {% endif %}
+        <div class="d-flex flex-wrap gap-2 mb-3">{% for link in membership.links %}<a class="btn btn-sm btn-outline-primary" href="{{ link.url }}">{{ link.label }}</a>{% endfor %}</div>
+        {% include 'billing/valuation_access.html' with valuation_access=membership.valuation %}
+        {% if membership.role == 'founder' %}<p class="small mb-0">Your own-company IC Memo view assembles existing analyzed evidence. Premium unlocks its full view; it does not generate a new paid report. A new Zelda IC Memo bought in the intelligence catalog is a separate analysis and purchase. Sharing and access controls still apply.</p>{% endif %}
+    </div>
+</section>

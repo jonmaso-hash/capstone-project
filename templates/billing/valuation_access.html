@@ -1,0 +1,21 @@
+<section class="border rounded-3 p-3 mb-3" aria-label="Valuation access">
+    {% if valuation_access.staff %}
+    <p class="mb-2">Staff full-valuation access is enabled; ordinary plan allowances do not apply.</p>
+    {% elif valuation_access.is_plan_premium %}
+    <p class="mb-2"><strong>{{ valuation_access.remaining }} of {{ valuation_access.limit }} full valuation requests remaining</strong> in your rolling {{ valuation_access.window_days }}-day allowance.</p>
+    {% if valuation_access.tier == 'preview' %}<p class="mb-2">This one will be a free preview, unlockable afterward through a separate purchase.</p>{% endif %}
+    <p class="small text-muted mb-2">Full-access valuation requests created in the last {{ valuation_access.window_days }} days count, including separately paid ones. Failed requests do not count. Availability returns as requests leave this rolling window; it is not a calendar-month or invoice-date reset.</p>
+    <p class="small mb-2">The allowance applies to new requests. Changing plan does not automatically unlock a saved preview.</p>
+    {% else %}
+    <p class="mb-2">Every upload gets a free preview. Your current access has no included full-valuation allowance.</p>
+    {% if valuation_access.role == 'founder' or valuation_access.role == 'seller' %}
+    <p class="mb-2">Founder and Seller Premium do not include a full-valuation allowance.</p>
+    {% elif valuation_access.can_upgrade %}
+    <p class="mb-2">You can <a href="{% url 'billing:billing_page' %}">upgrade to Premium</a> for the Investor/Buyer full-valuation allowance.</p>
+    {% endif %}
+    {% endif %}
+    <p class="small mb-2">Unlocking the full version of a free valuation preview is a separate purchase; the price is shown at Stripe Checkout before you pay. It unlocks that saved report, not a new generation.</p>
+    {% if valuation_access.catalog_valuation %}
+    <p class="small mb-0">Business valuation report from Zelda — ${{ valuation_access.catalog_valuation.price }}, one-time purchase through the intelligence catalog. This creates a new report from selected evidence and is different from unlocking an existing preview. Neither purchase is included with Founder/Seller Premium.</p>
+    {% endif %}
+</section>

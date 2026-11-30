@@ -71,6 +71,7 @@ def pricing_page(request):
     from matchmaking.models import Firm
     from .disclosures import CANCEL_INSTRUCTIONS
     from .zelda_catalog import catalog, diligence_catalog
+    from .benefits import public_benefits
 
     return render(request, 'billing/pricing.html', {
         **subscription_prices(),
@@ -78,11 +79,13 @@ def pricing_page(request):
         'cancel_instructions': CANCEL_INSTRUCTIONS,
         'founder_seller_reports': catalog(),
         'investor_buyer_reports': diligence_catalog(),
+        'plan_benefits': public_benefits(),
     })
 
 
 @login_required
 def billing_page(request):
+    from .benefits import current_membership
     from zelda_api.quotas import (
         FREE_CREDITS, PREMIUM_CREDITS,
         VALUATION_INVESTOR_BUYER_MONTHLY_LIMIT, VALUATION_FIRM_MONTHLY_LIMIT,
@@ -96,9 +99,11 @@ def billing_page(request):
 
     firm_membership = getattr(request.user, 'firm_membership', None)
     stripe_configured = bool(settings.STRIPE_SECRET_KEY and price_id)
+    membership = current_membership(request.user)
     return render(request, 'billing/billing.html', {
         **subscription_prices(),
         'subscription': subscription,
+        'membership': membership,
         'plan': plan,
         # Stated once in billing/disclosures.py so the sentence on the card, the
         # one beside the checkbox, and the one stored with the consent match.

@@ -1678,9 +1678,11 @@ def valuation_request_view(request):
     will render in full (and how much of a plan's monthly allowance is
     left) or as a free preview.
     """
-    from .quotas import valuation_tier_status
+    from billing.benefits import valuation_access
+    access = valuation_access(request.user)
     return render(request, 'zelda_valuation_request.html', {
-        'tier_status': valuation_tier_status(request.user),
+        'tier_status': access,
+        'valuation_access': access,
     })
 
 
@@ -1707,15 +1709,15 @@ def valuation_report_view(request, document_id):
 def valuation_history_view(request):
     """
     A permanent library of every business valuation the user has generated
-    — purchased-per-report and included-with-a-plan reports side by side,
-    each labeled with how it was paid for and which numbered run it is for
+    — with recorded purchases distinguished from unrecorded acquisition,
+    each labeled with the known acquisition and which numbered run it is for
     that company (a re-upload for the same business is a new version, not
     a silent overwrite — nothing in the pipeline dedupes uploads).
     """
     from .models import ValuationPurchase
     from matchmaking.models import _normalize_company_string
-    from billing.models import Subscription
-    from billing.views import _get_role_and_price
+    from billing.models import ZeldaOrder
+    from billing.zelda_catalog import PRODUCTS
 
     documents = list(
         DocumentSource.objects.filter(
@@ -1730,14 +1732,13 @@ def valuation_history_view(request):
         )
     }
 
-    has_firm = getattr(request.user, 'firm_membership', None) is not None
-    plan, _ = _get_role_and_price(request.user)
-    if has_firm:
-        included_label = "Included with your Firm plan"
-    elif plan:
-        included_label = f"Included with {Subscription.Plan(plan).label}"
-    else:
-        included_label = "Included with your plan"
+    paid_orders = {}
+    for order in ZeldaOrder.objects.filter(
+            user=request.user, valuation_document__in=documents, paid_at__isnull=False,
+            status__in=('paid', 'processing', 'ready', 'failed'),
+        ).order_by('paid_at', 'id'):
+        if 'valuation' in order.reports:
+            paid_orders.setdefault(order.valuation_document_id, order)
 
     from .valuation_trend import compute_valuation_trend
 
@@ -1748,14 +1749,20 @@ def valuation_history_view(request):
         company_key = _normalize_company_string(document.source_entity)
         version_counts[company_key] = version_counts.get(company_key, 0) + 1
         purchase = purchases_by_document_id.get(document.id)
+        paid_order = paid_orders.get(document.id)
         if purchase:
             # The amount is on the Stripe receipt. quotas' unlock prices are not
             # verified against the live price ids, so none is restated here.
             provenance_label = "Purchased"
+        elif paid_order:
+            product_name = PRODUCTS.get(paid_order.product, ('Zelda report order',))[0]
+            provenance_label = f"Purchased via {product_name}"
         elif document.valuation_tier == 'preview':
             provenance_label = "Free preview — not yet unlocked"
         else:
-            provenance_label = included_label
+            # Full access is saved, but no generation-time plan/acquisition
+            # snapshot exists. Current membership cannot prove historical payment.
+            provenance_label = "Full report — original acquisition not recorded"
 
         # Trend vs. the previous FULL-tier version of the same company —
         # documents arrive in chronological order here, so the dict just
@@ -1778,6 +1785,7 @@ def valuation_history_view(request):
             'document': document,
             'version': version_counts[company_key],
             'purchase': purchase,
+            'paid_order': paid_order,
             'provenance_label': provenance_label,
             'trend': trend,
             'previous_full_version': previous_full_version,

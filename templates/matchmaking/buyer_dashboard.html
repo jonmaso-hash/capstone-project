@@ -56,6 +56,7 @@
                 <p class="mb-0 opacity-75">Acquisition budget: <strong class="text-white">{{ buyer.budget_min|money_display:buyer.reporting_currency }} &ndash; {{ buyer.budget_max|money_display:buyer.reporting_currency }}</strong></p>
             </div>
             <div class="d-flex flex-column align-items-md-end gap-2">
+                <a href="{% url 'zelda_api:valuation_request' %}" class="btn btn-light btn-sm rounded-pill px-3">Business valuations</a>
                 <div class="bg-white bg-opacity-10 p-3 rounded-3 border border-white border-opacity-15 text-md-end">
                     <small class="d-block opacity-75 text-uppercase fw-bold small mb-1" style="font-size: 10px; letter-spacing: 1px;">Discovery</small>
                     <span class="fs-4 fw-bold">Recommended for you</span>

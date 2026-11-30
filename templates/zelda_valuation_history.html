@@ -40,6 +40,7 @@
                                     {{ report.provenance_label }}
                                 {% endif %}
                             </p>
+                            {% if report.paid_order %}<p class="small mb-2"><a href="{% url 'billing:zelda_order' report.paid_order.pk %}">View purchase details</a></p>{% endif %}
                             {% if report.trend %}
                             <p class="small mb-1">
                                 {% if report.trend.direction == 'up' %}
