@@ -36,7 +36,11 @@ PRODUCTS = {
     'complete_bundle': (
         'Zelda Complete Intelligence Bundle',
         4999,
-        'All five individual Zelda reports for one company and evidence set, saved together in your Library.',
+        'All five individual Zelda reports, plus an exclusive free match reassessment for your own company profile. '
+        'Review a separate evidence-backed comparison and choose whether to apply it to your private alignment view. '
+        'Supporting evidence may improve alignment; no increase, introduction, investment or acquisition is guaranteed. '
+        f'The five reports cost ${sum(report[1] for report in REPORTS.values()) / 100:.2f} individually; '
+        'this bundle adds the reassessment benefit rather than a report-price saving.',
     ),
     'three_pack': (
         'Zelda 3-Report Pack',

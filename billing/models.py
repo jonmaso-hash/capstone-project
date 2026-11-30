@@ -29,6 +29,38 @@ class ZeldaOrder(models.Model):
         ordering = ['-created_at']
 
 
+class BundleReassessment(models.Model):
+    """Private, versioned comparison; never a payment-based public score boost."""
+
+    order = models.ForeignKey(ZeldaOrder, on_delete=models.CASCADE, related_name='reassessments')
+    founder = models.ForeignKey('matchmaking.Application', null=True, blank=True, on_delete=models.CASCADE)
+    investor = models.ForeignKey('matchmaking.InvestorApplication', null=True, blank=True, on_delete=models.CASCADE)
+    seller = models.ForeignKey('matchmaking.SellerApplication', null=True, blank=True, on_delete=models.CASCADE)
+    buyer = models.ForeignKey('matchmaking.BuyerApplication', null=True, blank=True, on_delete=models.CASCADE)
+    status = models.CharField(max_length=12, default='queued', choices=[
+        ('queued', 'Preparing preview'), ('preview', 'Ready to review'),
+        ('applied', 'Applied'), ('kept', 'Kept original'), ('failed', 'Could not prepare'),
+    ])
+    generation = models.UUIDField(default=uuid.uuid4)
+    input_fingerprint = models.CharField(max_length=64, blank=True)
+    snapshot = models.JSONField(default=dict, blank=True)
+    history = models.JSONField(default=list, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    applied_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=(
+                    models.Q(founder__isnull=False, investor__isnull=False, seller__isnull=True, buyer__isnull=True)
+                    | models.Q(founder__isnull=True, investor__isnull=True, seller__isnull=False, buyer__isnull=False)
+                ), name='bundle_reassessment_one_pair'),
+            models.UniqueConstraint(fields=['order', 'founder', 'investor'], name='bundle_reassessment_venture_pair'),
+            models.UniqueConstraint(fields=['order', 'seller', 'buyer'], name='bundle_reassessment_deal_pair'),
+        ]
+
+
 class TruthDeltaCreditWallet(models.Model):
     """Reusable Truth Delta credits purchased by investors/buyers."""
 

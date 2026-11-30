@@ -252,6 +252,7 @@
                         <h5 class="fw-bold text-dark mb-0">{{ match.buyer.company_name|default:"Private Acquirer" }}</h5>
                         <span class="badge bg-warning text-dark small">{{ match.band }}</span>
                     </div>
+                    {% if match.reassessment %}<p class="small"><a href="{% url 'billing:bundle_reassessment_detail' match.reassessment.order_id match.reassessment.pk %}">Your applied evidence update · review original alignment and limitations</a></p>{% endif %}
                     <p class="text-muted small line-clamp-3 mb-3">{{ match.buyer.acquisition_thesis|default:"No stated thesis." }}</p>
                     <div class="mt-auto">
                         {% if match.connection_status == 'CLOSED' %}

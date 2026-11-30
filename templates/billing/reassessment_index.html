@@ -1,0 +1,35 @@
+{% extends 'base.html' %}
+{% block content %}
+<article class="container py-4" style="max-width: 850px;">
+    <a href="{% url 'billing:zelda_order' order.id %}">← Your Complete Bundle</a>
+    <h1 class="h2 mt-3">Your included match reassessment</h1>
+    <p>{{ order.source_document.source_entity }} · No additional payment</p>
+    <p>Your Truth Delta report and this reassessment are separate documents. Review the findings before deciding whether to update your private alignment with a selected counterparty.</p>
+    <a class="btn btn-outline-primary mb-3" href="{% url 'billing:zelda_report' order.id 'truth_delta' %}">Open original Truth Delta report</a>
+    {% if subject %}
+        <h2 class="h5">Choose an investor or buyer to compare</h2>
+        {% if counterparties %}
+        <form method="post" action="{% url 'billing:bundle_reassessment_create' order.id %}" class="card p-3">
+            {% csrf_token %}
+            <label for="counterparty" class="form-label">Counterparty</label>
+            <select id="counterparty" name="counterparty" class="form-select mb-3" required>
+                <option value="">Choose a counterparty</option>
+                {% for profile in counterparties %}<option value="{{ profile.pk }}">{{ profile.company_name }}</option>{% endfor %}
+            </select>
+            <div class="form-check mb-3">
+                <input id="confirm-subject" name="confirm_subject" value="yes" type="checkbox" class="form-check-input" required>
+                <label for="confirm-subject" class="form-check-label">I confirm this evidence describes my company, {{ subject.company_name }}. This confirmation does not verify representation authority.</label>
+            </div>
+            <button class="btn btn-primary" type="submit">Prepare free reassessment preview</button>
+            <p class="small text-muted mt-2 mb-0">Uses saved report findings and a local comparison. No new report, paid API call, credit charge or automatic score update.</p>
+        </form>
+        {% else %}<p>No eligible counterparties are currently available. Your purchased reports remain available.</p>{% endif %}
+    {% else %}
+        <p class="alert alert-info">This report company does not match your own Founder or Seller profile. Reassessment cannot attach another company's evidence to your profile. All five purchased reports remain available.</p>
+    {% endif %}
+    {% if previews %}<h2 class="h5 mt-4">Saved reassessments</h2><ul>
+        {% for preview in previews %}<li><a href="{% url 'billing:bundle_reassessment_detail' order.id preview.pk %}">{% if preview.investor_id %}{{ preview.investor.company_name }}{% else %}{{ preview.buyer.company_name }}{% endif %} — {{ preview.get_status_display }}</a></li>{% endfor %}
+    </ul>{% endif %}
+    <p class="small mt-4">Alignment is not an investment recommendation or a prediction of an introduction, investment or acquisition. Payment itself adds no evidence. Missing evidence leaves alignment unchanged; contradictory findings remain visible.</p>
+</article>
+{% endblock %}

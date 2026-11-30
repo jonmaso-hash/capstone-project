@@ -1,10 +1,16 @@
 from django.urls import path
 from . import views
 from . import zelda_views
+from . import reassessment_views
 
 app_name = 'billing'
 
 urlpatterns = [
+    path('zelda/orders/<uuid:order_id>/reassessment/', reassessment_views.index, name='bundle_reassessment'),
+    path('zelda/orders/<uuid:order_id>/reassessment/prepare/', reassessment_views.create, name='bundle_reassessment_create'),
+    path('zelda/orders/<uuid:order_id>/reassessment/<int:pk>/', reassessment_views.detail, name='bundle_reassessment_detail'),
+    path('zelda/orders/<uuid:order_id>/reassessment/<int:pk>/truth-delta/', reassessment_views.original_report, name='bundle_reassessment_original'),
+    path('zelda/orders/<uuid:order_id>/reassessment/<int:pk>/decision/', reassessment_views.decide, name='bundle_reassessment_decide'),
     path('zelda/catalog/', zelda_views.product_catalog, name='zelda_catalog'),
     path('zelda/search/', zelda_views.external_search, name='zelda_external_search'),
     path('zelda/intake/', zelda_views.product_intake, name='zelda_intake'),

@@ -8,6 +8,28 @@ logger = logging.getLogger(__name__)
 
 
 @shared_task(soft_time_limit=90, time_limit=120)
+def prepare_bundle_reassessment(reassessment_id, generation):
+    """Local comparison of saved findings, not another paid report run."""
+    from .models import BundleReassessment
+    from .reassessment import prepare
+    from zelda_api.principal import Principal, ORIGIN_TASK
+    record = BundleReassessment.objects.select_related(
+        'order__user', 'order__source_document', 'order__analysis_document',
+        'founder__user', 'investor__user', 'seller__user', 'buyer__user',
+    ).filter(pk=reassessment_id, generation=generation, status='queued').first()
+    if not record:
+        return
+    try:
+        digest, snapshot = prepare(record, Principal.for_user(record.order.user, ORIGIN_TASK, 'bundle reassessment'))
+        BundleReassessment.objects.filter(pk=record.pk, generation=generation, status='queued').update(
+            input_fingerprint=digest, snapshot=snapshot, status='preview', updated_at=timezone.now())
+    except Exception:
+        logger.exception('Could not prepare bundle reassessment %s', reassessment_id)
+        BundleReassessment.objects.filter(pk=record.pk, generation=generation, status='queued').update(
+            status='failed', updated_at=timezone.now())
+
+
+@shared_task(soft_time_limit=90, time_limit=120)
 def fulfill_zelda_order(order_id):
     from .fulfillment import clone_source, notify, reconcile_order
     from zelda_api.principal import Principal, ORIGIN_TASK
