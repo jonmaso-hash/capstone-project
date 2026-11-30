@@ -223,13 +223,14 @@ class BundleReassessmentTests(TestCase):
 
     def test_old_semantics_wrong_claim_and_failed_verification_never_boost(self):
         claim, report = self.claim()
-        for change in ('old', 'wrong_claim', 'failed'):
+        for change in ('old', 'wrong_claim', 'failed', 'analysis_failed'):
             with self.subTest(change=change):
                 report.engine_version = 'td.1' if change == 'old' else TRUTH_DELTA_SEMANTICS
                 report.details['comparison'][0]['claim_id'] = claim.pk + 999 if change == 'wrong_claim' else claim.pk
                 report.save()
                 self.document.verification_failed_at = timezone.now() if change == 'failed' else None
-                self.document.save(update_fields=['verification_failed_at'])
+                self.document.status = 'error' if change == 'analysis_failed' else 'analyzed'
+                self.document.save(update_fields=['verification_failed_at', 'status'])
                 data = self.ready()
                 self.assertEqual(data['original'], data['proposed'])
                 self.assertFalse(data['used'])

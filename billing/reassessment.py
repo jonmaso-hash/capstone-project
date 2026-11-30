@@ -112,6 +112,8 @@ def fingerprint(record, principal):
         'subject': model_to_dict(subject), 'counterparty': model_to_dict(counterparty),
         'source': hashlib.sha256(record.order.source_document.raw_text_full.encode()).hexdigest(),
         'analysis': hashlib.sha256(document.raw_text_full.encode()).hexdigest(),
+        'source_document_id': record.order.source_document_id,
+        'analysis_document_id': document.pk, 'analysis_status': document.status,
         'verification_state': document.verification_state,
         'report': model_to_dict(report) if report else None,
         'claims': list(document.claimed_datapoints.order_by('pk').values()),
@@ -128,6 +130,7 @@ def evidence_for(record, principal):
     context = GroundedContext.build(principal, record.order.analysis_document)
     report = TruthDeltaReport.objects.filter(document=record.order.analysis_document).order_by('-created_at', '-id').first()
     current = bool(report and report.engine_version == TRUTH_DELTA_SEMANTICS
+                   and record.order.analysis_document.status == 'analyzed'
                    and record.order.analysis_document.verification_state == record.order.analysis_document.COMPLETE)
     chain = report.grounding_chain() if current else {}
     evidence = []
