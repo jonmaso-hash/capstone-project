@@ -19,6 +19,14 @@
         <h2 class="h5 fw-bold">{{ product.name }}</h2>
         <p class="small text-muted">{{ product.description }}</p>
         <p class="h3 fw-bold mb-0">${{ product.price }} <span class="small fw-normal text-muted">USD</span></p>
+        {% if product.key == 'complete_bundle' %}
+        <div class="border rounded p-3 mt-3 small">
+            <strong>Exclusive bundle benefit: free match reassessment</strong>
+            <p class="mb-1">After your reports finish, review the original Truth Delta report and a separate reassessment document. Then choose Apply update or Keep current alignment. Both can be printed or downloaded.</p>
+            <p class="mb-1">Reassessment compares your own company profile with a discoverable investor or buyer. The report company name must match your profile. Research about another company still includes all five reports, but cannot update your company's alignment.</p>
+            <p class="mb-0">Missing evidence adds no boost. Contradictions remain visible. Updates affect your private comparison; private report findings are not published to counterparties. Individual reports and the 3-Report Pack do not include this benefit.</p>
+        </div>
+        {% endif %}
         {% if user.match_investor_profile or user.match_buyer_profile %}
         <div class="mt-3">
             <span class="badge bg-dark rounded-pill">

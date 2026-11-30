@@ -1,0 +1,57 @@
+{% extends download|yesno:'billing/report_export_base.html,base.html' %}
+{% block content %}
+<article class="container py-4 saved-report" style="max-width: 900px;">
+    {% if not download %}<nav class="report-actions"><a href="{% url 'billing:bundle_reassessment' order.id %}">← Your included reassessments</a></nav>{% endif %}
+    <h1 class="h2 mt-3">Match reassessment</h1>
+    <p>{{ order.source_document.source_entity }} · {{ record.created_at|date:'M j, Y H:i T' }} · Reassessment {{ record.pk }}</p>
+    {% if data %}<p>Evidence: {{ data.evidence_filename }} · Analysis document {{ data.report_id }}{% if data.truth_delta_report_id %} · Truth Delta version {{ data.truth_delta_report_id }}{% endif %}</p>{% endif %}
+    <p>Complete Bundle benefit · Private to the purchaser · {{ record.get_status_display }}</p>
+    {% if stale %}<p class="alert alert-warning">Evidence or profiles changed. This saved comparison is historical and is no longer used for alignment. Prepare a fresh preview before applying an update.</p>{% endif %}
+    {% if record.status == 'queued' %}
+        <p role="status">Your free preview is being prepared. Nothing has been applied.</p>
+        <a class="btn btn-outline-primary" href="{% url 'billing:bundle_reassessment_detail' order.id record.pk %}">Check preview again</a>
+    {% elif record.status == 'failed' %}
+        <p role="status">The preview could not finish. Your original alignment and purchased reports are unchanged. Return to the reassessment page to try again at no extra charge.</p>
+    {% else %}
+        <h2 class="h5">{{ data.company }} ↔ {{ data.counterparty }}</h2>
+        <table class="table"><thead><tr><th>Original profile alignment</th><th>Proposed evidence-backed alignment</th></tr></thead>
+            <tbody><tr><td>{{ original_band }}</td><td>{{ proposed_band }}</td></tr></tbody></table>
+        {% if improved %}<p>Supporting evidence strengthens this comparison. The alignment band may stay the same while ordering improves within that band.</p>
+        {% else %}<p>No alignment increase is supported. Missing, unavailable or irrelevant evidence adds no boost. Your original alignment is preserved.</p>{% endif %}
+        <h2 class="h5">Original profile criteria</h2>
+        <ul>{% for signal in data.original_signals %}<li>{{ signal.name }}: {{ signal.detail }}</li>{% endfor %}</ul>
+        <h2 class="h5 mt-4">Evidence reviewed</h2>
+        {% for item in data.evidence %}
+        <section class="card p-3 mb-3">
+            <h3 class="h6">{{ item.ref }} · {{ item.category|title }} — {% if item.status == 'VERIFIED' %}Supported{% elif item.status == 'CONTRADICTED' %}Contradicted{% elif item.status == 'SELF_REPORTED' %}Self-reported{% else %}Not established{% endif %}</h3>
+            <p>{{ item.statement }}{% if item.page %} · Document page {{ item.page }}{% endif %}</p>
+            {% if item.contains_conflict %}<p><strong>A conflicting comparison is recorded. No evidence boost is proposed.</strong></p>{% endif %}
+            {% if item.ref in data.used %}<p><strong>Used in this proposed alignment update.</strong></p>{% else %}<p>No increase attributed to this finding.</p>{% endif %}
+            {% if item.reason_label %}<p>Limitation: {{ item.reason_label }}</p>{% endif %}
+            <ul>{% for source in item.sources %}<li>{{ source.name|default:'Source not recorded' }}: {{ source.value }} {{ source.currency }} · {{ source.period|default:'Period not stated' }} · {{ source.role }}{% if source.agrees == False %} · Disagrees{% endif %}</li>{% empty %}<li>No qualifying external observation recorded.</li>{% endfor %}</ul>
+        </section>
+        {% empty %}<p>No checkable claims were recorded. This is not a finding that the company is false or that its claims are true.</p>{% endfor %}
+        <h2 class="h5">Missing evidence and limitations</h2>
+        <ul>{% for gap in data.gaps %}<li>{{ gap }}</li>{% empty %}<li>No additional coverage gap was recorded. This does not establish that all company claims were checked.</li>{% endfor %}</ul>
+        <p>Findings retain their recorded periods; historical evidence is not a statement of current performance. A contradiction prevents an evidence boost and remains visible. This optional positive comparison preserves the original alignment rather than replacing it with a complete adverse-risk score.</p>
+        <p>Only relevant externally supported claims can contribute. More reports, payment, company size and report completeness do not themselves improve a match. A semantic relation is not independent corroboration of sector or stage.</p>
+        <p>No introduction, investment, acquisition or transaction outcome is promised. This report is informational and is not investment advice, an audit or an appraisal.</p>
+        {% if not download %}
+        <div class="report-actions d-flex flex-wrap gap-2 my-3">
+            <a class="btn btn-outline-secondary" href="?download=1">Download reassessment (HTML)</a>
+            <button class="btn btn-outline-secondary" type="button" id="print-saved-report">Print / Save as PDF</button>
+            <a class="btn btn-outline-primary" href="{% url 'billing:bundle_reassessment_original' order.id record.pk %}">Open original Truth Delta report</a>
+        </div>
+        {% if not stale %}
+        <form class="report-actions border rounded p-3" method="post" action="{% url 'billing:bundle_reassessment_decide' order.id record.pk %}">
+            {% csrf_token %}<input type="hidden" name="fingerprint" value="{{ record.input_fingerprint }}">
+            <p>Use these findings to update your private alignment view? Counterparties will not receive your private report.</p>
+            <button class="btn btn-primary" name="decision" value="apply" type="submit">Apply update</button>
+            <button class="btn btn-outline-secondary" name="decision" value="keep" type="submit">Keep current alignment</button>
+        </form>
+        {% endif %}
+        {% endif %}
+    {% endif %}
+</article>
+{% if not download %}{% include 'billing/report_print_assets.html' %}{% endif %}
+{% endblock %}

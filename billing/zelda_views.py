@@ -581,7 +581,10 @@ def order_status(request, order_id):
         response['Cache-Control'] = 'no-store'
         response['Retry-After'] = '5'
         return response
-    response = JsonResponse({'status': order.status, **payment_details, 'reports': [
+    response = JsonResponse({'status': order.status, **payment_details,
+        'reassessment_url': reverse('billing:bundle_reassessment', args=[order.pk])
+            if order.product == 'complete_bundle' and order.status == 'ready' and order.paid_at else None,
+        'reports': [
         {'name': REPORTS[key][0], 'url': reverse('billing:zelda_report', args=[order.id, key])}
         for key in order.reports] if order.status == 'ready' else []})
     response['Cache-Control'] = 'no-store'
@@ -622,7 +625,14 @@ def purchased_report(request, order_id, report_key):
     if report_key not in order.reports:
         raise Http404()
     from zelda_api.principal import Principal
-    return render(request, 'billing/zelda_report.html', {
+    printable_bundle_report = order.product == 'complete_bundle' and report_key == 'truth_delta'
+    download = printable_bundle_report and request.GET.get('download') == '1'
+    response = render(request, 'billing/zelda_report.html', {
         'order': order, 'report_name': REPORTS[report_key][0],
         'sections': report_sections(order, report_key, Principal.from_request(request, 'purchased Zelda report')),
+        'printable_bundle_report': printable_bundle_report, 'download': download,
     })
+    response['Cache-Control'] = 'private, no-store'
+    if download:
+        response['Content-Disposition'] = f'attachment; filename="zelda-truth-delta-{order.pk}.html"'
+    return response

@@ -1004,14 +1004,17 @@ def founder_dashboard(request):
         investors = investors.filter(location__icontains=filter_location)
 
     for investor in investors:
-        # Same evaluation as the investor side sees for this pairing --
-        # the contract is symmetric, so the two dashboards can no longer
-        # disagree about how well the same founder and investor fit.
+        # Original alignment uses the shared contract. A labeled, explicitly
+        # approved report overlay is private to this purchaser's dashboard.
         result = evaluate_venture_match(application, investor)
+        from billing.reassessment import private_alignment
+        from zelda_api.principal import Principal
+        result, reassessment = private_alignment(Principal.from_request(request, 'founder private alignment'), application, investor, result)
 
         if result.band > Band.UNRANKED:
             match_results.append({
                 'investor': investor,
+                'reassessment': reassessment,
                 'match': result,
                 'band': result.band.label,
                 'already_requested': investor.id in connection_status_map,
@@ -1107,10 +1110,14 @@ def seller_dashboard(request):
 
     for buyer in buyers:
         result = evaluate_deal_match(seller_profile, buyer)
+        from billing.reassessment import private_alignment
+        from zelda_api.principal import Principal
+        result, reassessment = private_alignment(Principal.from_request(request, 'seller private alignment'), seller_profile, buyer, result)
 
         if result.band > Band.UNRANKED:
             match_results.append({
                 'buyer': buyer,
+                'reassessment': reassessment,
                 'match': result,
                 'band': result.band.label,
                 'already_requested': buyer.id in connection_status_map,

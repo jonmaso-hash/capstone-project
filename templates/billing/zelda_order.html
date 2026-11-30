@@ -6,6 +6,13 @@
     <div class="card rounded-4 p-4">
         <p id="order-state" role="status">Loading your purchase status…</p>
         <div id="order-reports" class="d-grid gap-2"></div>
+        {% if order.product == 'complete_bundle' %}
+        <div class="border-top mt-3 pt-3">
+            <h2 class="h5">Included: free match reassessment</h2>
+            <a id="order-reassessment" class="btn btn-outline-primary" href="{% url 'billing:bundle_reassessment' order.id %}" {% if order.status != 'ready' or not order.paid_at %}hidden{% endif %}>Review match reassessment</a>
+            <p class="small mb-0">Available when your reports are ready. Nothing is applied automatically.</p>
+        </div>
+        {% endif %}
         <button id="order-refresh" class="btn btn-outline-secondary mt-3" hidden>Check status again</button>
         <button id="order-retry" class="btn btn-outline-primary mt-3" hidden>Retry without another payment</button>
         {% if order.status == 'awaiting_payment' or order.status == 'canceled' %}
@@ -60,6 +67,8 @@
             }
             state.className = ['paid','processing','ready'].includes(data.status) ? 'text-success' : ['failed','canceled'].includes(data.status) ? 'text-danger' : '';
             reports.replaceChildren();
+            const reassessment = document.getElementById('order-reassessment');
+            if (reassessment) reassessment.hidden = !data.reassessment_url;
             (data.reports || []).forEach(report => { const link=document.createElement('a');link.className='btn btn-outline-primary';link.href=report.url;link.textContent=report.name;reports.append(link); });
             retry.hidden = data.status !== 'failed';
             if (['awaiting_payment','paid','processing'].includes(data.status)) {

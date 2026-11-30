@@ -301,6 +301,7 @@
                         <h5 class="fw-bold text-dark mb-0">{{ match.investor.company_name|default:"Private Venture Partner" }}</h5>
                         <span class="badge bg-success text-white small">{{ match.band }}</span>
                     </div>
+                    {% if match.reassessment %}<p class="small"><a href="{% url 'billing:bundle_reassessment_detail' match.reassessment.order_id match.reassessment.pk %}">Your applied evidence update · review original alignment and limitations</a></p>{% endif %}
                     <p class="text-muted small line-clamp-3 mb-3">{{ match.investor.investment_focus|default:"No stated focus." }}</p>
                     <div class="mt-auto">
                         {% if match.connection_status == 'FUNDED' %}

@@ -1,12 +1,21 @@
-{% extends 'base.html' %}
+{% extends download|yesno:'billing/report_export_base.html,base.html' %}
 {% block content %}
-<article class="container py-5" style="max-width: 900px;">
-    <a href="{% url 'billing:zelda_order' order.id %}" class="small">← Your purchased reports</a>
+<article class="container py-5 saved-report" style="max-width: 900px;">
+    {% if not download %}<a href="{% url 'billing:zelda_order' order.id %}" class="small report-actions">← Your purchased reports</a>{% endif %}
     <h1 class="h2 mt-3">{{ report_name }}</h1>
     <p class="text-muted">{{ order.source_document.source_entity }} · Generated {{ order.finished_at|date:"M j, Y" }}</p>
     <p class="small text-muted">Based on the selected evidence set. A report does not establish representation authority and is not investment advice, an audit, or an appraisal.</p>
+    {% if printable_bundle_report %}<p class="small">Order {{ order.pk }} · Evidence: {{ evidence_filename|default:order.source_document.filename }}{% if source_version %} · Truth Delta version {{ source_version }}{% endif %}</p>{% endif %}
+    {% if printable_bundle_report and not download %}
+    <div class="report-actions d-flex flex-wrap gap-2 mb-3">
+        <button type="button" class="btn btn-outline-secondary" id="print-saved-report">Print / Save as PDF</button>
+        <a class="btn btn-outline-secondary" href="?download=1">Download Truth Delta report (HTML)</a>
+        <a class="btn btn-outline-primary" href="{% url 'billing:bundle_reassessment' order.id %}">Review included reassessment</a>
+    </div>
+    {% endif %}
     {% for section in sections %}
     <section class="card rounded-4 p-4 mb-3"><h2 class="h5">{{ section.title }}</h2><div>{{ section.text|linebreaks }}</div></section>
     {% endfor %}
 </article>
+{% if printable_bundle_report and not download %}{% include 'billing/report_print_assets.html' %}{% endif %}
 {% endblock %}
