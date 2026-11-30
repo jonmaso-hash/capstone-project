@@ -62,8 +62,8 @@
     </nav>
     {% endif %}
 
-    {% if has_analytics_paywall and not is_premium_insights %}
-    <!-- Free tier: three basic numbers, everything else locked -->
+    {% if has_analytics_paywall and not is_premium_insights and not investor_application and not buyer_application %}
+    <!-- Founder/Seller interest insights only; other roles use their own analytics below. -->
     <div class="card shadow-sm border-0 p-4 mb-4">
         <h6 class="fw-bold text-uppercase small text-muted mb-3">Profile Views</h6>
         <div class="row g-3">

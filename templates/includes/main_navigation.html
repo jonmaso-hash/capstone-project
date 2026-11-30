@@ -58,12 +58,10 @@
             <li><h6 class="dropdown-header">Zelda Intelligence</h6></li>
             {% if user.match_founder_profile %}
             <li><button class="dropdown-item" type="button" data-bs-toggle="offcanvas" data-bs-target="#aiAgentSidebar" aria-controls="aiAgentSidebar" data-zelda-product="truth_delta"><i class="bi bi-shield-check me-2" aria-hidden="true"></i>Truth Delta Report</button></li>
-            {% elif user.match_investor_profile %}
-            <li><button class="dropdown-item" type="button" data-bs-toggle="offcanvas" data-bs-target="#aiAgentSidebar" aria-controls="aiAgentSidebar" data-zelda-product="complete_bundle"><i class="bi bi-stack me-2" aria-hidden="true"></i>Zelda Complete Intelligence Bundle</button></li>
+            {% elif user.match_investor_profile or user.match_buyer_profile %}
+            <li><button class="dropdown-item" type="button" data-bs-toggle="offcanvas" data-bs-target="#aiAgentSidebar" aria-controls="aiAgentSidebar" data-zelda-product="truth_delta_diligence"><i class="bi bi-shield-check me-2" aria-hidden="true"></i>Truth Delta Report</button></li>
             {% elif user.match_seller_profile %}
             <li><button class="dropdown-item" type="button" data-bs-toggle="offcanvas" data-bs-target="#aiAgentSidebar" aria-controls="aiAgentSidebar" data-zelda-product="valuation"><i class="bi bi-graph-up-arrow me-2" aria-hidden="true"></i>Business Valuation</button></li>
-            {% elif user.match_buyer_profile %}
-            <li><button class="dropdown-item" type="button" data-bs-toggle="offcanvas" data-bs-target="#aiAgentSidebar" aria-controls="aiAgentSidebar" data-zelda-product="entity"><i class="bi bi-building-check me-2" aria-hidden="true"></i>Entity Integrity Report</button></li>
             {% else %}
             <li><button class="dropdown-item" type="button" data-bs-toggle="offcanvas" data-bs-target="#aiAgentSidebar" aria-controls="aiAgentSidebar" data-zelda-product="truth_delta"><i class="bi bi-shield-check me-2" aria-hidden="true"></i>Truth Delta Report</button></li>
             <li><button class="dropdown-item" type="button" data-bs-toggle="offcanvas" data-bs-target="#aiAgentSidebar" aria-controls="aiAgentSidebar" data-zelda-product="complete_bundle"><i class="bi bi-stack me-2" aria-hidden="true"></i>Zelda Complete Intelligence Bundle</button></li>
