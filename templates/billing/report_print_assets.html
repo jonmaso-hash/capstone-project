@@ -1,10 +1,2 @@
-<style nonce="{{ csp_nonce }}">
-@media print {
-    header, footer, nav, .report-actions, #aiAgentSidebar, #ai-agent-toggle, #zelda-unread-badge, #zelda-notification-preview { display: none !important; }
-    body, .container { background: white !important; color: black !important; max-width: none !important; padding: 0 !important; margin: 0 !important; }
-    .saved-report h1, .saved-report h2, .saved-report h3 { break-after: avoid; }
-    .saved-report .card { border: 0; box-shadow: none; }
-    .saved-report p, .saved-report td, .saved-report li { overflow-wrap: anywhere; }
-}
-</style>
+{% include 'billing/report_print_styles.html' %}
 <script nonce="{{ csp_nonce }}">document.getElementById('print-saved-report')?.addEventListener('click', function () { window.print(); });</script>

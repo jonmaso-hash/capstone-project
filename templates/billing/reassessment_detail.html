@@ -1,4 +1,5 @@
 {% extends download|yesno:'billing/report_export_base.html,base.html' %}
+{% load report_presentation %}
 {% block content %}
 <article class="container py-4 saved-report" style="max-width: 900px;">
     {% if not download %}<nav class="report-actions"><a href="{% url 'billing:bundle_reassessment' order.id %}">← Your included reassessments</a></nav>{% endif %}
@@ -23,16 +24,17 @@
         <h2 class="h5 mt-4">Evidence reviewed</h2>
         {% for item in data.evidence %}
         <section class="card p-3 mb-3">
-            <h3 class="h6">{{ item.ref }} · {{ item.category|title }} — {% if item.status == 'VERIFIED' %}Supported{% elif item.status == 'CONTRADICTED' %}Contradicted{% elif item.status == 'SELF_REPORTED' %}Self-reported{% else %}Not established{% endif %}</h3>
+            <h3 class="h6">{{ item.ref }} · {{ item.category|evidence_category }} — {% if item.status == 'VERIFIED' %}Supported{% elif item.status == 'CONTRADICTED' %}Contradicted{% elif item.status == 'SELF_REPORTED' %}Self-reported{% else %}Not established{% endif %}</h3>
             <p>{{ item.statement }}{% if item.page %} · Document page {{ item.page }}{% endif %}</p>
             {% if item.contains_conflict %}<p><strong>A conflicting comparison is recorded. No evidence boost is proposed.</strong></p>{% endif %}
             {% if item.ref in data.used %}<p><strong>Used in this proposed alignment update.</strong></p>{% else %}<p>No increase attributed to this finding.</p>{% endif %}
             {% if item.reason_label %}<p>Limitation: {{ item.reason_label }}</p>{% endif %}
-            <ul>{% for source in item.sources %}<li>{{ source.name|default:'Source not recorded' }}: {{ source.value }} {{ source.currency }} · {{ source.period|default:'Period not stated' }} · {{ source.role }}{% if source.agrees == False %} · Disagrees{% endif %}</li>{% empty %}<li>No qualifying external observation recorded.</li>{% endfor %}</ul>
+            <ul>{% for source in item.sources %}<li>{{ source.name|default:'Source not recorded' }}: {{ source.value|evidence_value }} {{ source.currency }} · {{ source.period|default:'Period not stated' }} · {{ source.role|evidence_role }}{% if source.agrees == False %} · Disagrees{% endif %}</li>{% empty %}<li>No qualifying external observation recorded.</li>{% endfor %}</ul>
         </section>
         {% empty %}<p>No checkable claims were recorded. This is not a finding that the company is false or that its claims are true.</p>{% endfor %}
-        <h2 class="h5">Missing evidence and limitations</h2>
-        <ul>{% for gap in data.gaps %}<li>{{ gap }}</li>{% empty %}<li>No additional coverage gap was recorded. This does not establish that all company claims were checked.</li>{% endfor %}</ul>
+        <h2 class="h5">Document-section coverage and limitations</h2>
+        <p>These notes describe narrative sections in the saved analysis. They do not determine whether the individual claims above are supported. A section summary can be missing even when a revenue claim was extracted and supported.</p>
+        <ul>{% for gap in data.gaps %}<li>{{ gap|section_coverage_note }}</li>{% empty %}<li>No additional coverage gap was recorded. This does not establish that all company claims were checked.</li>{% endfor %}</ul>
         <p>Findings retain their recorded periods; historical evidence is not a statement of current performance. A contradiction prevents an evidence boost and remains visible. This optional positive comparison preserves the original alignment rather than replacing it with a complete adverse-risk score.</p>
         <p>Only relevant externally supported claims can contribute. More reports, payment, company size and report completeness do not themselves improve a match. A semantic relation is not independent corroboration of sector or stage.</p>
         <p>No introduction, investment, acquisition or transaction outcome is promised. This report is informational and is not investment advice, an audit or an appraisal.</p>

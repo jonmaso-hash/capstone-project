@@ -1,10 +1,11 @@
 """The bundle adds a decision, not a payment-based score boost."""
 import copy
+from decimal import Decimal
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.core.exceptions import PermissionDenied
-from django.test import Client, TestCase, override_settings
+from django.test import Client, SimpleTestCase, TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
@@ -368,6 +369,27 @@ class BundleReassessmentTests(TestCase):
         self.client.force_login(self.other)
         self.assertEqual(self.client.get(url).status_code, 404)
 
+    def test_print_and_download_keep_evidence_in_order_with_readable_coverage(self):
+        self.claim(category='revenue', value=1948000)
+        self.claim(category='market_size', supported=False)
+        self.ready()
+        for suffix in ('', '?download=1'):
+            response = self.client.get(self.url() + suffix)
+            html = response.content.decode()
+            self.assertContains(response, '1,948,000 USD')
+            self.assertContains(response, 'Establishing source')
+            self.assertContains(response, 'Total Addressable Market Size')
+            self.assertNotContains(response, 'Market_Size')
+            self.assertNotContains(response, '1948000.0 USD')
+            self.assertNotContains(response, 'No revenue statement was extracted')
+            self.assertContains(response, 'The saved analysis has no revenue section summary.')
+            self.assertContains(response, 'They do not determine whether the individual claims above are supported.')
+            self.assertEqual(html.count('Used in this proposed alignment update.'), 1)
+            self.assertLess(html.index('C2'), html.index('Document-section coverage and limitations'))
+            self.assertContains(response, 'display: block !important')
+            self.assertContains(response, 'body.d-flex')
+            self.assertContains(response, '.skip-link')
+
     def test_seller_annual_revenue_comparison_and_currency_period_controls(self):
         seller_user = get_user_model().objects.create_user('bundle_seller')
         buyer_user = get_user_model().objects.create_user('bundle_buyer')
@@ -433,3 +455,21 @@ class BundleReassessmentTests(TestCase):
         result, record = private_alignment(self.principal, seller, buyer, evaluate_deal_match(seller, buyer))
         self.assertEqual(result.band.label, 'Strong')
         self.assertEqual(record.pk, self.record.pk)
+
+
+class EvidencePresentationTests(SimpleTestCase):
+    def test_financial_formatting_preserves_value_and_precision(self):
+        from .templatetags.report_presentation import evidence_value
+        for value, expected in (
+                (1948000.0, '1,948,000'), (11.0, '11'), (0, '0'),
+                (Decimal('1234.0012300'), '1,234.00123'),
+                (Decimal('-2345.67'), '-2,345.67'), ('$1.5M', '$1.5M'),
+                (None, 'Not stated')):
+            with self.subTest(value=value):
+                self.assertEqual(evidence_value(value), expected)
+
+    def test_coverage_wording_changes_no_arbitrary_notes(self):
+        from .templatetags.report_presentation import section_coverage_note
+        self.assertEqual(section_coverage_note('No revenue statement was extracted from the document.'),
+                         'The saved analysis has no revenue section summary.')
+        self.assertEqual(section_coverage_note('[QA FIXTURE] Not model output.'), '[QA FIXTURE] Not model output.')

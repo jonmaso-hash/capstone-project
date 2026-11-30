@@ -1,0 +1,42 @@
+"""Readable saved-report values, without changing evidence or its precision."""
+import re
+from decimal import Decimal, InvalidOperation
+
+from django import template
+
+register = template.Library()
+
+
+@register.filter
+def evidence_category(value):
+    from zelda_api.truth_delta_models import ClaimedDatapoint
+    labels = dict(ClaimedDatapoint.CATEGORY_CHOICES)
+    return labels.get(value, str(value or '').replace('_', ' ').capitalize())
+
+
+@register.filter
+def evidence_value(value):
+    if value is None or value == '':
+        return 'Not stated'
+    try:
+        number = Decimal(str(value))
+    except (InvalidOperation, ValueError):
+        return str(value)
+    if not number.is_finite() or abs(number.adjusted()) > 30:
+        return str(value)
+    rendered = format(number, ',f')
+    return rendered.rstrip('0').rstrip('.') if '.' in rendered else rendered
+
+
+@register.filter
+def evidence_role(value):
+    return {'establishes': 'Establishing source', 'corroborates': 'Corroborating source',
+            'context': 'Background context'}.get(value, 'Source role not recorded')
+
+
+@register.filter
+def section_coverage_note(value):
+    # Old snapshots retain their original gaps. Clarify their presentation
+    # without rewriting history or changing what qualifies as evidence.
+    match = re.fullmatch(r'No ([a-z ]+) statement was extracted from the document\.', str(value))
+    return f'The saved analysis has no {match[1]} section summary.' if match else value
