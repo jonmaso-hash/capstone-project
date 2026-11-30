@@ -163,3 +163,27 @@ are preserved. No schema migration or paid-report regeneration is needed.
 Complete real-model QA (including unchanged, irrelevant, missing and contradictory
 cases), Founder mandate/privacy withdrawal, narrow-screen layout and both actual
 printed/PDF documents before F01 sign-off.
+
+## Observed Chrome PDF follow-up
+
+The supplied reassessment PDF contains all expected text, but its third page
+has only Chrome's headers/footers and a short finding is split from its source.
+The supplied captured Truth Delta PDF is complete on one page. Raw legacy
+verdict/reason/value formatting in that source remains separate report-readability
+work; saved source sections must not be rewritten here.
+
+The follow-up resets print-only main padding (including Bootstrap's `py-4`),
+hides the app sidebars explicitly and keeps normal-size evidence findings with
+their source notes. Long findings remain splittable when they exceed a page;
+there is no clipping, fixed-height container or forced total page count.
+Actual Chrome PDF pagination must be checked again on the patched QA build.
+
+The profile input is displayed as a quoted excerpt with an omission mark when
+the still-current profile confirms truncation. Historical snapshots do not guess
+at an old full description. This is presentation only; no saved input/vector,
+comparison version, score or approval fingerprint changes.
+
+Initial decisions say Apply update / Keep original alignment. An applied
+comparison offers Restore original alignment; a kept comparison can be applied
+again. All use the existing owner-only, CSRF-protected, fingerprint-checked POST
+and retain decision history. Downloads/printing omit decision controls.

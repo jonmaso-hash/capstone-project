@@ -112,9 +112,16 @@ def detail(request, order_id, pk):
     from matchmaking.match_score import Band
     original = Band[data['original']['band']].label if data else None
     proposed = Band[data['proposed']['band']].label if data else None
+    # Presentation only: the saved comparison input remains byte-for-byte
+    # unchanged. An old, stale snapshot cannot establish its former full text.
+    context = (data.get('semantic_comparison') or {}).get('context', '')
+    description = ' '.join((record.founder.description or '').split()) if record.founder_id else ''
+    context_truncated = bool(context and not stale and len(description) > len(context)
+                             and description.startswith(context))
     response = render(request, 'billing/reassessment_detail.html', {
         'order': order, 'record': record, 'data': data, 'stale': stale,
         'original_band': original, 'proposed_band': proposed,
+        'context_truncated': context_truncated,
         'improved': bool(data and (data['proposed']['band'] != data['original']['band']
                                  or data['proposed']['score'] > data['original']['score'])),
         'download': request.GET.get('download') == '1',
@@ -154,7 +161,7 @@ def decide(request, order_id, pk):
         raise PermissionDenied('Read-only session.')
     decision = request.POST.get('decision')
     if decision not in ('apply', 'keep'):
-        return HttpResponse('Choose Apply update or Keep current alignment.', status=400)
+        return HttpResponse('Choose Apply update or keep the original alignment.', status=400)
     with transaction.atomic():
         record = get_object_or_404(order.reassessments.select_for_update().select_related(
             'founder__user', 'investor__user', 'seller__user', 'buyer__user'), pk=pk)
