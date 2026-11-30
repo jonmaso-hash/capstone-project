@@ -616,11 +616,13 @@
                     </div>
                 </div>
 
+                {% if request.user == profile_user %}
                 <div class="mb-4 text-end">
-                    <a href="{% url 'accounts:zelda_dashboard' %}" class="btn btn-warning rounded-pill">
-                        <i class="bi bi-speedometer2"></i> Open Zelda Dashboard
+                    <a href="{% url 'matchmaking:investor_dashboard' %}" class="btn btn-warning rounded-pill">
+                        <i class="bi bi-speedometer2"></i> Open Investor Dashboard
                     </a>
                 </div>
+                {% endif %}
 
             {% elif seller_application %}
                 <div class="section-title mb-4 d-flex align-items-center">
