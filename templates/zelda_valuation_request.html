@@ -23,26 +23,7 @@
 
                     <div id="valuation-error" class="alert alert-danger d-none"></div>
 
-                    {% if tier_status.is_plan_premium %}
-                        {% if tier_status.tier == 'full' %}
-                        <div class="alert alert-success py-2 small mb-4">
-                            <i class="bi bi-check-circle me-1"></i>
-                            {{ tier_status.remaining }} of {{ tier_status.limit }} full valuations remaining this month.
-                        </div>
-                        {% else %}
-                        <div class="alert alert-warning py-2 small mb-4">
-                            <i class="bi bi-info-circle me-1"></i>
-                            You've used this month's {{ tier_status.limit }} included valuations — this one will be a free preview, unlockable afterward.
-                        </div>
-                        {% endif %}
-                    {% else %}
-                        <div class="alert alert-secondary py-2 small mb-4">
-                            <i class="bi bi-eye me-1"></i>
-                            Every upload gets a free preview — business overview, financial completeness, and a sample finding.
-                            Unlock the full report afterward (methodology, risk report, and the valuation range when your documents support one), or
-                            <a href="{% url 'billing:billing_page' %}">upgrade to Premium</a> for full reports included every month.
-                        </div>
-                    {% endif %}
+                    {% include 'billing/valuation_access.html' %}
 
                     <form id="valuation-upload-form">
                         {% csrf_token %}

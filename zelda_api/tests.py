@@ -2284,7 +2284,7 @@ class ValuationRequestViewTests(TestCase):
         response = self.client.get(reverse('zelda_api:valuation_request'))
 
         self.assertContains(response, 'id="valuation-upload-form"')
-        self.assertContains(response, '30 of 30 full valuations remaining this month')
+        self.assertContains(response, '30 of 30 full valuation requests remaining')
 
     def test_founder_without_premium_still_sees_form_with_preview_notice(self):
         from matchmaking.models import Application
@@ -2322,16 +2322,14 @@ class ValuationRequestViewTests(TestCase):
         response = self.client.get(reverse('zelda_api:valuation_request'))
 
         self.assertContains(response, 'id="valuation-upload-form"')
-        self.assertContains(response, 'this one will be a free preview')
+        self.assertContains(response, 'This one will be a free preview')
 
 
 class ValuationHistoryViewTests(TestCase):
     """
     zelda_api:valuation_history — the permanent library of a user's own
-    valuation reports. Distinguishes purchased-per-report from
-    included-with-a-plan purely from whether a redeemed ValuationPurchase
-    row points at the document (see quotas.unlock_valuation_document —
-    no purchase row exists at all for included-allowance runs), and
+    valuation reports. Uses recorded purchase evidence when available and
+    does not guess historical plan inclusion from today's membership, and
     numbers repeat uploads for the same company as versions rather than
     silently overwriting.
     """
@@ -2371,7 +2369,7 @@ class ValuationHistoryViewTests(TestCase):
         self.assertNotContains(response, 'Purchased — $')
         self.assertContains(response, purchase.paid_at.strftime('%b'))
 
-    def test_shows_included_with_plan_label_when_no_purchase_record(self):
+    def test_full_report_without_acquisition_record_does_not_infer_current_plan(self):
         from matchmaking.models import InvestorApplication
 
         user = User.objects.create_user('history_investor', password='x')
@@ -2384,10 +2382,10 @@ class ValuationHistoryViewTests(TestCase):
         reports = response.context['reports']
         self.assertEqual(len(reports), 1)
         self.assertIsNone(reports[0]['purchase'])
-        self.assertEqual(reports[0]['provenance_label'], 'Included with Investor Premium')
-        self.assertContains(response, 'Included with Investor Premium')
+        self.assertEqual(reports[0]['provenance_label'], 'Full report — original acquisition not recorded')
+        self.assertContains(response, 'Full report — original acquisition not recorded')
 
-    def test_shows_included_with_firm_plan_label_for_firm_member(self):
+    def test_firm_membership_does_not_prove_a_report_was_included(self):
         from django.utils import timezone
         from matchmaking.models import InvestorApplication, Firm, FirmMembership, BusinessEmailVerification
 
@@ -2404,8 +2402,8 @@ class ValuationHistoryViewTests(TestCase):
         response = self.client.get(reverse('zelda_api:valuation_history'))
 
         reports = response.context['reports']
-        self.assertEqual(reports[0]['provenance_label'], "Included with your Firm plan")
-        self.assertContains(response, "Included with your Firm plan")
+        self.assertEqual(reports[0]['provenance_label'], "Full report — original acquisition not recorded")
+        self.assertContains(response, "Full report — original acquisition not recorded")
 
     def test_repeat_uploads_for_same_company_number_as_versions(self):
         from matchmaking.models import Application

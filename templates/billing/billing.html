@@ -65,6 +65,12 @@
                 </div>
             </div>
 
+            {% elif membership.is_premium %}
+            <div class="card border-success shadow-sm rounded-4 mb-4"><div class="card-body p-4">
+                <h3 class="h5">Premium tool access is enabled</h3>
+                <p class="mb-0">{% if membership.firm %}Your account has a seat in {{ membership.firm.firm.name }}.{% else %}No active subscription billing record is available here. Your current tool access is shown below.{% endif %}</p>
+            </div></div>
+
             {% elif plan == 'FOUNDER_PREMIUM' %}
             <div class="card border-0 shadow-sm rounded-4 mb-4 overflow-hidden">
                 <div class="card-body p-4 p-md-5">
@@ -94,20 +100,20 @@
                         <div class="col-md-6">
                             <div class="border rounded-3 p-3 h-100">
                                 <h3 class="h6 fw-bold"><i class="bi bi-megaphone text-success me-2" aria-hidden="true"></i>Stand out in the marketplace</h3>
-                                <p class="small text-secondary mb-0">Featured bulletin-board placement and one 24-hour Monthly Highlight for your listing, pitch video, blog posts, and job posts.</p>
+                                <p class="small text-secondary mb-0">Featured bulletin-board placement and one 24-hour Highlight every 30 days for your listing, pitch video, blog posts, and job posts.</p>
                             </div>
                         </div>
                         <div class="col-md-6">
                             <div class="border rounded-3 p-3 h-100">
                                 <h3 class="h6 fw-bold"><i class="bi bi-journal-text text-success me-2" aria-hidden="true"></i>Prepare and keep momentum</h3>
-                                <p class="small text-secondary mb-0">Investment Committee Memo access is included with Premium, alongside unlimited new Fundraising CRM leads to organize outreach and relationships.</p>
+                                <p class="small text-secondary mb-0">The full own-company IC Memo view from existing evidence is included with Premium, alongside unlimited new Fundraising CRM leads to organize outreach and relationships.</p>
                             </div>
                         </div>
                     </div>
 
                     <div class="bg-body-tertiary border rounded-3 p-3 mb-4">
                         <h3 class="h6 fw-bold mb-2">Zelda Intelligence: what's included?</h3>
-                        <p class="small text-secondary mb-2">Zelda Lite previews are free. Premium includes Investment Committee Memo access, subject to sharing and access controls. Other full reports are optional, separate purchases:</p>
+                        <p class="small text-secondary mb-2">Zelda Lite previews are free. Founder Premium includes the full own-company IC Memo view from existing evidence, subject to sharing and access controls. A new paid Zelda IC Memo is a separate purchase. Other full reports are optional, separate purchases:</p>
                         <ul class="small text-secondary mb-0">
                             <li>Full Intelligence Memo — purchased separately</li>
                             <li>Truth Delta verification — purchased separately</li>
@@ -151,10 +157,10 @@
                                 <tr><td>Founder Insights analytics</td><td>—</td><td class="fw-semibold text-success">Engagement trends and Zelda guidance</td></tr>
                                 <tr><td>New Fundraising CRM leads</td><td>{{ free_crm_lead_limit }}/month</td><td class="fw-semibold text-success">Unlimited</td></tr>
                                 <tr><td>Bulletin board placement</td><td>Standard</td><td class="fw-semibold text-success">Featured</td></tr>
-                                <tr><td>Monthly Highlight boost</td><td>—</td><td class="fw-semibold text-success">24 hrs, once/month</td></tr>
+                                <tr><td>Monthly Highlight boost</td><td>—</td><td class="fw-semibold text-success">24 hrs, every 30 days</td></tr>
                                 <tr><td>Criteria-based compatibility alerts</td><td>—</td><td>Priority alerts for highly compatible investor criteria</td></tr>
                                 <tr><td>Zelda Lite</td><td>Preview</td><td>Preview</td></tr>
-                                <tr><td>Investment Committee Memo</td><td>Paid separately</td><td class="fw-semibold text-success">Included</td></tr>
+                                <tr><td>Existing own-company IC Memo view</td><td>Lite view</td><td class="fw-semibold text-success">Full view included; new paid reports separate</td></tr>
                                 <tr><td>Full Zelda reports</td><td>Purchased separately</td><td>Purchased separately unless explicitly included</td></tr>
                             </tbody>
                         </table>
@@ -167,7 +173,7 @@
             <div class="card border-0 shadow-sm rounded-4 mb-4">
                 <div class="card-body p-4">
                     <h5 class="fw-bold mb-1">Investor Premium — ${{ investor_price }}/mo</h5>
-                    <p class="text-muted small mb-3">Expand introduction workflows, export your deal flow, and receive Premium compatibility alerts based on saved criteria. Zelda reports and credit packs are separate purchases.</p>
+                    <p class="text-muted small mb-3">Expand introduction workflows, export your deal flow, and receive Premium compatibility alerts based on saved criteria. Truth Delta reports and credit packs are separate purchases; the included valuation allowance is listed below.</p>
 
                     <h6 class="text-uppercase small fw-bold text-primary mb-2 mt-4">Discover compatible profiles</h6>
                     <ul class="text-secondary small mb-0">
@@ -185,7 +191,7 @@
                     <ul class="text-secondary small mb-3">
                         <li>Zelda Lite previews are available without buying a full report. Full reports require a separate purchase unless explicitly included in your plan or covered by a valid promotion.</li>
                         <li>Truth Delta verification — purchased separately</li>
-                        <li>Zelda business valuation — purchased separately; see report checkout for current price</li>
+                        <li>{{ valuation_investor_buyer_monthly_limit }} full valuation requests per rolling {{ membership.valuation.window_days }} days included with Premium. Preview unlocks beyond your allowance are separate purchases; Stripe Checkout shows the price before you pay.</li>
                         <li>Access to another user's purchased reports requires that user's sharing authorization; Premium alone does not unlock them.</li>
                     </ul>
 
@@ -226,7 +232,7 @@
                                 <tr><td>CRM export (CSV)</td><td>—</td><td class="fw-semibold text-primary">Included</td></tr>
                                 <tr><td>Founder identity in digest</td><td>Anonymized teaser</td><td class="fw-semibold text-primary">Full identity</td></tr>
                                 <tr><td>Criteria-based compatibility alerts</td><td>—</td><td>Priority alerts for matching saved criteria; no investment endorsement</td></tr>
-                                <tr><td>Business valuations</td><td>Paid report</td><td>Paid report; promotions may apply</td></tr>
+                                <tr><td>Business valuations</td><td>Free preview; paid unlock</td><td>{{ valuation_investor_buyer_monthly_limit }} full requests per rolling {{ membership.valuation.window_days }} days</td></tr>
                             </tbody>
                         </table>
                     </div>
@@ -247,7 +253,7 @@
                             One flat subscription covers up to {{ firm_max_seats }} verified teammates at your firm's
                             email domain, each with Investor Premium's access and a higher weekly AI-analysis allowance
                             for burstier team diligence work — plus {{ valuation_firm_monthly_limit }} business
-                            valuations per seat per month.
+                            valuations per seat per rolling {{ membership.valuation.window_days }} days.
                             Requires a <a href="{% url 'accounts:business_verification' %}">verified business email</a> first.
                         </p>
                         {% if not firm_open %}
@@ -341,7 +347,7 @@
                             <tbody class="small">
                                 <tr><td>Zelda Lite</td><td>Preview</td><td>Preview</td></tr><tr><td>Full Zelda reports</td><td>Purchased separately</td><td>Purchased separately unless explicitly included</td></tr>
                                 <tr><td>Marketplace listing</td><td>Standard</td><td class="fw-semibold" style="color:#997404;">Featured</td></tr>
-                                <tr><td>Monthly Highlight boost</td><td>—</td><td class="fw-semibold" style="color:#997404;">24 hrs, once/month</td></tr>
+                                <tr><td>Monthly Highlight boost</td><td>—</td><td class="fw-semibold" style="color:#997404;">24 hrs, every 30 days</td></tr>
                                 <tr><td>Buyer interest analytics</td><td>Basic</td><td class="fw-semibold" style="color:#997404;">Detailed</td></tr>
                                 <tr><td>Criteria-based compatibility alerts</td><td>—</td><td>Priority alerts for matching saved criteria; no investment endorsement</td></tr>
                                 <tr><td>Business valuations</td><td>Paid report</td><td>Paid report; promotions may apply</td></tr>
@@ -355,7 +361,7 @@
             <div class="card border-0 shadow-sm rounded-4 mb-4">
                 <div class="card-body p-4">
                     <h5 class="fw-bold mb-1">Buyer Premium — ${{ buyer_price }}/mo</h5>
-                    <p class="text-muted small mb-3">Expand introduction workflows, export tools, and Premium compatibility alerts for saved acquisition criteria. Zelda reports and credit packs are separate purchases.</p>
+                    <p class="text-muted small mb-3">Expand introduction workflows, export tools, and Premium compatibility alerts for saved acquisition criteria. Truth Delta reports and credit packs are separate purchases; the included valuation allowance is listed below.</p>
 
                     <h6 class="text-uppercase small fw-bold text-info-emphasis mb-2 mt-4">Move faster</h6>
                     <ul class="text-secondary small mb-0">
@@ -368,7 +374,7 @@
                     <ul class="text-secondary small mb-3">
                         <li>Zelda Lite previews are available without buying a full report. Full reports require a separate purchase unless explicitly included in your plan or covered by a valid promotion.</li>
                         <li>Truth Delta verification — purchased separately</li>
-                        <li>Zelda business valuation — purchased separately; see report checkout for current price</li>
+                        <li>{{ valuation_investor_buyer_monthly_limit }} full valuation requests per rolling {{ membership.valuation.window_days }} days included with Premium. Preview unlocks beyond your allowance are separate purchases; Stripe Checkout shows the price before you pay.</li>
                     </ul>
 
                     <form method="post" action="{% url 'billing:create_checkout_session' %}">
@@ -407,7 +413,7 @@
                                 <tr><td>Introduction requests</td><td>{{ daily_intro_limit }}/day</td><td class="fw-semibold text-info-emphasis">Uncapped</td></tr>
                                 <tr><td>CRM export (CSV)</td><td>—</td><td class="fw-semibold text-info-emphasis">Included</td></tr>
                                 <tr><td>Criteria-based compatibility alerts</td><td>—</td><td>Priority alerts for matching saved criteria; no investment endorsement</td></tr>
-                                <tr><td>Business valuations</td><td>Paid report</td><td>Paid report; promotions may apply</td></tr>
+                                <tr><td>Business valuations</td><td>Free preview; paid unlock</td><td>{{ valuation_investor_buyer_monthly_limit }} full requests per rolling {{ membership.valuation.window_days }} days</td></tr>
                             </tbody>
                         </table>
                     </div>
@@ -427,7 +433,9 @@
             </div>
             {% endif %}
 
-            {% if payments_unconfigured %}
+            {% if membership.role %}{% include 'billing/membership_summary.html' %}{% endif %}
+
+            {% if payments_unconfigured and not membership.is_premium %}
             <p class="text-muted small">Payments aren't fully configured yet — an admin needs to add Stripe API keys.</p>
             {% endif %}
         </div>

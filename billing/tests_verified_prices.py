@@ -121,7 +121,7 @@ class ValuationPurchasePathsTests(_Base):
         user = User.objects.create_user('vp_investor_val', password='x')
         _investor(user)
         html = self._page('billing:billing_page', user)
-        self.assertIn('Zelda business valuation — purchased separately', html, 'positive control')
+        self.assertIn('30 full valuation requests per rolling 30 days included with Premium', html, 'positive control')
         for amount in UNVERIFIED_UNLOCK_AMOUNTS:
             self.assertNotIn(amount, html)
 

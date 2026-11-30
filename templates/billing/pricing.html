@@ -11,7 +11,7 @@
             <h1 class="fw-bold mb-2">Plans and pricing</h1>
             <p class="text-muted mb-4">
                 Discover businesses and build connections with Free membership. Premium plans are optional and priced by marketplace role.
-                Zelda reports are one-time purchases. All prices are in US dollars.
+                Individual Zelda products are one-time purchases; included valuation access is listed with each plan. All prices are in US dollars.
             </p>
 
             <div class="d-flex flex-wrap gap-2 mb-5">
@@ -31,6 +31,7 @@
                             <h3 class="h6 fw-bold mb-1">Free</h3>
                             <p class="h4 fw-bold mb-2">$0</p>
                             <p class="small text-muted mb-0">Create your profile, discover businesses, and build connections.</p>
+                            <ul class="small mt-3 mb-0">{% for benefit in plan_benefits.free %}<li>{{ benefit }}</li>{% endfor %}</ul>
                         </div>
                     </div>
                 </div>
@@ -40,6 +41,7 @@
                             <h3 class="h6 fw-bold mb-1">Founder Premium</h3>
                             <p class="h4 fw-bold mb-2">${{ founder_price }}/mo</p>
                             <p class="small text-muted mb-0">Greater marketplace visibility, Founder Insights, Premium Match Alerts, and unlimited new Fundraising CRM leads.</p>
+                            <ul class="small mt-3 mb-0">{% for benefit in plan_benefits.founder %}<li>{{ benefit }}</li>{% endfor %}</ul>
                         </div>
                     </div>
                 </div>
@@ -49,6 +51,7 @@
                             <h3 class="h6 fw-bold mb-1">Investor Premium</h3>
                             <p class="h4 fw-bold mb-2">${{ investor_price }}/mo</p>
                             <p class="small text-muted mb-0">Expand introduction workflows, export your deal flow, and receive Premium compatibility alerts based on saved criteria.</p>
+                            <ul class="small mt-3 mb-0">{% for benefit in plan_benefits.investor %}<li>{{ benefit }}</li>{% endfor %}</ul>
                         </div>
                     </div>
                 </div>
@@ -58,6 +61,7 @@
                             <h3 class="h6 fw-bold mb-1">Seller Premium</h3>
                             <p class="h4 fw-bold mb-2">${{ seller_price }}/mo</p>
                             <p class="small text-muted mb-0">Gain Premium marketplace visibility, buyer-interest tools, and compatibility alerts.</p>
+                            <ul class="small mt-3 mb-0">{% for benefit in plan_benefits.seller %}<li>{{ benefit }}</li>{% endfor %}</ul>
                         </div>
                     </div>
                 </div>
@@ -67,6 +71,7 @@
                             <h3 class="h6 fw-bold mb-1">Buyer Premium</h3>
                             <p class="h4 fw-bold mb-2">${{ buyer_price }}/mo</p>
                             <p class="small text-muted mb-0">Expand introduction workflows, export tools, and Premium compatibility alerts for saved acquisition criteria.</p>
+                            <ul class="small mt-3 mb-0">{% for benefit in plan_benefits.buyer %}<li>{{ benefit }}</li>{% endfor %}</ul>
                         </div>
                     </div>
                 </div>
@@ -80,6 +85,7 @@
                             <p class="h6 fw-semibold text-secondary mb-2">Unavailable for new subscriptions</p>
                             {% endif %}
                             <p class="small text-muted mb-0">One flat subscription for up to {{ firm_max_seats }} verified teammates at your firm's email domain, each with Investor Premium's access.{% if not firm_open %} Teammates can still join a firm that already has a plan.{% endif %}</p>
+                            <ul class="small mt-3 mb-0">{% for benefit in plan_benefits.firm %}<li>{{ benefit }}</li>{% endfor %}</ul>
                         </div>
                     </div>
                 </div>

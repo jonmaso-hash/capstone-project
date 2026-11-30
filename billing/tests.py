@@ -293,7 +293,7 @@ class BillingPageCopyTests(TestCase):
         self.client.force_login(investor_user)
         response = self.client.get(reverse('billing:billing_page'))
 
-        self.assertContains(response, "Zelda business valuation — purchased separately")
+        self.assertContains(response, "30 full valuation requests per rolling 30 days included with Premium")
         self.assertNotContains(response, "included every month")
 
     def test_buyer_premium_shows_included_valuation_allowance(self):
@@ -305,7 +305,7 @@ class BillingPageCopyTests(TestCase):
         self.client.force_login(buyer_user)
         response = self.client.get(reverse('billing:billing_page'))
 
-        self.assertContains(response, "Zelda business valuation — purchased separately")
+        self.assertContains(response, "30 full valuation requests per rolling 30 days included with Premium")
         self.assertNotContains(response, "included every month")
 
     def test_firm_section_shows_included_valuation_allowance(self):
@@ -320,7 +320,7 @@ class BillingPageCopyTests(TestCase):
         response = self.client.get(reverse('billing:billing_page'))
 
         self.assertContains(response, f"plus {VALUATION_FIRM_MONTHLY_LIMIT} business")
-        self.assertContains(response, "valuations per seat per month.")
+        self.assertContains(response, "valuations per seat per rolling 30 days.")
         self.assertNotContains(response, f"${VALUATION_FIRM_OVERAGE_PRICE_USD:.2f}")
 
 
