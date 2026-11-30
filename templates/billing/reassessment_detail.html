@@ -22,13 +22,13 @@
         <h2 class="h5">Original profile criteria</h2>
         <ul>{% for signal in data.original_signals %}<li>{{ signal.name }}: {{ signal.detail }}</li>{% endfor %}</ul>
         {% if data.semantic_comparison %}
-        <h2 class="h5">Business context used for the comparison</h2>
-        <p>{{ data.semantic_comparison.context }}</p>
+        <h2 class="h5">Business context excerpt used for the comparison</h2>
+        <p><q>{{ data.semantic_comparison.context }}{% if context_truncated %}<span aria-label="excerpt shortened">…</span>{% endif %}</q></p>
         <p>This context comes from your profile description and is self-reported. It is not externally verified by the report. An increase requires supported evidence to improve the comparison beyond both the original alignment and the same context without that evidence. Context alone earns no increase.</p>
         {% endif %}
         <h2 class="h5 mt-4">Evidence reviewed</h2>
         {% for item in data.evidence %}
-        <section class="card p-3 mb-3">
+        <section class="card evidence-finding p-3 mb-3">
             <h3 class="h6">{{ item.ref }} · {{ item.category|evidence_category }} — {% if item.status == 'VERIFIED' %}Supported{% elif item.status == 'CONTRADICTED' %}Contradicted{% elif item.status == 'SELF_REPORTED' %}Self-reported{% else %}Not established{% endif %}</h3>
             <p>{{ item.statement }}{% if item.page %} · Document page {{ item.page }}{% endif %}</p>
             {% if item.contains_conflict %}<p><strong>A conflicting comparison is recorded. No evidence boost is proposed.</strong></p>{% endif %}
@@ -52,9 +52,17 @@
         {% if not stale %}
         <form class="report-actions border rounded p-3" method="post" action="{% url 'billing:bundle_reassessment_decide' order.id record.pk %}">
             {% csrf_token %}<input type="hidden" name="fingerprint" value="{{ record.input_fingerprint }}">
+            {% if record.status == 'applied' %}
+            <p>This evidence-backed update is applied to your private alignment view. Restore your original alignment to remove the update. Counterparties do not receive your private report.</p>
+            <button class="btn btn-outline-secondary" name="decision" value="keep" type="submit">Restore original alignment</button>
+            {% elif record.status == 'kept' %}
+            <p>Your original alignment is retained. You can apply this reviewed update to your private alignment view. Counterparties will not receive your private report.</p>
+            <button class="btn btn-primary" name="decision" value="apply" type="submit">Apply update</button>
+            {% else %}
             <p>Use these findings to update your private alignment view? Counterparties will not receive your private report.</p>
             <button class="btn btn-primary" name="decision" value="apply" type="submit">Apply update</button>
-            <button class="btn btn-outline-secondary" name="decision" value="keep" type="submit">Keep current alignment</button>
+            <button class="btn btn-outline-secondary" name="decision" value="keep" type="submit">Keep original alignment</button>
+            {% endif %}
         </form>
         {% endif %}
         {% endif %}

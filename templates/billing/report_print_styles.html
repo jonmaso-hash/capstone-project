@@ -2,7 +2,8 @@
 @media print {
     @page { margin: 16mm; }
     header, footer, nav, .skip-link, .report-actions, .modal, .modal-backdrop, .offcanvas,
-    #ai-agent-toggle, #zelda-unread-badge, #zelda-notification-preview { display: none !important; }
+    #ai-agent-toggle, #aiAgentSidebar, #globalSearchSidebar,
+    #zelda-unread-badge, #zelda-notification-preview { display: none !important; }
     /* Normal block flow avoids Chromium's flex-fragment repetition/reordering. */
     html, body, body.d-flex, body.min-vh-100, main, main > .container, .saved-report, .saved-report .card {
         display: block !important;
@@ -12,10 +13,15 @@
         overflow: visible !important;
         transform: none !important;
     }
-    body, .container { background: white !important; color: black !important; max-width: none !important; padding: 0 !important; margin: 0 !important; }
+    /* Bootstrap's main.py-4 leaves trailing padding even in block flow.
+       At a page boundary that padding can produce an otherwise blank page. */
+    body, main#main-content, .container { background: white !important; color: black !important; max-width: none !important; padding: 0 !important; margin: 0 !important; }
     main > .container:first-child:not(:last-child) { display: none !important; }
     .saved-report h1, .saved-report h2, .saved-report h3 { break-after: avoid; }
     .saved-report .card { border: 0; box-shadow: none; break-inside: auto; }
+    /* Keep ordinary findings with their source notes. A finding taller than
+       a whole page may still fragment; do not clip it or set a fixed height. */
+    .saved-report .evidence-finding { break-inside: avoid; page-break-inside: avoid; }
     .saved-report p, .saved-report td, .saved-report li { overflow-wrap: anywhere; orphans: 2; widows: 2; }
     .saved-report thead { display: table-header-group; }
     .saved-report a { color: inherit; }

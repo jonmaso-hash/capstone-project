@@ -231,6 +231,69 @@ class BundleReassessmentTests(BundleReassessmentFixtures):
         self.assertFalse(data['used'])
         self.assertEqual(data['original'], data['proposed'])
 
+    def test_decision_controls_name_the_current_state_and_restore_action(self):
+        from bs4 import BeautifulSoup
+        self.claim()
+        self.ready()
+
+        def controls():
+            response = self.client.get(self.url())
+            form = BeautifulSoup(response.content, 'html.parser').select_one('form.report-actions')
+            self.assertEqual(form.get('method'), 'post')
+            self.assertIsNotNone(form.select_one('input[name=csrfmiddlewaretoken]'))
+            self.assertEqual(form.select_one('input[name=fingerprint]')['value'], self.record.input_fingerprint)
+            return response, [(button['value'], button.get_text(strip=True))
+                              for button in form.select('button[name=decision]')]
+
+        _, buttons = controls()
+        self.assertEqual(buttons, [('apply', 'Apply update'), ('keep', 'Keep original alignment')])
+        self.assertEqual(self.decide('apply').status_code, 302)
+        response, buttons = controls()
+        self.assertContains(response, 'This evidence-backed update is applied')
+        self.assertEqual(buttons, [('keep', 'Restore original alignment')])
+        self.assertEqual(self.decide('keep').status_code, 302)
+        response, buttons = controls()
+        self.assertContains(response, 'Your original alignment is retained.')
+        self.assertEqual(buttons, [('apply', 'Apply update')])
+        self.record.refresh_from_db()
+        self.assertEqual(self.record.status, 'kept')
+        self.assertIsNone(self.record.applied_at)
+        self.assertEqual(len(self.record.history), 2)
+        self.source.raw_text_full += ' changed'
+        self.source.save(update_fields=['raw_text_full'])
+        response = self.client.get(self.url())
+        self.assertContains(response, 'historical')
+        self.assertIsNone(BeautifulSoup(response.content, 'html.parser').select_one('form.report-actions'))
+        self.assertEqual(self.decide('apply').status_code, 409)
+
+    def test_profile_excerpt_is_marked_escaped_and_never_rewrites_saved_inputs(self):
+        self.claim()
+        for description, shortened in (
+                ('We build robots.', False),
+                ("We build <script>alert('x')</script> robotics for warehouses. " * 5, True)):
+            with self.subTest(shortened=shortened):
+                Application.objects.filter(pk=self.founder.pk).update(description=description)
+                saved = copy.deepcopy(self.ready())
+                digest = self.record.input_fingerprint
+                for suffix in ('', '?download=1'):
+                    response = self.client.get(self.url() + suffix)
+                    self.assertContains(response, 'Business context excerpt used for the comparison')
+                    self.assertEqual(response.context['context_truncated'], shortened)
+                    self.assertEqual('aria-label="excerpt shortened"' in response.content.decode(), shortened)
+                    if shortened:
+                        self.assertContains(response, '&lt;script&gt;')
+                        self.assertNotContains(response, "<script>alert('x')</script>")
+                self.record.refresh_from_db()
+                self.assertEqual(self.record.snapshot, saved)
+                self.assertEqual(self.record.input_fingerprint, digest)
+        # A historical snapshot cannot establish whether its original full
+        # description was shortened; keep the excerpt label without guessing.
+        Application.objects.filter(pk=self.founder.pk).update(description='Changed profile')
+        response = self.client.get(self.url())
+        self.assertContains(response, 'historical')
+        self.assertContains(response, 'Business context excerpt used for the comparison')
+        self.assertNotContains(response, 'aria-label="excerpt shortened"')
+
     def test_context_alone_or_a_worse_fact_earns_no_increase(self):
         self.claim()
         for enriched in (self.focus, [0.8, 0.6] + [0.0] * 382):
@@ -487,6 +550,7 @@ class BundleReassessmentTests(BundleReassessmentFixtures):
             self.assertContains(response, 'display: block !important')
             self.assertContains(response, 'body.d-flex')
             self.assertContains(response, '.skip-link')
+            self.assertContains(response, 'card evidence-finding')
 
     def test_seller_annual_revenue_comparison_and_currency_period_controls(self):
         seller_user = get_user_model().objects.create_user('bundle_seller')
