@@ -43,6 +43,7 @@ body {
 .dashboard-summary-label { display: block; font-weight: 600; font-size: 0.9rem; overflow-wrap: anywhere; }
 .dashboard-summary-hint { display: block; font-size: 0.75rem; color: #596974; margin-top: 0.2rem; }
 .dashboard-section { scroll-margin-top: 7rem; }
+.dashboard-page .has-reassessment:hover, .dashboard-page .has-reassessment:focus-within { transform: none !important; }
 @media (max-width: 767.98px) {
     .dashboard-summary { gap: 0.5rem; }
     .dashboard-summary-link { padding: 0.85rem 0.6rem; align-items: flex-start; flex-direction: column; gap: 0.65rem; }

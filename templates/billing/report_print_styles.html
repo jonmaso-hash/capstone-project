@@ -1,0 +1,23 @@
+<style nonce="{{ csp_nonce }}">
+@media print {
+    @page { margin: 16mm; }
+    header, footer, nav, .skip-link, .report-actions, .modal, .modal-backdrop, .offcanvas,
+    #ai-agent-toggle, #zelda-unread-badge, #zelda-notification-preview { display: none !important; }
+    /* Normal block flow avoids Chromium's flex-fragment repetition/reordering. */
+    html, body, body.d-flex, body.min-vh-100, main, main > .container, .saved-report, .saved-report .card {
+        display: block !important;
+        position: static !important;
+        min-height: 0 !important;
+        height: auto !important;
+        overflow: visible !important;
+        transform: none !important;
+    }
+    body, .container { background: white !important; color: black !important; max-width: none !important; padding: 0 !important; margin: 0 !important; }
+    main > .container:first-child:not(:last-child) { display: none !important; }
+    .saved-report h1, .saved-report h2, .saved-report h3 { break-after: avoid; }
+    .saved-report .card { border: 0; box-shadow: none; break-inside: auto; }
+    .saved-report p, .saved-report td, .saved-report li { overflow-wrap: anywhere; orphans: 2; widows: 2; }
+    .saved-report thead { display: table-header-group; }
+    .saved-report a { color: inherit; }
+}
+</style>
