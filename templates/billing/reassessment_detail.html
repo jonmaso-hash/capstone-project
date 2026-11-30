@@ -21,6 +21,11 @@
         {% else %}<p>No alignment increase is supported. Missing, unavailable or irrelevant evidence adds no boost. Your original alignment is preserved.</p>{% endif %}
         <h2 class="h5">Original profile criteria</h2>
         <ul>{% for signal in data.original_signals %}<li>{{ signal.name }}: {{ signal.detail }}</li>{% endfor %}</ul>
+        {% if data.semantic_comparison %}
+        <h2 class="h5">Business context used for the comparison</h2>
+        <p>{{ data.semantic_comparison.context }}</p>
+        <p>This context comes from your profile description and is self-reported. It is not externally verified by the report. An increase requires supported evidence to improve the comparison beyond both the original alignment and the same context without that evidence. Context alone earns no increase.</p>
+        {% endif %}
         <h2 class="h5 mt-4">Evidence reviewed</h2>
         {% for item in data.evidence %}
         <section class="card p-3 mb-3">

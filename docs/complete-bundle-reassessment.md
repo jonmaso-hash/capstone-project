@@ -58,8 +58,19 @@ Truth Delta verdicts are not reinterpreted from a generated memo's prose.
 For Founder/Investor comparisons, only a supported metric explicitly discussed
 in the investor's focus can supply a local semantic signal. Free-text numeric
 requirements are not evaluated by embeddings and therefore receive no boost.
-The existing semantic component is replaced only if the evidence improves it;
-it is not counted twice or treated as independent corroboration of sector/stage.
+Version `bundle-alignment.2` compares each unambiguous supported numeric fact
+in the context of the first 100 characters (word-bounded) of the owner's existing
+business description. This context is explicitly self-reported, not externally
+verified narrative. The embedded fact retains its metric, observed value,
+currency (where applicable) and reporting period. Ambiguous values or periods in
+the same category are withheld; repeated copies do not stack.
+
+The same bounded context and framing without the fact is embedded as a control.
+The only credited increment is the enriched similarity above the larger of the
+context-only similarity and original semantic similarity. That increment replaces
+the existing semantic component; it never creates a second correlated signal or
+credits the self-reported context by itself. The public report identifies this
+context and limitation. It is not independent corroboration of sector/stage.
 Unavailable model weights or vectors leave the alignment unchanged. The pinned
 local model may need its existing cache; no Anthropic or other paid API is used.
 
@@ -120,3 +131,35 @@ Before rollout, install the reviewed head in the preserved Windows QA worktree:
 The Windows browser/print checks and a real cached-model quality review remain
 separate acceptance steps. This patch does not claim production deployment or
 resume other held matching work.
+
+## Contextual comparison acceptance follow-up
+
+The reported PR #318 acceptance run used actual cached model embeddings and
+synthetic externally supported verdicts. All four predeclared Founder cases
+remained unchanged: the numeric-only input was less related to the mandate than
+the original description. Stale approvals were refused; Seller overlays were
+withdrawn after source/access changes. That run does not establish the usefulness
+of Founder increases or real-world external verification quality.
+
+The contextual change is a hypothesis to test, not a promise that those original
+four cases will improve. Rerun them unchanged on a disposable copy, without tuning
+texts or vectors to force a result. A separately predeclared CI positive control
+uses “We manufacture modular conveyors for warehouses.”, the investor focus
+“Manufacturing companies with annual recurring revenue and established customers”,
+and a synthetic supported USD 2,000,000 annual recurring revenue finding for
+FY2025. Both profile vectors and every comparison vector must come from the pinned
+local model. No copied vector is permitted. This test also applies the private
+update and checks source-change withdrawal. It fails if the real model is absent
+or if this pair does not improve. It does not validate actual external sources.
+
+The `real_model` test tag is included by default in CI, whose existing preload
+provisions the pinned offline cache. A web-only local environment may explicitly
+exclude that tag; report those test results separately from real-model results.
+
+Version 2 changes the approval fingerprint. Version 1 previews/approvals become
+historical and require a fresh preview/decision; existing snapshots and history
+are preserved. No schema migration or paid-report regeneration is needed.
+
+Complete real-model QA (including unchanged, irrelevant, missing and contradictory
+cases), Founder mandate/privacy withdrawal, narrow-screen layout and both actual
+printed/PDF documents before F01 sign-off.

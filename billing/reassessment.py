@@ -19,7 +19,9 @@ from django.forms.models import model_to_dict
 from zelda_api.authorization import authorize
 from zelda_api.principal import require_principal
 
-VERSION = 'bundle-alignment.1'
+VERSION = 'bundle-alignment.2'
+CONTEXT_CHARS = 100
+FACT_CHARS = 90
 REASONS = {
     'no_external_evidence': 'No qualifying external evidence was recorded.',
     'source_unavailable': 'The external source could not be reached.',
@@ -165,7 +167,7 @@ def _finite_vector(vector):
             and any(vector))
 
 
-def proposed_result(record, baseline, evidence, evidence_vector=None):
+def proposed_result(record, baseline, evidence, semantic_comparison=None):
     """Only pair-specific support can move alignment; never count a purchase."""
     from matchmaking.match_score import Signal, INFERRED, build_result
     signals = list(baseline.signals)
@@ -179,15 +181,33 @@ def proposed_result(record, baseline, evidence, evidence_vector=None):
         # correlated component or rewarding verified revenue for every investor.
         focus = record.investor.focus_vector
         relevant = _venture_evidence(record, supported)
-        if relevant and _finite_vector(evidence_vector) and _finite_vector(focus):
+        if relevant and isinstance(semantic_comparison, dict) and _finite_vector(focus):
             from matchmaking.services.ai_engine import calculate_similarity
-            value = max(0.0, min(100.0, calculate_similarity(evidence_vector, focus) * 100))
+            control_vector = semantic_comparison.get('control_vector')
+            if not _finite_vector(control_vector):
+                return baseline, used
+            control = max(0.0, min(100.0, calculate_similarity(control_vector, focus) * 100))
+            refs = {item['ref'] for item in relevant}
             for index, signal in enumerate(signals):
-                if signal.key == 'semantic' and value > (signal.value or 0):
-                    signals[index] = replace(signal, value=value,
+                if signal.key != 'semantic':
+                    continue
+                original_value = signal.value or 0.0
+                best_value = original_value
+                for candidate in semantic_comparison.get('candidates', []):
+                    if candidate.get('ref') not in refs or not _finite_vector(candidate.get('vector')):
+                        continue
+                    enriched = max(0.0, min(100.0, calculate_similarity(candidate['vector'], focus) * 100))
+                    # Credit only the increment above BOTH the original and
+                    # the same business context without report evidence.
+                    # The replacement never exceeds the enriched similarity.
+                    gain = max(0.0, enriched - max(control, original_value))
+                    value = min(100.0, original_value + gain)
+                    if value > best_value:
+                        best_value, used = value, [candidate['ref']]
+                if used:
+                    signals[index] = replace(signal, value=best_value,
                         derived_from=frozenset({'sector', 'stage'}),
-                        detail='Supported report evidence and this investor’s mandate are semantically related')
-                    used = [item['ref'] for item in relevant]
+                        detail='Supported report evidence adds semantic alignment beyond the profile-context control')
     else:
         # A seller's independently supported annual revenue can be compared to
         # THIS buyer's explicit revenue target, in the same currency. Revenue is
@@ -217,6 +237,8 @@ def proposed_result(record, baseline, evidence, evidence_vector=None):
     if not used:
         return baseline, used
     candidate = build_result(signals)
+    if (candidate.band, max(baseline.score, candidate.score)) <= (baseline.band, baseline.score):
+        return baseline, []
     # This is an optional positive overlay. The immutable original remains
     # visible, and adverse findings are disclosed, never rewritten as support.
     return replace(candidate, score=max(baseline.score, candidate.score),
@@ -238,24 +260,75 @@ def _venture_evidence(record, evidence):
             and item['category'] in TOPICS and re.search(TOPICS[item['category']], focus, re.I)]
 
 
+def _semantic_inputs(record, evidence):
+    """Bounded, auditable context + one unambiguous supported fact at a time.
+
+    The context is the owner's existing description, NOT verified narrative.
+    The control and candidates share exactly that text and framing. Source
+    names, confidence, payment and company-size scores are not embedded.
+    """
+    from zelda_api.financial_metrics import MONETARY_CATEGORIES
+    from zelda_api.truth_delta_models import ClaimedDatapoint
+    description = ' '.join((record.founder.description or '').split())
+    if not description:
+        return '', [], ''
+    context = description[:CONTEXT_CHARS]
+    if len(description) > CONTEXT_CHARS and ' ' in context:
+        context = context.rsplit(' ', 1)[0]
+    control = f'Profile context (self-reported): {context}\nSupported fact: '
+    labels = dict(ClaimedDatapoint.CATEGORY_CHOICES)
+    grouped = {}
+    for item in _venture_evidence(record, evidence):
+        for row in item['rows']:
+            if (row.get('state') != 'verified' or row.get('observed_role') != 'can_establish'
+                    or not row.get('observed_source')):
+                continue
+            value = row.get('observed_value_numeric')
+            if not isinstance(value, (int, float)) or not math.isfinite(value):
+                continue
+            currency = ((row.get('observed_currency') or 'currency not stated')
+                        if item['category'] in MONETARY_CATEGORIES else '')
+            period = row.get('observed_period_end') or (
+                f"FY{row['observed_fiscal_year']}" if row.get('observed_fiscal_year') else 'period not stated')
+            kind = row.get('observed_period_kind') or ''
+            fact = f"{labels.get(item['category'], item['category'])}: {currency} {value:,.15g}; {kind} {period}."
+            fact = ' '.join(fact.split())
+            if len(fact) <= FACT_CHARS:
+                grouped.setdefault(item['category'], {}).setdefault(fact, item['ref'])
+    candidates = []
+    for facts in grouped.values():
+        # Don't select a convenient period/value from an ambiguous category.
+        if len(facts) == 1:
+            fact, ref = next(iter(facts.items()))
+            candidates.append({'ref': ref, 'text': control + fact})
+    return control, candidates, context
+
+
 def prepare(record, principal):
     """Worker-side only. No paid API, no report generation, no profile writes."""
     validate_pair(record, principal)
     before = fingerprint(record, principal)
     original = baseline_for(record)
     evidence, gaps, current = evidence_for(record, principal)
-    vector = None
+    semantic = None
     eligible = _venture_evidence(record, evidence) if record.founder_id else []
     if (record.founder_id and eligible and not any(signal.contradicts for signal in original.signals)
             and not any(item['status'] == 'CONTRADICTED' or item.get('contains_conflict') for item in evidence)):
         from matchmaking.services.ai_engine import generate_profile_embedding
-        # Repetition of the same claim is not additional support.
-        text = '\n'.join(dict.fromkeys(f"{item['category']}: {item['statement']}" for item in eligible))
-        vector = generate_profile_embedding(text)
-        if not _finite_vector(vector):
+        control_text, candidates, context = _semantic_inputs(record, eligible)
+        if not candidates:
+            gaps.append('Business context or an unambiguous supported fact is unavailable; semantic alignment is unchanged.')
+        else:
+            control_vector = generate_profile_embedding(control_text)
+            embedded = [{**candidate, 'vector': generate_profile_embedding(candidate['text'])} for candidate in candidates]
+            if _finite_vector(control_vector):
+                semantic = {'context': context, 'context_source': 'owner profile description (self-reported)',
+                            'control_text': control_text, 'control_vector': control_vector,
+                            'candidates': [candidate for candidate in embedded if _finite_vector(candidate['vector'])]}
+        if not semantic or not semantic['candidates']:
             gaps.append('The local semantic comparison is unavailable; alignment is unchanged.')
-            vector = None
-    proposed, used = proposed_result(record, original, evidence, vector)
+            semantic = None
+    proposed, used = proposed_result(record, original, evidence, semantic)
     from .fulfillment import report_sections
     from zelda_api.truth_delta_models import TruthDeltaReport
     truth_delta = TruthDeltaReport.objects.filter(document=record.order.analysis_document).order_by('-created_at', '-id').first()
@@ -270,7 +343,7 @@ def prepare(record, principal):
         'version': VERSION, 'original': original.as_dict(), 'proposed': proposed.as_dict(),
         'original_signals': [{'name': signal.key.replace('_', ' ').title(), 'detail': signal.detail}
                              for signal in original.signals],
-        'evidence': evidence, 'gaps': gaps, 'used': used, 'evidence_vector': vector,
+        'evidence': evidence, 'gaps': gaps, 'used': used, 'semantic_comparison': semantic,
         'company': record.order.source_document.source_entity,
         'counterparty': (record.investor or record.buyer).company_name,
         'report_id': (record.order.analysis_document_id),
@@ -298,7 +371,7 @@ def private_alignment(principal, subject, counterparty, original):
             if fingerprint(record, principal) != record.input_fingerprint:
                 continue
             result, used = proposed_result(record, original, record.snapshot['evidence'],
-                                           record.snapshot.get('evidence_vector'))
+                                           record.snapshot.get('semantic_comparison'))
             if used and (result.band, result.score) > (best.band, best.score):
                 best, chosen = result, record
         except (PermissionDenied, KeyError, ValueError):

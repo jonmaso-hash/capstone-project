@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.core.exceptions import PermissionDenied
-from django.test import Client, SimpleTestCase, TestCase, override_settings
+from django.test import Client, SimpleTestCase, TestCase, override_settings, tag
 from django.urls import reverse
 from django.utils import timezone
 
@@ -17,13 +17,13 @@ from zelda_api.truth_delta_models import ClaimedDatapoint, TruthDeltaReport, TRU
 from zelda_api.vector_models import DocumentSource
 
 from .models import BundleReassessment, ZeldaOrder
-from .reassessment import evidence_for, fingerprint, prepare, private_alignment, proposed_result
+from .reassessment import _semantic_inputs, evidence_for, fingerprint, prepare, private_alignment, proposed_result
 from .tasks import prepare_bundle_reassessment
 from .zelda_catalog import PRODUCTS, REPORTS, role_catalog
 
 
 @override_settings(PASSWORD_HASHERS=['django.contrib.auth.hashers.MD5PasswordHasher'])
-class BundleReassessmentTests(TestCase):
+class BundleReassessmentFixtures(TestCase):
     def setUp(self):
         _mock_embedding_generation(self)
         self.owner = get_user_model().objects.create_user('bundle_founder', password='x')
@@ -79,8 +79,12 @@ class BundleReassessmentTests(TestCase):
                 engine_version=TRUTH_DELTA_SEMANTICS, details={'comparison': [row]})
         return claim, report
 
+    def embedding(self, text):
+        # Controlled arithmetic fixture, never a real-model quality claim.
+        return ([0.0, 1.0] + [0.0] * 382) if text.endswith('Supported fact: ') else self.focus
+
     def ready(self):
-        with patch('matchmaking.services.ai_engine.generate_profile_embedding', return_value=self.focus):
+        with patch('matchmaking.services.ai_engine.generate_profile_embedding', side_effect=self.embedding):
             digest, data = prepare(self.record, self.principal)
         self.record.input_fingerprint, self.record.snapshot, self.record.status = digest, data, 'preview'
         self.record.save()
@@ -90,6 +94,8 @@ class BundleReassessmentTests(TestCase):
         return self.client.post(self.url('bundle_reassessment_decide'), {
             'decision': choice, 'fingerprint': self.record.input_fingerprint, **kwargs})
 
+
+class BundleReassessmentTests(BundleReassessmentFixtures):
     def test_benefit_only_in_bundle_and_prices_catalogs_unchanged(self):
         self.assertEqual(PRODUCTS['complete_bundle'][1], 4999)
         self.assertIn('exclusive free match reassessment', PRODUCTS['complete_bundle'][2])
@@ -198,6 +204,97 @@ class BundleReassessmentTests(TestCase):
         self.assertEqual(self.decide('keep').status_code, 302)
         self.assertEqual(private_alignment(self.principal, self.founder, self.investor, baseline), (baseline, None))
 
+    def test_contextual_inputs_use_only_owner_context_and_supported_numeric_fact(self):
+        self.founder.description = 'We manufacture modular conveyors for warehouses. ' * 10
+        self.founder.save(update_fields=['description'])
+        self.claim(category='revenue', value=1948001)
+        self.claim(category='market_size', supported=False)
+        evidence, _, _ = evidence_for(self.record, self.principal)
+        control, candidates, context = _semantic_inputs(self.record, evidence)
+        self.assertLessEqual(len(context), 100)
+        self.assertIn('Profile context (self-reported): We manufacture', control)
+        self.assertEqual(len(candidates), 1)
+        self.assertEqual(candidates[0]['text'], control + 'Revenue: USD 1,948,001; annual FY2025.')
+        self.assertNotIn('Independent company filing', candidates[0]['text'])
+        self.assertNotIn('market', candidates[0]['text'])
+        data = self.ready()
+        self.assertEqual(data['semantic_comparison']['control_text'], control)
+        self.assertContains(self.client.get(self.url()), 'self-reported')
+        self.assertContains(self.client.get(self.url()), 'Context alone earns no increase.')
+
+    def test_missing_business_context_leaves_alignment_unchanged_without_model_call(self):
+        self.claim()
+        Application.objects.filter(pk=self.founder.pk).update(description='  ')
+        with patch('matchmaking.services.ai_engine.generate_profile_embedding') as embedding:
+            _, data = prepare(self.record, self.principal)
+        embedding.assert_not_called()
+        self.assertFalse(data['used'])
+        self.assertEqual(data['original'], data['proposed'])
+
+    def test_context_alone_or_a_worse_fact_earns_no_increase(self):
+        self.claim()
+        for enriched in (self.focus, [0.8, 0.6] + [0.0] * 382):
+            def embed(text):
+                return self.focus if text.endswith('Supported fact: ') else enriched
+            with self.subTest(enriched=enriched[:2]), patch(
+                    'matchmaking.services.ai_engine.generate_profile_embedding', side_effect=embed):
+                _, data = prepare(self.record, self.principal)
+            self.assertEqual(data['original'], data['proposed'])
+            self.assertFalse(data['used'])
+
+    def test_only_increment_above_context_and_original_is_credited(self):
+        from dataclasses import replace
+        from matchmaking.match_score import build_result
+        self.claim()
+        evidence, _, _ = evidence_for(self.record, self.principal)
+        base = evaluate_venture_match(self.founder, self.investor)
+        for original, control, enriched, expected in ((40, 70, 90, 60), (70, 40, 90, 90), (90, 40, 70, 90)):
+            def vector(value):
+                x = value / 100
+                return [x, (1 - x*x)**0.5] + [0.0] * 382
+            baseline = build_result([replace(s, value=original) if s.key == 'semantic' else s for s in base.signals])
+            comparison = {'control_vector': vector(control), 'candidates': [
+                {'ref': evidence[0]['ref'], 'vector': vector(enriched)}]}
+            result, used = proposed_result(self.record, baseline, evidence, comparison)
+            with self.subTest(original=original, control=control):
+                self.assertAlmostEqual(next(s.value for s in result.signals if s.key == 'semantic'), expected)
+                self.assertEqual(bool(used), expected > original)
+
+    def test_conflicting_supported_periods_are_not_cherry_picked_and_duplicates_do_not_stack(self):
+        self.claim(value=100)
+        self.claim(value=100)
+        evidence, _, _ = evidence_for(self.record, self.principal)
+        self.assertEqual(len(_semantic_inputs(self.record, evidence)[1]), 1)
+        self.claim(value=200)
+        with patch('matchmaking.services.ai_engine.generate_profile_embedding') as embedding:
+            _, data = prepare(self.record, self.principal)
+        embedding.assert_not_called()
+        self.assertEqual(data['original'], data['proposed'])
+        self.assertFalse(data['used'])
+
+    def test_same_value_in_different_periods_is_ambiguous(self):
+        self.claim(value=100)
+        _, report = self.claim(value=100)
+        report.details['comparison'][1].update(observed_fiscal_year=2024, claim_fiscal_year=2024,
+                                               observed_time_period='FY2024')
+        report.save()
+        evidence, _, _ = evidence_for(self.record, self.principal)
+        self.assertEqual(_semantic_inputs(self.record, evidence)[1], [])
+
+    def test_changed_algorithm_invalidates_legacy_approval_without_changing_history(self):
+        self.claim()
+        self.ready()
+        self.decide()
+        self.record.refresh_from_db()
+        history = copy.deepcopy(self.record.history)
+        baseline = evaluate_venture_match(self.founder, self.investor)
+        with patch('billing.reassessment.VERSION', 'bundle-alignment.3'):
+            self.assertEqual(self.decide().status_code, 409)
+            self.assertEqual(private_alignment(self.principal, self.founder, self.investor, baseline), (baseline, None))
+        self.record.refresh_from_db()
+        self.assertEqual(self.record.status, 'applied')
+        self.assertEqual(self.record.history, history)
+
     def test_unrelated_evidence_and_numeric_mandate_give_no_semantic_boost(self):
         self.claim(category='employees')
         with patch('matchmaking.services.ai_engine.generate_profile_embedding') as embedding:
@@ -275,7 +372,7 @@ class BundleReassessmentTests(TestCase):
                 with patch('matchmaking.services.ai_engine.generate_profile_embedding', return_value=vector):
                     _, data = prepare(self.record, self.principal)
                 self.assertEqual(data['original'], data['proposed'])
-                self.assertIsNone(data['evidence_vector'])
+                self.assertIsNone(data['semantic_comparison'])
 
     def test_changed_profile_source_or_report_invalidates_preview_and_overlay(self):
         self.claim()
@@ -315,7 +412,7 @@ class BundleReassessmentTests(TestCase):
     def test_worker_saves_preview_without_applying_and_ignores_old_generation(self):
         self.claim()
         before = DocumentSource.objects.count(), TruthDeltaReport.objects.count(), ZeldaOrder.objects.count()
-        with patch('matchmaking.services.ai_engine.generate_profile_embedding', return_value=self.focus):
+        with patch('matchmaking.services.ai_engine.generate_profile_embedding', side_effect=self.embedding):
             prepare_bundle_reassessment(self.record.pk, str(self.record.generation))
         self.record.refresh_from_db()
         self.assertEqual(self.record.status, 'preview')
@@ -344,7 +441,8 @@ class BundleReassessmentTests(TestCase):
         self.assertContains(response, '&lt;script&gt;alert(1)&lt;/script&gt;')
         self.assertNotContains(response, '<form')
         self.assertNotContains(response, 'csrfmiddlewaretoken')
-        self.assertNotContains(response, 'evidence_vector')
+        for internal in ('evidence_vector', 'control_vector', 'control_text', 'semantic_comparison'):
+            self.assertNotContains(response, internal)
         self.assertNotContains(response, '33.33')
         report_url = reverse('billing:zelda_report', args=[self.order.pk, 'truth_delta'])
         report = self.client.get(report_url + '?download=1')
@@ -455,6 +553,51 @@ class BundleReassessmentTests(TestCase):
         result, record = private_alignment(self.principal, seller, buyer, evaluate_deal_match(seller, buyer))
         self.assertEqual(result.band.label, 'Strong')
         self.assertEqual(record.pk, self.record.pk)
+
+
+@tag('real_model')
+class FounderSemanticModelTests(BundleReassessmentFixtures):
+    """Predeclared positive control: real pinned embeddings, synthetic verdicts.
+
+    CI provisions the cache. A missing model fails loudly; it never skips or
+    substitutes vectors. Local web-only environments must explicitly exclude
+    this tag and report that limitation.
+    """
+    def test_supported_arr_can_improve_a_relevant_manufacturing_pair(self):
+        from matchmaking.services.ai_engine import generate_profile_embedding, calculate_similarity
+        description = 'We manufacture modular conveyors for warehouses.'
+        focus = 'Manufacturing companies with annual recurring revenue and established customers'
+        founder_vector = generate_profile_embedding(description)
+        focus_vector = generate_profile_embedding(focus)
+        self.assertEqual(len(founder_vector), 384, 'Provision the pinned offline model cache before this test.')
+        self.assertEqual(len(focus_vector), 384)
+        Application.objects.filter(pk=self.founder.pk).update(
+            description=description, description_vector=founder_vector, sector='Manufacturing')
+        InvestorApplication.objects.filter(pk=self.investor.pk).update(
+            investment_focus=focus, focus_vector=focus_vector)
+        self.claim(category='arr', value=2000000)
+        digest, data = prepare(self.record, self.principal)
+        comparison = data['semantic_comparison']
+        self.assertIsNotNone(comparison)
+        control = calculate_similarity(comparison['control_vector'], focus_vector)
+        enriched = calculate_similarity(comparison['candidates'][0]['vector'], focus_vector)
+        original_semantic = calculate_similarity(founder_vector, focus_vector)
+        print('Founder real-model control: original=%0.4f context=%0.4f enriched=%0.4f original_score=%s proposed_score=%s' % (
+            original_semantic, control, enriched, data['original']['score'], data['proposed']['score']))
+        self.assertGreater(enriched, max(control, original_semantic))
+        self.assertGreater(data['proposed']['score'], data['original']['score'])
+        self.assertEqual(data['used'], [data['evidence'][0]['ref']])
+        self.record.input_fingerprint, self.record.snapshot, self.record.status = digest, data, 'preview'
+        self.record.save()
+        self.assertEqual(self.decide().status_code, 302)
+        baseline = evaluate_venture_match(self.founder, self.investor)
+        updated, selected = private_alignment(self.principal, self.founder, self.investor, baseline)
+        self.assertGreater(updated.score, baseline.score)
+        self.assertEqual(selected.pk, self.record.pk)
+        self.source.raw_text_full += ' changed'
+        self.source.save(update_fields=['raw_text_full'])
+        self.assertEqual(private_alignment(self.principal, self.founder, self.investor, baseline), (baseline, None))
+        self.assertEqual(self.decide().status_code, 409)
 
 
 class EvidencePresentationTests(SimpleTestCase):
