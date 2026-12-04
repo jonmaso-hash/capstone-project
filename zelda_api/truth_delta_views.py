@@ -44,6 +44,25 @@ class TruthDeltaVerifyView(APIView):
                     status=status.HTTP_402_PAYMENT_REQUIRED
                 )
 
+            # The credit check above cannot see runs that never write a report
+            # (in flight, no claims, failed), so each accepted run is also
+            # counted here: one per document at a time, a few per day. Staff
+            # stay exempt, as they are from credits. Fails closed.
+            if not request.user.is_staff:
+                from accounts import rate_limits
+                _tokens, refused = rate_limits.reserve_all([
+                    ('truth_delta_verify_document', str(doc.pk)),
+                    ('truth_delta_verify_user', str(request.user.pk)),
+                ])
+                if refused:
+                    message = (
+                        'Verification is already running for this document. Try again in a few minutes.'
+                        if refused[0] == 'truth_delta_verify_document'
+                        else "You have reached today's verification limit. Please try again tomorrow."
+                    )
+                    return Response({"error": message, "code": "rate_limited"},
+                                    status=status.HTTP_429_TOO_MANY_REQUESTS)
+
             logger.info(f"Starting Truth Delta verification for document {document_id}")
 
             # Queue async verification task

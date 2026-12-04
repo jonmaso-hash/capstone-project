@@ -51,6 +51,14 @@ LIMITS = {
     'identity_check_global': (200, timedelta(hours=1)),
     'zelda_company_search_user': (120, timedelta(hours=1)),
     'zelda_product_intake_user': (20, timedelta(days=1)),
+    # Run Verification (zelda_api/truth_delta_views.py::TruthDeltaVerifyView).
+    # Each accepted run queues paid model work -- verification, Entity
+    # Integrity and a fresh memo -- but the credit pool only counts a run once
+    # its TruthDeltaReport exists. A run still in flight, one that finds no
+    # claims and one that fails write no report, so without these an owner
+    # could queue them without limit while the credit check kept passing.
+    'truth_delta_verify_document': (1, timedelta(minutes=10)),
+    'truth_delta_verify_user': (5, timedelta(days=1)),
 }
 
 # The identifier the platform-wide ceiling counts against -- one bucket for
