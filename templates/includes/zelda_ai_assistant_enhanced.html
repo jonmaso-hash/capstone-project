@@ -594,9 +594,10 @@
             </div>
             <div class="flex-grow-1">
                 <h5 class="fw-bold m-0 text-white">Zelda Intelligence</h5>
-                <div class="zelda-status status-active" style="margin-top: 0.5rem;">
-                    <span class="d-inline-block" style="width: 8px; height: 8px; background: var(--zelda-success); border-radius: 50%; animation: glowPulse 1s infinite;"></span>
-                    Pipeline Active
+                {# Reflects real work: "Processing" only while a report poll is waiting on the pipeline. #}
+                <div class="zelda-status status-active" id="zelda-pipeline-status" data-state="idle" role="status" aria-live="polite" style="margin-top: 0.5rem;">
+                    <span class="d-inline-block zelda-pipeline-dot" style="width: 8px; height: 8px; background: var(--zelda-success); border-radius: 50%;"></span>
+                    <span class="zelda-pipeline-label">Ready</span>
                 </div>
                 <div class="small text-white-50 mt-2">
                     {% if user.match_founder_profile %}
@@ -1800,7 +1801,27 @@
     const ZELDA_MEMO_POLL_TIMEOUT_MS = 10 * 60 * 1000;
     const _zeldaMemoPolls = {};
 
+    let _zeldaPendingPolls = 0;
+    function setPipelineBusy(delta) {
+        _zeldaPendingPolls = Math.max(0, _zeldaPendingPolls + delta);
+        const el = document.getElementById('zelda-pipeline-status');
+        if (!el) return;
+        const busy = _zeldaPendingPolls > 0;
+        el.dataset.state = busy ? 'processing' : 'idle';
+        el.querySelector('.zelda-pipeline-label').textContent = busy ? 'Processing a report…' : 'Ready';
+        el.querySelector('.zelda-pipeline-dot').style.animation = busy ? 'glowPulse 1s infinite' : '';
+    }
+
     async function fetchMemoWhenReady(docId, pollKey, onPending) {
+        let counted = false;
+        try {
+            return await _fetchMemoWhenReady(docId, pollKey, () => { counted = true; setPipelineBusy(1); onPending(); });
+        } finally {
+            if (counted) setPipelineBusy(-1);
+        }
+    }
+
+    async function _fetchMemoWhenReady(docId, pollKey, onPending) {
         const token = {};
         _zeldaMemoPolls[pollKey] = token;
         const startedAt = Date.now();

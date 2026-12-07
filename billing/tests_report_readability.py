@@ -161,3 +161,18 @@ class OwnedReportAccessTests(TestCase):
         source = open('templates/includes/zelda_ai_assistant_enhanced.html', encoding='utf-8').read()
         self.assertIn('Orders not ready yet', source)
         self.assertIn('These are not saved reports.', source)
+
+
+class PipelineStatusLabelTests(SimpleTestCase):
+    """Walkthrough W08: the header must not claim activity that is not happening."""
+    def test_badge_is_idle_by_default_and_driven_by_the_memo_poll(self):
+        source = open('templates/includes/zelda_ai_assistant_enhanced.html', encoding='utf-8').read()
+        self.assertNotIn('Pipeline Active', source)
+        header = source[source.index('id="zelda-pipeline-status"'):][:600]
+        self.assertIn('data-state="idle"', header)
+        self.assertIn('>Ready<', header)
+        self.assertNotIn('animation', header)
+        wrapper = source[source.index('async function fetchMemoWhenReady'):source.index('async function _fetchMemoWhenReady')]
+        self.assertIn('setPipelineBusy(1)', wrapper)
+        self.assertIn('finally', wrapper)
+        self.assertIn('setPipelineBusy(-1)', wrapper)
