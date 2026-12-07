@@ -93,7 +93,9 @@ def current_membership(user):
     else:
         storage_mb = None
     if role and premium:
-        links.append(dict(label='Your analytics', url=reverse('accounts:profile_analysis', args=[user.username])))
+        # Named after the benefit it delivers, so the plan list and the link agree.
+        links.append(dict(label='Founder Insights' if role == 'founder' else 'Your analytics',
+                          url=reverse('accounts:profile_analysis', args=[user.username])))
     if role in ('investor', 'buyer') and premium:
         route = 'export_search_csv' if role == 'investor' else 'export_acquisition_csv'
         links.append(dict(label='Export CSV', url=reverse('matchmaking:' + route)))

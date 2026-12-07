@@ -479,7 +479,8 @@
 
     <!-- Profile Views (detailed) -->
     <div class="card shadow-sm border-0 p-4 mb-4">
-        <h6 class="fw-bold text-uppercase small text-muted mb-3">Profile Views</h6>
+        <h6 class="fw-bold text-uppercase small text-muted mb-1">Profile Views</h6>
+        <p class="small text-muted mb-3" data-profile-views-scope>Private breakdown by time window, visible only to you. {% if public_view_count_shown %}Visitors see only your total view count on your public profile.{% else %}Visitors do not see your view count; you turned it off in Settings.{% endif %}</p>
         <div class="row g-3 mb-3">
             <div class="col-6 col-md-3">
                 <div class="card p-3 bg-success text-white shadow-sm border-0 h-100">
