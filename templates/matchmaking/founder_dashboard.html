@@ -298,9 +298,17 @@
             <div class="card h-100 shadow-sm border-0 rounded-3 hover-lift{% if match.reassessment %} has-reassessment{% endif %}">
                 <div class="card-body p-4 d-flex flex-column">
                     <div class="d-flex justify-content-between align-items-start mb-2">
-                        <h5 class="fw-bold text-dark mb-0">{{ match.investor.company_name|default:"Private Venture Partner" }}</h5>
+                        {# The name opens the investor's read-only profile; the intro request stays on this card. #}
+                        <h5 class="fw-bold text-dark mb-0"><a href="{% url 'accounts:profile' match.investor.user.username %}" class="text-reset investor-profile-link" aria-label="View {{ match.investor.company_name|default:'investor' }} profile">{{ match.investor.company_name|default:"Private Venture Partner" }}</a></h5>
                         <span class="badge bg-success text-white small">{{ match.band }}</span>
                     </div>
+                    {% if match.ai_insights %}
+                    {# Same signals the band came from; labels only, no score. #}
+                    <p class="small mb-2" data-match-why><span class="fw-semibold">Why this match:</span>
+                        {% for pillar in match.ai_insights.pillars %}{% if pillar.title != 'Overall fit' %}{{ pillar.title }} — {{ pillar.score }}{% if not forloop.last %} · {% endif %}{% endif %}{% endfor %}
+                        <span class="text-muted d-block">Compared from your stated sector and raise stage with their stated focus{% if match.investor.investment_stage %} and stage ({{ match.investor.investment_stage }}){% endif %}.</span>
+                    </p>
+                    {% endif %}
                     {% if match.reassessment %}<p class="small"><a class="d-block py-1" href="{% url 'billing:bundle_reassessment_detail' match.reassessment.order_id match.reassessment.pk %}">Your applied evidence update · review original alignment and limitations</a></p>{% endif %}
                     <p class="text-muted small line-clamp-3 mb-3">{{ match.investor.investment_focus|default:"No stated focus." }}</p>
                     <div class="mt-auto">
