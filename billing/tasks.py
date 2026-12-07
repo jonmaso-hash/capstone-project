@@ -49,6 +49,13 @@ def fulfill_zelda_order(order_id):
                 order.analysis_document = clone_source(order, 'pitch_deck')
             if 'valuation' in order.reports and not order.valuation_document_id:
                 order.valuation_document = clone_source(order, 'business_valuation')
+            if order.entity_report_id and order.entity_report.status == 'failed':
+                # A retried run must not keep pointing at the failed report while the
+                # new one is built: reconciliation (any status poll) would read it,
+                # flip the order straight back to failed and reopen the retry, so a
+                # second click would build the report again. The failed report stays
+                # in the database; the order just stops citing it.
+                order.entity_report = None
             order.status, order.finished_at = 'processing', None
             order.save()
         if 'entity' in order.reports:

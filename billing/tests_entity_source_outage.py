@@ -113,6 +113,32 @@ class EntitySourceOutageTests(TestCase):
         self.assertNotIn('Sources not reached', titles)
         self.assertIn('SEC filer record', titles)
 
+    def test_a_status_poll_during_the_retried_run_does_not_reopen_the_retry(self):
+        """Reproduces WO1 QA: the order page polled status while the retried
+        build was running. The order still pointed at the old FAILED report, so
+        reconciliation flipped it back to failed, a second Retry click was
+        accepted, and the report was built twice."""
+        self.fulfil(find_sec_filer=mock.Mock(side_effect=TIMEOUT))
+        with mock.patch('billing.tasks.fulfill_zelda_order.delay'):
+            with self.captureOnCommitCallbacks(execute=True):
+                self.client.post(reverse('billing:zelda_order_retry', args=[self.order.id]))
+        seen = {}
+
+        def sec_answers_while_the_page_polls(*args, **kwargs):
+            seen['poll'] = self.status_json()['status']
+            with mock.patch('billing.tasks.fulfill_zelda_order.delay') as queued:
+                with self.captureOnCommitCallbacks(execute=True):
+                    seen['second_retry'] = self.client.post(
+                        reverse('billing:zelda_order_retry', args=[self.order.id])).status_code
+            seen['queued_again'] = queued.called
+            return sec_identity.FilerLookup('not_found')
+
+        built_before = R.objects.count()
+        order = self.fulfil(find_sec_filer=mock.Mock(side_effect=sec_answers_while_the_page_polls))
+        self.assertEqual(seen, {'poll': 'processing', 'second_retry': 409, 'queued_again': False})
+        self.assertEqual(order.status, 'ready')
+        self.assertEqual(R.objects.count(), built_before + 1)     # exactly one new report for the retry
+
     def test_partial_outage_keeps_completed_findings_and_names_the_unreached_source(self):
         order = self.fulfil(find_sec_filer=mock.Mock(return_value=NIKE), company_record=mock.Mock(side_effect=TIMEOUT))
         self.assertEqual((order.status, order.entity_report.status), ('ready', R.COMPLETE))
