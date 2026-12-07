@@ -157,15 +157,39 @@ def build_entity_verification_report(document):
     )
 
 
+def _reason(reason):
+    """Rows carry `reason` only when there is one, so stored rows keep their shape."""
+    return {'reason': reason} if reason else {}
+
+
+def is_source_outage(row):
+    from .entity_verification_models import EntityVerificationReport as R
+    return row.get('result') == R.COULDNT_CHECK and row.get('reason') == R.SOURCE_UNAVAILABLE
+
+
+def no_completed_checks(rows):
+    """True when every row is a temporary source outage (or there are no rows)."""
+    return all(is_source_outage(row) for row in rows)
+
+
+def unreachable_sources(rows):
+    """The public sources that did not answer, in first-seen order, for the report's notice."""
+    seen = []
+    for row in rows:
+        if is_source_outage(row) and row.get('evidence_source') and row['evidence_source'] not in seen:
+            seen.append(row['evidence_source'])
+    return seen
+
+
 def build_document_identity_report(document):
     """Public registry evidence about the named document subject, never its uploader."""
     from .entity_verification_models import EntityVerificationReport as R
     report = R.objects.create(document=document, status=R.PENDING)
     rows = []
-    def add(check, claim, evidence_source, evidence, result, source_url=''):
+    def add(check, claim, evidence_source, evidence, result, source_url='', reason=''):
         rows.append(dict(check=check, claim=claim, interlink_source='Selected company / uploaded document',
                          evidence_source=evidence_source, evidence=evidence, result=result,
-                         source_url=source_url, checked_at=timezone.now().isoformat()))
+                         source_url=source_url, checked_at=timezone.now().isoformat(), **_reason(reason)))
     try:
         sec_identity.sec_findings(
             add, company_name=document.source_entity, company_claim=f'Company: {document.source_entity}',
@@ -174,8 +198,16 @@ def build_document_identity_report(document):
         )
         for row in rows:
             row['claim'], row['evidence'] = evidence_wording(row['claim']), evidence_wording(row['evidence'])
-        report.findings, report.checked_at, report.status = rows, timezone.now(), R.COMPLETE
+        # A temporary outage that left NO completed check is not a report: keep the
+        # rows for the record but fail it, so the paid order offers the existing
+        # free retry. Any completed check (a match, a "not found", an ambiguous
+        # name) makes it a report; outage rows are then labelled, not dropped.
+        status = R.FAILED if no_completed_checks(rows) else R.COMPLETE
+        report.findings, report.checked_at, report.status = rows, timezone.now(), status
         report.save(update_fields=['findings', 'checked_at', 'status'])
+        if status == R.FAILED:
+            logger.warning('Entity report %s: every public source was unreachable; marked failed for a free retry',
+                           report.pk)
     except Exception:
         mark_identity_check_failed(report)
         raise
@@ -286,11 +318,11 @@ def collect_findings(subject):
     checked_at = timezone.now().isoformat()
     rows = []
 
-    def add(check, claim, evidence_source, evidence, result, source_url=''):
+    def add(check, claim, evidence_source, evidence, result, source_url='', reason=''):
         rows.append({
             'check': check, 'claim': claim, 'interlink_source': described['source'],
             'evidence_source': evidence_source, 'evidence': evidence, 'result': result,
-            'source_url': source_url, 'checked_at': checked_at,
+            'source_url': source_url, 'checked_at': checked_at, **_reason(reason),
         })
 
     website = inputs['website']
@@ -764,7 +796,8 @@ def display_rows(report, *, evidence_subject=False):
     from .entity_verification_models import EntityVerificationReport as R
     rows = []
     for row in (report.findings or []):
-        row = dict(row, result_label=R.RESULT_LABELS.get(row.get('result'), ''), check_label=check_label(row.get('check')))
+        label = R.SOURCE_UNAVAILABLE_LABEL if is_source_outage(row) else R.RESULT_LABELS.get(row.get('result'), '')
+        row = dict(row, result_label=label, check_label=check_label(row.get('check')))
         if evidence_subject:
             row['claim'] = evidence_wording(row.get('claim', ''))
             row['evidence'] = evidence_wording(row.get('evidence', ''))
