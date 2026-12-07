@@ -252,12 +252,7 @@
                     <div class="row g-3">
                         {% for product in founder_zelda_products %}
                         <div class="col-md-6 col-xl-4">
-                            <button type="button"
-                                    class="card border-0 bg-light text-start w-100 h-100 p-0 shadow-sm"
-                                    data-bs-toggle="offcanvas"
-                                    data-bs-target="#aiAgentSidebar"
-                                    aria-controls="aiAgentSidebar"
-                                    data-zelda-product="{{ product.key }}">
+                            <div class="card border-0 bg-light text-start w-100 h-100 p-0 shadow-sm{% if product.coming_soon %} zelda-coming-soon-card{% endif %}" data-founder-product="{{ product.key }}">
                                 <span class="card-body d-block p-4">
                                     <span class="d-flex align-items-start justify-content-between gap-2">
                                         <span>
@@ -277,6 +272,9 @@
                                             <i class="bi bi-graph-up-arrow fs-3 text-warning"></i>
                                             {% endif %}
                                         </span>
+                                        {% if product.coming_soon %}
+                                        <span class="badge bg-secondary-subtle text-secondary border rounded-pill">Coming soon</span>
+                                        {% endif %}
                                         {% if product.purchased %}
                                         <span class="badge bg-success-subtle text-success border border-success rounded-pill">
                                             <i class="bi bi-check-circle-fill me-1"></i>Purchased
@@ -285,18 +283,32 @@
                                     </span>
                                     <span class="d-block fw-bold fs-5 mt-3">{{ product.name }}</span>
                                     <span class="d-block text-muted small mt-1">{{ product.description }}</span>
-                                    <span class="d-block fw-semibold mt-3">${{ product.price }} USD</span>
-                                    {% if product.last_purchased_at %}
+                                    {% if not product.coming_soon %}<span class="d-block fw-semibold mt-3">${{ product.price }} USD</span>{% endif %}
+                                    {% if product.latest_ready_at %}
                                     <span class="d-block small text-success mt-3">
-                                        {% if product.purchase_kind == 'package' %}Package last purchased{% else %}Report last updated{% endif %}
-                                        {{ product.last_purchased_at|date:"M j, Y, g:i A" }}
+                                        Latest saved {% if product.purchase_kind == 'package' %}package{% else %}report{% endif %}: {{ product.latest_ready_at|date:"M j, Y, g:i A" }}
                                     </span>
+                                    {% elif product.purchase_pending %}
+                                    <span class="d-block small text-warning-emphasis mt-3">Paid · report still processing · <a href="{{ product.latest_order_url }}">Order status</a></span>
+                                    {% elif product.purchase_failed %}
+                                    <span class="d-block small text-danger-emphasis mt-3">Paid · this run could not finish. <a href="{{ product.latest_order_url }}">Retry without another payment</a></span>
                                     {% endif %}
-                                    <span class="d-block small fw-semibold mt-2">
-                                        {{ product.cta_label }} <i class="bi bi-arrow-right ms-1"></i>
-                                    </span>
                                 </span>
-                            </button>
+                                <span class="card-footer bg-transparent border-0 px-4 pb-4 pt-0 d-flex flex-wrap gap-2">
+                                    {% if product.latest_ready_url %}
+                                    <a href="{{ product.latest_ready_url }}" class="btn btn-sm btn-success fw-semibold">
+                                        <i class="bi bi-file-earmark-text me-1" aria-hidden="true"></i>View latest {% if product.purchase_kind == 'package' %}reports{% else %}report{% endif %}
+                                    </a>
+                                    {% endif %}
+                                    <button type="button"
+                                            class="btn btn-sm {% if product.latest_ready_url or product.coming_soon %}btn-outline-secondary{% else %}btn-dark{% endif %}"
+                                            data-bs-toggle="offcanvas" data-bs-target="#aiAgentSidebar" aria-controls="aiAgentSidebar"
+                                            data-zelda-product="{{ product.key }}"
+                                            {% if product.coming_soon %}aria-label="{{ product.name }}, coming soon. Opens details and release notification."{% endif %}>
+                                        {{ product.cta_label }}
+                                    </button>
+                                </span>
+                            </div>
                         </div>
                         {% endfor %}
                     </div>

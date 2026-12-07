@@ -355,8 +355,16 @@ def create_valuation_purchase_checkout_session(request):
     """
     from zelda_api.vector_models import DocumentSource
     from zelda_api.quotas import valuation_unlock_price
+    from .zelda_catalog import is_coming_soon, coming_soon_message
 
     document_id = request.POST.get('document_id')
+    if is_coming_soon('valuation'):
+        # Business valuation purchases are Coming Soon (zelda_catalog). Unlocks
+        # already paid are still applied by the webhook below.
+        messages.info(request, coming_soon_message('valuation'))
+        if document_id and str(document_id).isdigit():
+            return redirect('zelda_api:valuation_report', document_id=int(document_id))
+        return redirect('zelda_api:valuation_request')
     document = DocumentSource.objects.filter(
         id=document_id, uploaded_by=request.user, document_type='business_valuation',
     ).first()

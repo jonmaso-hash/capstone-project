@@ -172,6 +172,8 @@ def build_document_identity_report(document):
             person_name='', person_claim='No representative authority asserted', claimed_year=None,
             founding_claim='No founding year asserted', selected_cik=document.external_cik or None,
         )
+        for row in rows:
+            row['claim'], row['evidence'] = evidence_wording(row['claim']), evidence_wording(row['evidence'])
         report.findings, report.checked_at, report.status = rows, timezone.now(), R.COMPLETE
         report.save(update_fields=['findings', 'checked_at', 'status'])
     except Exception:
@@ -727,6 +729,44 @@ def can_request_identity_check(user, subject):
     )
 
 
-def display_rows(report):
+def check_label(check):
+    """Reader-facing name for a finding key; unknown keys keep 'SEC' upper-case."""
     from .entity_verification_models import EntityVerificationReport as R
-    return [dict(row, result_label=R.RESULT_LABELS.get(row.get('result'), '')) for row in (report.findings or [])]
+    if check in R.CHECK_LABELS:
+        return R.CHECK_LABELS[check]
+    words = [('SEC' if word.lower() == 'sec' else word.lower()) for word in (check or '').split('_') if word]
+    if words and words[0] != 'SEC':
+        words[0] = words[0].capitalize()
+    return ' '.join(words)
+
+
+_PROFILE_WORDING = [
+    (re.compile(r'\bnot claimed on the profile\b'), 'not stated in the selected evidence'),
+    (re.compile(r'\bnot on the profile\b'), 'not stated in the selected evidence'),
+    (re.compile(r'\bperiod not stated on the profile\b'), 'period not stated in the selected evidence'),
+    (re.compile(r'\bnot compared with the profile\b'), 'not compared with the selected evidence'),
+]
+
+
+def evidence_wording(text):
+    """Reword profile-comparison phrases for a report about selected evidence.
+
+    Document-subject reports (build_document_identity_report) describe a company
+    named in uploaded evidence or an SEC selection, never the buyer's profile, so
+    "not on the profile" misdescribes what was compared.
+    """
+    for pattern, replacement in _PROFILE_WORDING:
+        text = pattern.sub(replacement, text or '')
+    return text
+
+
+def display_rows(report, *, evidence_subject=False):
+    from .entity_verification_models import EntityVerificationReport as R
+    rows = []
+    for row in (report.findings or []):
+        row = dict(row, result_label=R.RESULT_LABELS.get(row.get('result'), ''), check_label=check_label(row.get('check')))
+        if evidence_subject:
+            row['claim'] = evidence_wording(row.get('claim', ''))
+            row['evidence'] = evidence_wording(row.get('evidence', ''))
+        rows.append(row)
+    return rows

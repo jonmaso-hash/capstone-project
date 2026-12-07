@@ -301,6 +301,8 @@
         /* the tabs are wider than the panel: scroll this bar, not the whole body */
         flex-shrink: 0;
         overflow-x: auto;
+        /* a sideways trackpad swipe at either end must not become browser back/forward */
+        overscroll-behavior-x: contain;
     }
 
     .zelda-tab {
@@ -321,8 +323,70 @@
         border-bottom-color: var(--zelda-accent);
     }
 
+    /* Narrow panels: the strip scrolls, so say so. Sticky edge buttons appear
+       only while tabs are hidden on that side (touch); arrow keys move between
+       tabs for keyboard users. */
+    .zelda-tabs-more {
+        position: sticky;
+        z-index: 2;
+        flex: 0 0 44px;
+        display: none;
+        align-items: center;
+        justify-content: center;
+        border: none;
+        color: var(--zelda-primary, #1e1b4b);
+        font-size: 1.1rem;
+    }
+    /* -1rem: sticky insets start inside the strip's 1rem padding; cover it so no label slivers show. */
+    .zelda-tabs-more.is-right { right: -1rem; margin-left: -44px; background: linear-gradient(to right, rgba(248,250,252,0), #f8fafc 40%); }
+    .zelda-tabs-more.is-left { left: -1rem; margin-right: -44px; background: linear-gradient(to left, rgba(248,250,252,0), #f8fafc 40%); }
+    .zelda-tabs.more-right .zelda-tabs-more.is-right,
+    .zelda-tabs.more-left .zelda-tabs-more.is-left { display: flex; }
+    #aiAgentSidebar.zelda-fullscreen .zelda-tabs-more { display: none !important; }
+    .zelda-tab:focus-visible { outline: 2px solid var(--zelda-accent); outline-offset: -2px; }
+    /* Phones: long report names wrap to two lines so a whole tab, including its
+       "Soon" label, fits between the edge buttons instead of filling the strip. */
+    @media (max-width: 575.98px) {
+        #aiAgentSidebar:not(.zelda-fullscreen) .zelda-tab {
+            white-space: normal;
+            max-width: 15rem;
+            text-align: left;
+            line-height: 1.25;
+        }
+    }
+
     .zelda-tab:hover {
         color: var(--zelda-primary);
+    }
+
+    /* Coming Soon products: grayed, still focusable, and they open the info panel. */
+    .zelda-tab.zelda-tab-coming-soon {
+        color: #6b7280;  /* 4.8:1 on white: grayed but still readable (these are live controls) */
+        font-weight: 400;
+    }
+    .zelda-tab.zelda-tab-coming-soon > i { opacity: 0.5; }
+    .zelda-tab.zelda-tab-coming-soon.active {
+        color: #64748b;
+        border-bottom-color: #cbd5e1;
+    }
+    /* Leading "Coming Soon" label: its own line above the name, so it shows at any scroll position. */
+    .zelda-tab-soon {
+        display: block;
+        width: fit-content;
+        margin-bottom: 0.2rem;
+        padding: 0 0.45rem;
+        border-radius: 999px;
+        font-size: 0.7rem;
+        font-weight: 600;
+        line-height: 1.5;
+        white-space: nowrap;
+        background: #fef3c7;
+        color: #92400e;   /* 6.4:1 on #fef3c7 */
+        border: 1px solid #fde68a;
+    }
+    .zelda-tab.zelda-tab-coming-soon:focus-visible {
+        outline: 2px solid #64748b;
+        outline-offset: -2px;
     }
 
     /* Form Elements */
@@ -569,9 +633,10 @@
             </div>
             <div class="flex-grow-1">
                 <h5 class="fw-bold m-0 text-white">Zelda Intelligence</h5>
-                <div class="zelda-status status-active" style="margin-top: 0.5rem;">
-                    <span class="d-inline-block" style="width: 8px; height: 8px; background: var(--zelda-success); border-radius: 50%; animation: glowPulse 1s infinite;"></span>
-                    Pipeline Active
+                {# Reflects real work: "Processing" only while a report poll is waiting on the pipeline. #}
+                <div class="zelda-status status-active" id="zelda-pipeline-status" data-state="idle" role="status" aria-live="polite" style="margin-top: 0.5rem;">
+                    <span class="d-inline-block zelda-pipeline-dot" style="width: 8px; height: 8px; background: var(--zelda-success); border-radius: 50%;"></span>
+                    <span class="zelda-pipeline-label">Ready</span>
                 </div>
                 <div class="small text-white-50 mt-2">
                     {% if user.match_founder_profile %}
@@ -634,7 +699,8 @@
         </div>
 
         <!-- HUB NAVIGATION -->
-        <div class="zelda-tabs" style="margin: 0 -1rem 0 -1rem; padding: 0 1rem;">
+        <div class="zelda-tabs" role="tablist" aria-label="Zelda sections and reports" style="margin: 0 -1rem 0 -1rem; padding: 0 1rem;">
+            <button type="button" class="zelda-tabs-more is-left" tabindex="-1" aria-hidden="true" data-tabs-scroll="-1"><i class="bi bi-chevron-left"></i></button>
             <button class="zelda-tab active" data-tab="ask">
                 <i class="bi bi-stars me-2"></i>Ask Zelda
             </button>
@@ -659,7 +725,9 @@
             </button>
             {% load zelda_products %}{% zelda_role_products as zelda_catalog %}
             {% for product in zelda_catalog %}
-                <button class="zelda-tab" data-tab="product-{{ product.key }}">
+                <button class="zelda-tab{% if product.coming_soon %} zelda-tab-coming-soon{% endif %}" data-tab="product-{{ product.key }}"{% if product.coming_soon %} aria-label="About {{ product.name }}, coming soon. Opens details and a release notification." title="Coming soon with Zelda 2.0"{% endif %}>
+                    {# The label leads the tab so it is visible whenever any part of the tab is: long names put a trailing badge off-screen. #}
+                    {% if product.coming_soon %}<span class="zelda-tab-soon" aria-hidden="true"><i class="bi bi-hourglass-split me-1"></i>Coming Soon</span>{% endif %}
                     {% if product.key == 'intelligence_memo' %}<i class="bi bi-stars me-2"></i>
                     {% elif product.key == 'truth_delta' or product.key == 'truth_delta_diligence' %}<i class="bi bi-shield-check me-2"></i>
                     {% elif product.key == 'truth_delta_credit_pack' %}<i class="bi bi-ticket-perforated me-2"></i>
@@ -671,7 +739,9 @@
                     {% endif %}{{ product.name }}
                 </button>
             {% endfor %}
+            <button type="button" class="zelda-tabs-more is-right" tabindex="-1" aria-hidden="true" data-tabs-scroll="1"><i class="bi bi-chevron-right"></i></button>
         </div>
+        <p class="zelda-tabs-hint small text-muted mb-2 d-none" id="zelda-tabs-hint">More reports: scroll the tabs or use ›</p>
 
         {% include 'includes/zelda_product_panels.html' %}
 
@@ -779,13 +849,13 @@
                 Opening a memo by raw document ID is a staff tool. Everyone else opens
                 reports from the Library. The lookup stays in the page, hidden, because
                 the analyze flow writes the document into #memo-doc-id and loadMemo()
-                reads it back.
+                reads it back. Hide only that lookup: a broader selector once also
+                hid #memo-content, so non-staff saw an empty memo viewer.
                 {% endcomment %}
-                <style>#tab-memo .zelda-card > div { display: none !important; }</style>
                 <p class="small text-muted mb-0" id="memo-library-hint">Open your reports from the <strong>Library</strong> tab.</p>
                 {% endif %}
 
-                <div>
+                <div id="memo-doc-lookup"{% if not user.is_staff %} class="d-none"{% endif %}>
                     <label class="small text-muted d-block mb-2">Document ID</label>
                     <div class="input-group" style="gap: 0.5rem;">
                         <input 
@@ -950,7 +1020,8 @@
     const subjectSearchButton = document.getElementById('zelda-subject-search');
     if (subjectSearchButton) {
         subjectSearchButton.addEventListener('click', () => {
-            const firstProductTab = document.querySelector('.zelda-tab[data-tab^="product-"]');
+            const firstProductTab = document.querySelector('.zelda-tab[data-tab^="product-"]:not(.zelda-tab-coming-soon)')
+                || document.querySelector('.zelda-tab[data-tab^="product-"]');
             if (firstProductTab) firstProductTab.click();
         });
     }
@@ -962,6 +1033,83 @@
             if (target) target.click();
         });
     });
+
+    // ── Tab strip: ARIA state, roving focus, keep the active tab in view ──
+    (function () {
+        const strip = document.querySelector('#aiAgentSidebar .zelda-tabs');
+        if (!strip) return;
+        const hint = document.getElementById('zelda-tabs-hint');
+        const tabs = () => [...strip.querySelectorAll('.zelda-tab')];
+        const visibleTabs = () => tabs().filter(t => t.offsetParent !== null && t.getAttribute('aria-hidden') !== 'true');
+        tabs().forEach(t => {
+            t.setAttribute('role', 'tab');
+            t.setAttribute('type', 'button');
+            const panel = document.getElementById(`tab-${t.dataset.tab}`);
+            if (panel) { t.setAttribute('aria-controls', panel.id); panel.setAttribute('role', 'tabpanel'); }
+        });
+        function updateEdges() {
+            const max = strip.scrollWidth - strip.clientWidth;
+            const column = getComputedStyle(strip).flexDirection === 'column';
+            const left = !column && strip.scrollLeft > 4;
+            const right = !column && max - strip.scrollLeft > 4;
+            strip.classList.toggle('more-left', left);
+            strip.classList.toggle('more-right', right);
+            if (hint) hint.classList.toggle('d-none', !(right && strip.scrollLeft < 4));
+        }
+        function revealActive() {
+            const active = strip.querySelector('.zelda-tab.active');
+            if (!active || getComputedStyle(strip).flexDirection === 'column') return updateEdges();
+            const pad = 48;   // room for the sticky edge button
+            const a = active.offsetLeft - strip.offsetLeft, b = a + active.offsetWidth;
+            // A tab wider than the free space shows its start (its name), not its end.
+            if (a - pad < strip.scrollLeft || b - a + 2 * pad > strip.clientWidth) strip.scrollLeft = Math.max(0, a - pad);
+            else if (b + pad > strip.scrollLeft + strip.clientWidth) strip.scrollLeft = b + pad - strip.clientWidth;
+            updateEdges();
+        }
+        let shownActive = null;
+        function sync() {
+            const active = strip.querySelector('.zelda-tab.active');
+            tabs().forEach(t => {
+                const on = t === active;
+                t.setAttribute('aria-selected', on ? 'true' : 'false');
+                t.tabIndex = on ? 0 : -1;
+            });
+            shownActive = active;
+            revealActive();
+        }
+        window.zeldaSyncTabs = sync;
+        // Re-centre only when the ACTIVE TAB changes. The strip's own edge classes
+        // (more-left/more-right) change on every scroll; reacting to those pulled
+        // the strip back to the active tab mid-swipe, so it could not scroll.
+        new MutationObserver(() => {
+            if (strip.querySelector('.zelda-tab.active') !== shownActive) sync();
+        }).observe(strip, { subtree: true, attributes: true, attributeFilter: ['class'] });
+        strip.addEventListener('scroll', updateEdges, { passive: true });
+        // Mobile browsers fire resize while the toolbar hides during a scroll: only refresh the edge cues.
+        window.addEventListener('resize', updateEdges);
+        const sidebar = document.getElementById('aiAgentSidebar');
+        if (sidebar) sidebar.addEventListener('shown.bs.offcanvas', sync);
+        strip.querySelectorAll('[data-tabs-scroll]').forEach(btn => btn.addEventListener('click', () => {
+            strip.scrollBy({ left: Number(btn.dataset.tabsScroll) * strip.clientWidth * 0.7, behavior: 'smooth' });
+        }));
+        strip.addEventListener('keydown', ev => {
+            const list = visibleTabs();
+            const i = list.indexOf(document.activeElement);
+            if (i < 0) return;
+            const next = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: list.length - 1 }[ev.key];
+            if (next === undefined) return;
+            ev.preventDefault();
+            const target = list[(next + list.length) % list.length];
+            list.forEach(t => { t.tabIndex = t === target ? 0 : -1; });
+            target.focus({ preventScroll: true });
+            const a = target.offsetLeft - strip.offsetLeft;
+            if (a < strip.scrollLeft + 48 || a + target.offsetWidth > strip.scrollLeft + strip.clientWidth - 48) {
+                strip.scrollLeft = Math.max(0, a - 48);
+            }
+            updateEdges();
+        });
+        sync();
+    })();
 
     document.querySelectorAll('.zelda-tab').forEach(tab => {
         tab.addEventListener('click', function() {
@@ -1480,15 +1628,23 @@
             }
         });
         if (data.purchases && data.purchases.length) {
-            const rows = data.purchases.map(purchase => `<div class="p-3 bg-light rounded-3">
+            const dateLabel = iso => { const d = iso ? new Date(iso) : null; return d && !isNaN(d) ? d.toLocaleDateString(undefined, {year: 'numeric', month: 'short', day: 'numeric'}) : ''; };
+            const purchaseRow = purchase => `<div class="p-3 bg-light rounded-3" data-purchase-state="${zeldaEscape(purchase.state || '')}">
                 <div class="d-flex justify-content-between align-items-start gap-2">
                     <a href="${zeldaEscape(purchase.url)}" class="small fw-bold">${zeldaEscape(purchase.company)} · ${zeldaEscape(purchase.product)}</a>
                     ${renderLibraryDismiss('order', purchase.order_id, purchase.company + ' · ' + purchase.product)}
                 </div>
-                <div class="small text-muted">${zeldaEscape(purchase.status)}</div>
-                ${(purchase.reports || []).map(report => `<a class="d-block small mt-1" href="${zeldaEscape(report.url)}">${zeldaEscape(report.name)}</a>`).join('')}
-            </div>`).join('');
-            cards.unshift(`<div class="zelda-card p-3"><h6 class="fw-bold">Purchased intelligence</h6><div class="d-grid gap-2">${rows}</div></div>`);
+                <div class="small text-muted">${purchase.ready
+                    ? `Generated ${zeldaEscape(dateLabel(purchase.ready_at || purchase.created_at))}`
+                    : `${zeldaEscape(purchase.status)} · started ${zeldaEscape(dateLabel(purchase.created_at))}`}${purchase.evidence ? ` · Evidence: ${zeldaEscape(purchase.evidence)}` : ''}</div>
+                ${(purchase.reports || []).map(report => `<a class="d-block small mt-1" href="${zeldaEscape(report.url)}">View ${zeldaEscape(report.name)}</a>`).join('')}
+            </div>`;
+            const ready = data.purchases.filter(p => p.ready);
+            const pending = data.purchases.filter(p => !p.ready);
+            let html = '';
+            if (ready.length) html += `<h6 class="fw-bold">Your reports</h6><div class="d-grid gap-2 mb-3">${ready.map(purchaseRow).join('')}</div>`;
+            if (pending.length) html += `<h6 class="fw-bold small text-muted">Orders not ready yet</h6><p class="small text-muted mb-2">Unpaid, processing or failed orders. These are not saved reports.</p><div class="d-grid gap-2">${pending.map(purchaseRow).join('')}</div>`;
+            cards.unshift(`<div class="zelda-card p-3" data-library-purchases="true">${html}</div>`);
         }
         if (!cards.length) {
             cards.push(`<div class="zelda-card p-3" data-library-empty="true">
@@ -1621,7 +1777,10 @@
     // as a filled bar, an "N/10" label, and a one-line explanation.
     // ──────────────────────────────────────────────────────────────────────────
 
-    function renderConfidenceGauge(containerEl, score0to1, label) {
+    // The score is DOCUMENT COVERAGE: how many business areas the submitted
+    // material addresses. It never implies a claim is verified. Evidence
+    // verdicts, when a Truth Delta exists, are shown as a separate line.
+    function renderConfidenceGauge(containerEl, score0to1, label, verdicts, evidenceUrl) {
         if (!containerEl) return;
         const pct = Math.max(0, Math.min(100, Math.round((score0to1 || 0) * 100)));
         const tenScale = (Math.round(pct / 10 * 10) / 10).toFixed(1).replace(/\.0$/, '');
@@ -1629,13 +1788,13 @@
         let color, explanation;
         if (pct >= 70) {
             color = '#198754';
-            explanation = 'Strong evidence base — most claims are well-supported by the source documents.';
+            explanation = 'Broad coverage — the submitted documents address most of the business areas Zelda reviews.';
         } else if (pct >= 40) {
             color = '#ffc107';
-            explanation = 'Partial evidence base — some claims are inferred or missing supporting detail.';
+            explanation = 'Partial coverage — some business areas are thin or missing in the submitted documents.';
         } else {
             color = '#dc3545';
-            explanation = 'Limited evidence base — treat this output as a starting point, not a final answer.';
+            explanation = 'Limited coverage — the submitted documents leave most business areas unaddressed.';
         }
 
         containerEl.innerHTML = `
@@ -1646,7 +1805,9 @@
             <div style="height: 8px; background: #e9ecef; border-radius: 999px; overflow: hidden;">
                 <div class="zelda-gauge-fill" style="height: 100%; width: 0%; background: ${color}; border-radius: 999px; transition: width 0.6s ease;"></div>
             </div>
-            <p class="text-muted mb-0 mt-1" style="font-size: 0.75rem;">${explanation}</p>
+            <p class="text-muted mb-0 mt-1" style="font-size: 0.75rem;">${explanation} Coverage describes what the documents discuss, not whether any claim is verified.</p>
+            ${verdicts ? `<p class="mb-0 mt-1 zelda-evidence-verdicts" style="font-size: 0.75rem;"><span class="fw-semibold">Evidence verdicts:</span> ${Number(verdicts.verified) || 0} supported · ${Number(verdicts.contradicted) || 0} contradicted · ${Number(verdicts.not_established) || 0} not established${evidenceUrl ? ` · <a href="${zeldaEscape(evidenceUrl)}">Evidence report</a>` : ''}</p>`
+                       : `<p class="text-muted mb-0 mt-1 zelda-evidence-verdicts" style="font-size: 0.75rem;">No evidence check has been recorded for this document.</p>`}
         `;
 
         // setTimeout (not requestAnimationFrame) so the fill still animates in
@@ -1761,7 +1922,27 @@
     const ZELDA_MEMO_POLL_TIMEOUT_MS = 10 * 60 * 1000;
     const _zeldaMemoPolls = {};
 
+    let _zeldaPendingPolls = 0;
+    function setPipelineBusy(delta) {
+        _zeldaPendingPolls = Math.max(0, _zeldaPendingPolls + delta);
+        const el = document.getElementById('zelda-pipeline-status');
+        if (!el) return;
+        const busy = _zeldaPendingPolls > 0;
+        el.dataset.state = busy ? 'processing' : 'idle';
+        el.querySelector('.zelda-pipeline-label').textContent = busy ? 'Processing a report…' : 'Ready';
+        el.querySelector('.zelda-pipeline-dot').style.animation = busy ? 'glowPulse 1s infinite' : '';
+    }
+
     async function fetchMemoWhenReady(docId, pollKey, onPending) {
+        let counted = false;
+        try {
+            return await _fetchMemoWhenReady(docId, pollKey, () => { counted = true; setPipelineBusy(1); onPending(); });
+        } finally {
+            if (counted) setPipelineBusy(-1);
+        }
+    }
+
+    async function _fetchMemoWhenReady(docId, pollKey, onPending) {
         const token = {};
         _zeldaMemoPolls[pollKey] = token;
         const startedAt = Date.now();
@@ -1920,7 +2101,7 @@
             memoHTML += renderDisclaimerFooter(data.disclaimer);
 
             document.getElementById('memo-content').innerHTML = memoHTML;
-            renderConfidenceGauge(document.getElementById('memo-confidence-gauge'), data.completeness_score, 'Memo Completeness');
+            renderConfidenceGauge(document.getElementById('memo-confidence-gauge'), data.completeness_score, 'Document coverage', data.evidence_counts, data.evidence_url);
             addLogEntry(`Memo loaded successfully for document ${docId}`, 'success');
 
         } catch (err) {
@@ -2321,7 +2502,7 @@
             html += '</div>';
             html += renderDisclaimerFooter(data.disclaimer);
             content.innerHTML = html;
-            renderConfidenceGauge(document.getElementById('brief-confidence-gauge'), data.completeness_score, 'Analysis Completeness');
+            renderConfidenceGauge(document.getElementById('brief-confidence-gauge'), data.completeness_score, 'Document coverage', data.evidence_counts, data.evidence_url);
             content.style.display = 'block';
             addLogEntry(`Intelligence brief loaded for document ${founderId}`, 'success');
 

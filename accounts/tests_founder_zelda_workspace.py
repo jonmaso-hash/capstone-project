@@ -8,11 +8,13 @@ from django.utils import timezone
 from billing.models import ZeldaOrder
 from matchmaking.models import Application
 from zelda_api.vector_models import DocumentSource
+from billing.test_support import all_zelda_products_available
 
 
 User = get_user_model()
 
 
+@all_zelda_products_available()
 class FounderProfileZeldaWorkspaceTests(TestCase):
     def setUp(self):
         self.embedding_patch = patch(
@@ -79,9 +81,14 @@ class FounderProfileZeldaWorkspaceTests(TestCase):
 
         response = self.client.get(reverse('accounts:profile', args=[self.user.username]))
 
+        order = ZeldaOrder.objects.get(stripe_session_id='cs_workspace_truth')
         self.assertContains(response, 'Purchased')
-        self.assertContains(response, 'Report last updated')
-        self.assertContains(response, 'Update report')
+        self.assertContains(response, 'Latest saved report')
+        # Viewing the saved report is primary and opens it directly; updating is
+        # secondary and states its price before checkout.
+        self.assertContains(response, f'href="{reverse("billing:zelda_report", args=[order.id, "truth_delta"])}"')
+        self.assertContains(response, 'View latest report')
+        self.assertContains(response, 'Create an updated report · $19.99 one-time')
 
     def test_founder_dashboard_keeps_crm_available_after_navbar_cleanup(self):
         profile = self.client.get(reverse('accounts:profile', args=[self.user.username]))

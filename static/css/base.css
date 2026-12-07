@@ -72,3 +72,9 @@ body {
     border-radius: 2px;
     padding: 0 2px;
 }
+
+/* Zelda products marked Coming soon (billing.zelda_catalog.COMING_SOON_PRODUCTS):
+   grayed but still readable and clickable -- they open details and the opt-in. */
+.zelda-coming-soon-card { background: #f8f9fa !important; }
+.zelda-coming-soon-card .card-body > span:first-child i { opacity: 0.5; }
+.zelda-coming-soon-card .fw-bold { color: #495057; }

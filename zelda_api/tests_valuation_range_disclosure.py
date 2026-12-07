@@ -16,6 +16,7 @@ from django.urls import reverse
 from billing.zelda_catalog import PRODUCTS
 from .disclaimers import NO_RANGE_PREVIEW, VALUATION_RANGE_DISCLOSURE
 from .vector_models import BusinessValuationReport, DocumentSource
+from billing.test_support import all_zelda_products_available
 
 User = get_user_model()
 
@@ -34,6 +35,7 @@ def _panels(user):
     return panels
 
 
+@all_zelda_products_available()
 class PrePaymentCopyTests(TestCase):
     def setUp(self):
         self.user = User.objects.create_user('range_disclosure_buyer', password='x')
@@ -75,6 +77,7 @@ class PrePaymentCopyTests(TestCase):
                 self.assertNotIn(old, (TEMPLATES / template).read_text(encoding='utf-8'))
 
 
+@all_zelda_products_available()
 class PaidUnlockPreviewTests(TestCase):
     """The Lite preview sells the unlock; it must say whether this report has a range."""
 

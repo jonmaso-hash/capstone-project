@@ -17,6 +17,7 @@ from .models import (
 )
 from .zelda_catalog import role_catalog
 from .zelda_views import handle_truth_delta_credit_event
+from billing.test_support import all_zelda_products_available
 
 
 User = get_user_model()
@@ -67,6 +68,7 @@ class TruthDeltaCreditCatalogTests(TestCase):
                 self.assertEqual(products['truth_delta_credit_pack']['amount'], 2500)
 
 
+@all_zelda_products_available()
 class TruthDeltaCreditFlowTests(TestCase):
     def setUp(self):
         self.investor_user = User.objects.create_user(

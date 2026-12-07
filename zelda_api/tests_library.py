@@ -318,7 +318,10 @@ class LibraryPanelTests(TestCase):
     def test_the_raw_document_id_tools_are_hidden_from_non_staff(self):
         html = self._panel(User.objects.create_user('lib_member', password='x'))
         self.assertRegex(html, r'class="zelda-card p-4 d-none" id="vector-search-card"')
-        self.assertIn('#tab-memo .zelda-card > div { display: none !important; }', html)
+        self.assertIn('<div id="memo-doc-lookup" class="d-none">', html)
+        # Only the lookup is hidden; the memo viewer itself must stay visible.
+        self.assertNotIn('#tab-memo .zelda-card > div', html)
+        self.assertIn('<div id="memo-content"></div>', html)
         self.assertIn('id="memo-library-hint"', html)
         # Still in the page: the analyze flow writes to and reads from these.
         self.assertIn('id="memo-doc-id"', html)
@@ -328,6 +331,7 @@ class LibraryPanelTests(TestCase):
         html = self._panel(User.objects.create_user('lib_staff', password='x', is_staff=True))
         self.assertRegex(html, r'class="zelda-card p-4" id="vector-search-card"')
         self.assertNotIn('id="memo-library-hint"', html)
+        self.assertIn('<div id="memo-doc-lookup">', html)
 
 
 class DataRoomReportArchiveTests(TestCase):
@@ -355,6 +359,33 @@ class DataRoomReportArchiveTests(TestCase):
         self.assertContains(response, reverse('billing:zelda_report', args=[self.order.id, 'intelligence_memo']))
         self.assertContains(response, 'Memos')
         self.assertNotContains(self.client.get(self.room_url, {'q': 'NoSuchCompany'}), 'Tesla, Inc.')
+
+    def test_archive_entries_name_their_evidence_and_uploads_are_a_separate_section(self):
+        # Walkthrough W06: same company/type/day entries must be distinguishable,
+        # and the uploads card must not say the room is empty while it holds reports.
+        self.assertTrue(try_save_report(self.owner, 'order', self.order.id, 'intelligence_memo', 1024))
+        self.client.force_login(self.owner)
+        html = self.client.get(self.room_url).content.decode()
+        self.assertIn('Zelda report archive', html)
+        self.assertIn('Evidence: input.pdf', html)
+        self.assertIn('Generated ', html)
+        self.assertIn('id="uploaded-files-heading"', html)
+        self.assertNotIn('No documents in this data room yet.', html)
+        self.assertIn('Generated Zelda reports are in the report archive above.', html)
+
+    def test_archive_lists_newest_version_first(self):
+        from datetime import timedelta
+        from zelda_api.archive import report_archive_for_owner
+        newer = ZeldaOrder.objects.create(
+            user=self.owner, source_document=self.source, product='intelligence_memo',
+            reports=['intelligence_memo'], amount=199, status='ready', paid_at=timezone.now(),
+        )
+        self.assertTrue(try_save_report(self.owner, 'order', self.order.id, 'intelligence_memo', 1024))
+        self.assertTrue(try_save_report(self.owner, 'order', newer.id, 'intelligence_memo', 1024))
+        DataRoomReportLink.objects.filter(source_id=str(self.order.id)).update(saved_at=timezone.now() - timedelta(days=2))
+        entries = report_archive_for_owner(self.owner)[0]['entries']
+        self.assertEqual([e['url'] for e in entries][0], reverse('billing:zelda_report', args=[newer.id, 'intelligence_memo']))
+        self.assertTrue(report_archive_for_owner(self.owner, search='input.pdf'))  # evidence filename is searchable
 
     def test_new_memo_is_saved_to_archive_automatically(self):
         document = _analyzed_deck(self.owner, 'FoundryCo')

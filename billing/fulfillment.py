@@ -115,21 +115,58 @@ def report_sections(order, key, principal):
             ('risk_report', 'Risk Report'), ('valuation_summary', 'Valuation and Assumptions'))]
     if key == 'entity':
         from zelda_api.entity_verification import display_rows
-        return [{'title': row['check'].replace('_', ' ').title(), 'text':
+        # Purchased reports describe the selected evidence's company, so rows
+        # saved before the wording fix are reworded on display as well.
+        return [{'title': row['check_label'], 'text':
                  f"{row.get('claim', '')}\n{row.get('evidence', '')}\nResult: {row['result_label']}\nSource: {row.get('source_url') or row.get('evidence_source', '')}"}
-                for row in display_rows(order.entity_report)]
+                for row in display_rows(order.entity_report, evidence_subject=True)]
     from zelda_api.truth_delta_models import TruthDeltaReport, ClaimedDatapoint
     document = order.analysis_document
     report = TruthDeltaReport.objects.filter(document=document).order_by('-created_at', '-id').first()
-    sections = [{'title': 'Evidence Summary', 'text': report.summary if report else
-                 'No checkable claims were extracted from this evidence. This is not a finding about the company.'}]
+    return truth_delta_sections(document, report, principal)
+
+
+def truth_delta_sections(document, report, principal):
+    """
+    A saved Truth Delta, result first: verdict counts, then each claim with
+    its verdict, the basis, and the source or an explicit source limitation.
+
+    States come from GroundedContext unchanged (one verdict); only their
+    wording is presentation (billing.templatetags.report_presentation).
+    """
+    from billing.templatetags.report_presentation import (
+        evidence_amount, evidence_category, evidence_reason, evidence_role, evidence_state,
+    )
     from zelda_api.grounded_context import GroundedContext
-    # Reuse the canonical evidence-state presentation. No VERIFIED -> supported
-    # translations or exception/absence conflation in the commerce layer.
+    from zelda_api.ic_memo import coverage_counts
+    if not report:
+        return [{'title': 'Result', 'text':
+                 'No checkable claims were extracted from this evidence. This is not a finding about the company.'}]
+    counts = coverage_counts(report.claim_stats())   # claims, as the sentence says
+    sections = [{'title': 'Result', 'text': (
+        f"{counts['verified']} supported · {counts['contradicted']} contradicted · "
+        f"{counts['not_established']} not established, of {counts['total']} checked claims.\n"
+        'Supported and contradicted mean an external source was compared with the claim. '
+        'Not established means no comparison could be made; it does not mean the claim is false.')}]
+    if report.summary:
+        sections.append({'title': 'Evidence summary', 'text': report.summary})
+    filename = document.filename or 'the selected evidence'
     context = GroundedContext.build(principal, document)
     for item in context.items:
-        if item.kind == 'claim':
-            sections.append({'title': f'{item.category.replace("_", " ").title()} — {item.status}',
-                             'text': item.statement + ('\n' + item.reason if item.reason else '') + '\n' +
-                             '\n'.join(f'{value.source}: {value.value} ({value.role})' for value in item.external)})
+        if item.kind != 'claim':
+            continue
+        lines = [f'Claim: {item.statement}']
+        pages = sorted({s.page_number for s in item.sources if s.page_number})
+        lines.append(f"From: {filename}" + (f", page {', '.join(map(str, pages))}" if pages else ''))
+        if item.external:
+            for value in item.external:
+                detail = ', '.join(part for part in (value.period, value.registrant) if part)
+                lines.append(f"Source: {value.source} — {evidence_amount(value.value, item.category, value.currency)}"
+                             + (f' ({detail})' if detail else '') + f' · {evidence_role(value.role)}')
+        else:
+            lines.append('Source limitation: no external record was available to compare.')
+        if item.reason:
+            lines.append(f'Basis: {evidence_reason(item.reason)}')
+        sections.append({'title': f'{evidence_category(item.category)} — {evidence_state(item.status)}',
+                         'text': '\n'.join(lines)})
     return sections

@@ -14,8 +14,13 @@
     <p class="mb-2">You can <a href="{% url 'billing:billing_page' %}">upgrade to Premium</a> for the Investor/Buyer full-valuation allowance.</p>
     {% endif %}
     {% endif %}
+    {% if valuation_access.catalog_valuation.coming_soon %}
+    <p class="small mb-2">Unlocking the full version of a free valuation preview is coming soon with Zelda 2.0. Saved previews stay in your Library.</p>
+    <p class="small mb-0">Business valuation reports from the intelligence catalog are also coming soon with Zelda 2.0. Open the Business valuation tab in the Zelda panel to be notified when they are released. Neither purchase is included with Founder/Seller Premium.</p>
+    {% else %}
     <p class="small mb-2">Unlocking the full version of a free valuation preview is a separate purchase; the price is shown at Stripe Checkout before you pay. It unlocks that saved report, not a new generation.</p>
-    {% if valuation_access.catalog_valuation %}
+    {% endif %}
+    {% if valuation_access.catalog_valuation and not valuation_access.catalog_valuation.coming_soon %}
     <p class="small mb-0">Business valuation report from Zelda — ${{ valuation_access.catalog_valuation.price }}, one-time purchase through the intelligence catalog. This creates a new report from selected evidence and is different from unlocking an existing preview. Neither purchase is included with Founder/Seller Premium.</p>
     {% endif %}
 </section>

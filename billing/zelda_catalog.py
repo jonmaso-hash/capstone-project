@@ -1,4 +1,5 @@
 """The seven one-time Zelda products sold in the hub. Amounts are USD cents."""
+import re
 
 REPORTS = {
     'intelligence_memo': (
@@ -67,17 +68,51 @@ DILIGENCE_PRODUCTS = {
 
 ALL_STRIPE_PRODUCTS = {**PRODUCTS, **DILIGENCE_PRODUCTS}
 
+# Launch availability (2026-12). End-to-end QA on 2026-12-06 found that these
+# products complete payment, generation and delivery but their reports misread
+# well-labelled financial evidence (see the Zelda e2e QA report). They stay
+# listed as "Coming soon" with a Zelda 2.0 release opt-in; no new checkout can
+# start for them. Paid orders, fulfillment, retries, purchased reports and
+# already-purchased Truth Delta credits are unaffected. Entity Integrity stays
+# on sale wherever it was offered.
+COMING_SOON_PRODUCTS = frozenset({
+    'intelligence_memo', 'ic_memo', 'truth_delta', 'valuation', 'three_pack', 'complete_bundle',
+    # The investor/buyer Truth Delta purchases are the same Truth Delta report.
+    'truth_delta_diligence', 'truth_delta_credit_pack',
+})
+COMING_SOON_MESSAGE = ('{name} is coming soon with Zelda 2.0. Nothing was charged. '
+                       'You can ask to be notified when it is released.')
+
+
+def is_coming_soon(product_key):
+    return product_key in COMING_SOON_PRODUCTS
+
+
+def coming_soon_message(product_key):
+    return COMING_SOON_MESSAGE.format(name=ALL_STRIPE_PRODUCTS[product_key][0])
+
+
+def _without_prices(description):
+    """Drop sentences that quote a dollar amount: Coming Soon entries quote no prices."""
+    sentences = re.split(r'(?<=[.!?])\s+', description)
+    return ' '.join(sentence for sentence in sentences if '$' not in sentence)
+
+
+def _entry(key, value):
+    coming_soon = is_coming_soon(key)
+    return dict(key=key, name=value[0], amount=value[1], price=f'{value[1] / 100:.2f}',
+                description=_without_prices(value[2]) if coming_soon else value[2], coming_soon=coming_soon)
+
+
+def available_first(products):
+    """Purchasable products first, keeping each group's existing order."""
+    return sorted(products, key=lambda product: product.get('coming_soon', False))
+
 
 def diligence_catalog():
     return sorted(
         [
-            dict(
-                key=key,
-                name=value[0],
-                amount=value[1],
-                price=f'{value[1] / 100:.2f}',
-                description=value[2],
-            )
+            _entry(key, value)
             for key, value in DILIGENCE_PRODUCTS.items()
         ],
         key=lambda product: (product['amount'], product['name']),
@@ -111,13 +146,7 @@ def selected_reports(product, selected=()):
 def catalog():
     return sorted(
         [
-            dict(
-                key=key,
-                name=value[0],
-                amount=value[1],
-                price=f'{value[1] / 100:.2f}',
-                description=value[2],
-            )
+            _entry(key, value)
             for key, value in PRODUCTS.items()
         ],
         key=lambda product: (product['amount'], product['name']),
@@ -132,23 +161,38 @@ def catalog_with_purchase_state(user):
     paid_at is the purchase/update timestamp because Stripe payment is the
     authoritative point at which the user bought the new report run.
     """
-    products = catalog()
+    products = available_first(catalog())
     if not user or not getattr(user, 'is_authenticated', False):
         return products
 
     from .models import ZeldaOrder
 
+    from django.urls import reverse
     orders = list(
         ZeldaOrder.objects.filter(user=user, paid_at__isnull=False)
-        .only('product', 'reports', 'paid_at')
+        .only('id', 'product', 'reports', 'paid_at', 'status', 'finished_at')
         .order_by('-paid_at')
     )
     latest_report_purchase = {}
     latest_product_purchase = {}
+    # The newest READY saved version of each report / package. Opening it is a
+    # plain GET of the stored order: no checkout, no regeneration.
+    latest_ready_report = {}
+    latest_ready_package = {}
+    # The newest paid order of each report / package, whatever its state, so a
+    # run that could not finish is not described as still processing.
+    latest_report_order = {}
+    latest_package_order = {}
     for order in orders:
         latest_product_purchase.setdefault(order.product, order.paid_at)
+        latest_package_order.setdefault(order.product, order)
         for report_key in order.reports or []:
             latest_report_purchase.setdefault(report_key, order.paid_at)
+            latest_report_order.setdefault(report_key, order)
+        if order.status == 'ready':
+            latest_ready_package.setdefault(order.product, order)
+            for report_key in order.reports or []:
+                latest_ready_report.setdefault(report_key, order)
 
     for product in products:
         key = product['key']
@@ -160,8 +204,23 @@ def catalog_with_purchase_state(user):
             product['purchase_kind'] = 'package'
         product['purchased'] = purchased_at is not None
         product['last_purchased_at'] = purchased_at
+        ready = latest_ready_report.get(key) if key in REPORTS else latest_ready_package.get(key)
+        product['latest_ready_url'] = (
+            (reverse('billing:zelda_report', args=[ready.id, key]) if key in REPORTS
+             else reverse('billing:zelda_order', args=[ready.id])) if ready else '')
+        product['latest_ready_at'] = (ready.finished_at or ready.paid_at) if ready else None
+        newest = latest_report_order.get(key) if key in REPORTS else latest_package_order.get(key)
+        unfinished = newest.status if newest and not ready and newest.status in ('paid', 'processing', 'failed') else ''
+        product['purchase_pending'] = unfinished in ('paid', 'processing')
+        product['purchase_failed'] = unfinished == 'failed'
+        product['latest_order_url'] = reverse('billing:zelda_order', args=[newest.id]) if unfinished else ''
         if purchased_at:
-            product['cta_label'] = 'Update reports' if product['purchase_kind'] == 'package' else 'Update report'
+            # Secondary to "View latest report"; the price is stated before checkout.
+            product['cta_label'] = (f"Create updated reports · ${product['price']} one-time" if product['purchase_kind'] == 'package'
+                                    else f"Create an updated report · ${product['price']} one-time")
         else:
             product['cta_label'] = 'Buy package' if product['purchase_kind'] == 'package' else 'Create report'
+        if product['coming_soon']:
+            # Earlier purchases still show (Purchased + date); a new run cannot start.
+            product['cta_label'] = 'Coming soon · get notified'
     return products

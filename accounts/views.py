@@ -1096,6 +1096,7 @@ def profile_analysis(request, username):
             'recommendations': recommendation_count,
         }
 
+    from usersettings.models import UserSettings
     context = {
         'profile_user': viewed_user,
         'application': application,
@@ -1103,6 +1104,8 @@ def profile_analysis(request, username):
         'seller_application': seller_application,
         'buyer_application': buyer_application,
         'profile_analysis_locked': False,
+        # What visitors see of the view count, so the private breakdown below can say so.
+        'public_view_count_shown': UserSettings.for_user(viewed_user).show_profile_view_count,
         'investor_readiness': investor_readiness,
         'founder_activity': founder_activity,
         'network_summary': network_summary,

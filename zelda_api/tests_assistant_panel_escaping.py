@@ -57,9 +57,21 @@ class AssistantPanelRenderTests(SimpleTestCase):
     def html(self, key):
         return self.results[key]['html']
 
+    def test_processing_state_is_shown_while_waiting_and_cleared_after(self):
+        # Walkthrough W08, with a mocked 202 -> 200 sequence: the memo shows its
+        # generating state and the header badge says so, then both resolve.
+        result = self.results['memo:processing']
+        self.assertEqual(result['calls'], 2)
+        self.assertEqual(result['during'], {'label': 'Processing a report…', 'state': 'processing', 'generating': True})
+        self.assertEqual(result['after']['label'], 'Ready')
+        self.assertEqual(result['after']['state'], 'idle')
+        self.assertFalse(result['after']['generating'])
+        self.assertEqual(result['pending'], 0)
+        self.assertIn('Executive Summary', result['html'])
+
     def test_every_view_and_state_ran(self):
         self.assertEqual(set(self.results), {f'{view}:{state}' for view in VIEWS
-                                             for state in ('full', 'lite', 'locked', 'failed', 'bad_json')})
+                                             for state in ('full', 'lite', 'locked', 'failed', 'bad_json')} | {'memo:processing'})
 
     def test_api_text_never_becomes_markup(self):
         for key, out in self.results.items():

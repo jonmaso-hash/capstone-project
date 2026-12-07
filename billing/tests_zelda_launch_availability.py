@@ -1,0 +1,466 @@
+"""Zelda launch availability: Entity Integrity on sale, six products Coming Soon.
+
+Covers the server-side block for every purchase entry point and role, what
+stays available to people who already paid, the Zelda 2.0 release opt-in, and
+what the panel, navigation, pricing and order pages show.
+"""
+import json
+import re
+from unittest import mock
+
+from django.contrib.auth import get_user_model
+from django.core.cache import cache
+from django.test import TestCase, override_settings
+from django.urls import reverse
+from django.utils import timezone
+
+from billing.models import (
+    TruthDeltaCreditPurchase, TruthDeltaCreditWallet, ZeldaOrder, ZeldaReleaseOptIn,
+)
+from billing.zelda_catalog import (
+    COMING_SOON_PRODUCTS, PRODUCTS, catalog, catalog_with_purchase_state, diligence_catalog, is_coming_soon,
+)
+from matchmaking.models import Application, BuyerApplication, InvestorApplication, SellerApplication
+from zelda_api.vector_models import DocumentSource
+
+User = get_user_model()
+SIX = {'valuation', 'intelligence_memo', 'ic_memo', 'truth_delta', 'three_pack', 'complete_bundle'}
+FAKE_STRIPE = dict(STRIPE_SECRET_KEY='sk_test_launch_only', STRIPE_WEBHOOK_SECRET='whsec_launch_only',
+                   STRIPE_VALUATION_REPORT_PRICE_ID='price_val_report', STRIPE_VALUATION_OVERAGE_PRICE_ID='price_val_over',
+                   STRIPE_VALUATION_FIRM_OVERAGE_PRICE_ID='price_val_firm')
+
+
+def make_role(user, role):
+    if role == 'founder':
+        Application.objects.create(user=user, company_name='LaunchCo', founder_name='F', email=f'{user.username}@ex.com',
+                                   description='A company.', sector='SaaS', stage='Seed')
+    elif role == 'seller':
+        SellerApplication.objects.create(user=user, seller_name='S', company_name='LaunchSell', email=f'{user.username}@ex.com',
+                                         description='A business.')
+    elif role == 'investor':
+        InvestorApplication.objects.create(user=user, full_name='I', company_name='LaunchCap', email=f'{user.username}@ex.com',
+                                           investment_focus='SaaS', investment_stage='Seed')
+    elif role == 'buyer':
+        BuyerApplication.objects.create(user=user, full_name='B', company_name='LaunchAcq', email=f'{user.username}@ex.com')
+    return user
+
+
+class Base(TestCase):
+    def setUp(self):
+        from matchmaking.tests import _mock_embedding_generation
+        _mock_embedding_generation(self)
+        cache.clear()
+        self.addCleanup(cache.clear)
+
+    def user(self, role, name=None):
+        user = User.objects.create_user(name or f'launch_{role}', email=f'{name or role}@example.com', password='x')
+        return make_role(user, role)
+
+    def evidence(self, user):
+        return DocumentSource.objects.create(
+            uploaded_by=user, source_entity='Evidence Example Inc', filename='evidence.txt',
+            raw_text_full='Company-provided evidence describing the business and its market. ' * 20,
+            is_external_subject=True, is_product_input=True,
+        )
+
+    def checkout(self, product, document, reports=()):
+        return self.client.post(reverse('billing:zelda_checkout'),
+                                json.dumps({'product': product, 'document_id': document.id, 'reports': list(reports)}),
+                                content_type='application/json')
+
+
+class CatalogFlagsTests(TestCase):
+    def test_exactly_the_six_products_and_their_diligence_twins_are_coming_soon(self):
+        self.assertEqual({k for k in PRODUCTS if is_coming_soon(k)}, SIX)
+        self.assertFalse(is_coming_soon('entity'))
+        self.assertEqual(COMING_SOON_PRODUCTS, SIX | {'truth_delta_diligence', 'truth_delta_credit_pack'})
+        self.assertEqual({p['key']: p['coming_soon'] for p in catalog()}, {k: k in SIX for k in PRODUCTS})
+        self.assertTrue(all(p['coming_soon'] for p in diligence_catalog()))
+        # Prices are untouched; only availability changes.
+        self.assertEqual({p['key']: p['amount'] for p in catalog()}['entity'], PRODUCTS['entity'][1])
+
+
+@override_settings(**FAKE_STRIPE)
+class ServerBlockTests(Base):
+    def test_founder_and_seller_cannot_start_any_of_the_six_and_nothing_is_written(self):
+        for role in ('founder', 'seller'):
+            user = self.user(role); self.client.force_login(user); doc = self.evidence(user)
+            for product in sorted(SIX):
+                reports = ['entity', 'ic_memo', 'intelligence_memo'] if product == 'three_pack' else []
+                with self.subTest(role=role, product=product), \
+                        mock.patch('stripe.checkout.Session.create') as create, \
+                        mock.patch('billing.zelda_views.stripe_price') as price:
+                    response = self.checkout(product, doc, reports)
+                    self.assertEqual(response.status_code, 403)
+                    body = response.json()
+                    self.assertTrue(body['coming_soon'])
+                    self.assertIn('coming soon with Zelda 2.0', body['error'])
+                    self.assertIn('Nothing was charged', body['error'])
+                    create.assert_not_called(); price.assert_not_called()
+            self.assertFalse(ZeldaOrder.objects.filter(user=user).exists())
+
+    def test_entity_checkout_still_opens_for_founder_and_seller(self):
+        for role in ('founder', 'seller'):
+            user = self.user(role); self.client.force_login(user); doc = self.evidence(user)
+            with self.subTest(role=role), \
+                    mock.patch('billing.zelda_views.stripe_price', return_value='price_entity') as price, \
+                    mock.patch('stripe.checkout.Session.create', return_value={'id': f'cs_{role}', 'url': f'https://checkout.stripe.com/c/{role}'}) as create:
+                response = self.checkout('entity', doc)
+                self.assertEqual(response.json(), {'checkout_url': f'https://checkout.stripe.com/c/{role}'})
+                price.assert_called_once_with('entity'); create.assert_called_once()
+                self.assertEqual(ZeldaOrder.objects.get(user=user).amount, PRODUCTS['entity'][1])
+
+    def test_investor_and_buyer_cannot_buy_truth_delta_or_credit_packs(self):
+        for role in ('investor', 'buyer'):
+            user = self.user(role); self.client.force_login(user); doc = self.evidence(user)
+            with self.subTest(role=role), mock.patch('stripe.checkout.Session.create') as create, \
+                    mock.patch('stripe.checkout.Session.retrieve') as retrieve:
+                self.assertEqual(self.checkout('truth_delta_diligence', doc).status_code, 403)
+                pack = self.client.post(reverse('billing:truth_delta_credit_pack_checkout'))
+                self.assertEqual(pack.status_code, 403)
+                self.assertTrue(pack.json()['coming_soon'])
+                create.assert_not_called(); retrieve.assert_not_called()
+            self.assertFalse(ZeldaOrder.objects.filter(user=user).exists())
+            self.assertFalse(TruthDeltaCreditPurchase.objects.filter(user=user).exists())
+
+    def test_credit_pack_paid_in_stripe_is_still_recorded_but_an_open_one_is_not_reopened(self):
+        user = self.user('investor'); self.client.force_login(user)
+        purchase = TruthDeltaCreditPurchase.objects.create(user=user, amount=2500, stripe_session_id='cs_pack_old')
+        open_session = {'id': 'cs_pack_old', 'status': 'open', 'payment_status': 'unpaid', 'url': 'https://checkout.stripe.com/c/old'}
+        with mock.patch('stripe.checkout.Session.retrieve', return_value=open_session), \
+                mock.patch('stripe.checkout.Session.create') as create:
+            response = self.client.post(reverse('billing:truth_delta_credit_pack_checkout'))
+        self.assertEqual(response.status_code, 403)
+        self.assertNotIn('checkout_url', response.json())
+        create.assert_not_called()
+        paid = {'id': 'cs_pack_old', 'status': 'complete', 'payment_status': 'paid', 'mode': 'payment',
+                'currency': 'usd', 'amount_total': 2500,
+                'metadata': {'purpose': 'truth_delta_credit_pack', 'credit_purchase_id': str(purchase.id), 'user_id': str(user.id)}}
+        with mock.patch('stripe.checkout.Session.retrieve', return_value=paid):
+            response = self.client.post(reverse('billing:truth_delta_credit_pack_checkout'))
+        self.assertEqual(response.json().get('credit_balance'), 3)
+
+    def test_existing_credits_can_still_be_redeemed(self):
+        user = self.user('buyer'); self.client.force_login(user); doc = self.evidence(user)
+        TruthDeltaCreditWallet.objects.create(user=user, balance=2)
+        with mock.patch('billing.tasks.fulfill_zelda_order.delay') as fulfill:
+            with self.captureOnCommitCallbacks(execute=True):
+                response = self.client.post(reverse('billing:truth_delta_credit_redeem'),
+                                            json.dumps({'document_id': doc.id}), content_type='application/json')
+        self.assertEqual(response.status_code, 200)
+        order = ZeldaOrder.objects.get(user=user)
+        self.assertEqual((order.product, order.status, order.amount), ('truth_delta_diligence', 'paid', 0))
+        fulfill.assert_called_once_with(str(order.id))
+        self.assertEqual(TruthDeltaCreditWallet.objects.get(user=user).balance, 1)
+
+    def test_preview_valuation_unlock_checkout_is_blocked(self):
+        user = self.user('founder'); self.client.force_login(user)
+        doc = DocumentSource.objects.create(uploaded_by=user, source_entity='Unlock Co', filename='v.txt',
+                                            raw_text_full='x' * 400, document_type='business_valuation')
+        with mock.patch('stripe.checkout.Session.create') as create:
+            response = self.client.post(reverse('billing:create_valuation_purchase_checkout_session'),
+                                        {'document_id': doc.id}, follow=True)
+        create.assert_not_called()
+        self.assertIn('coming soon with Zelda 2.0', ' '.join(str(m) for m in response.context['messages']))
+
+    def test_unpaid_order_with_open_session_cannot_continue_to_checkout(self):
+        user = self.user('founder'); self.client.force_login(user); doc = self.evidence(user)
+        ZeldaOrder.objects.create(user=user, source_document=doc, product='ic_memo', reports=['ic_memo'], amount=499,
+                                  stripe_session_id='cs_open_before_launch', checkout_url='https://checkout.stripe.com/c/x')
+        with mock.patch('stripe.checkout.Session.retrieve') as retrieve, mock.patch('stripe.checkout.Session.create') as create:
+            response = self.checkout('ic_memo', doc)
+        self.assertEqual(response.status_code, 403)
+        self.assertNotIn('checkout_url', response.json())
+        retrieve.assert_not_called(); create.assert_not_called()
+
+
+@override_settings(**FAKE_STRIPE)
+class PaidAccessPreservedTests(Base):
+    def paid_order(self, user, product='complete_bundle', status='ready', **extra):
+        doc = self.evidence(user)
+        reports = (['intelligence_memo', 'ic_memo', 'truth_delta', 'entity', 'valuation']
+                   if product == 'complete_bundle' else [product])
+        return ZeldaOrder.objects.create(user=user, source_document=doc, product=product, reports=reports,
+                                         amount=PRODUCTS[product][1], status=status, paid_at=timezone.now(),
+                                         stripe_session_id=f'cs_paid_{product}_{status}', **extra)
+
+    def test_checkout_on_already_paid_evidence_returns_the_order_not_an_error(self):
+        user = self.user('founder'); self.client.force_login(user)
+        order = self.paid_order(user)
+        with mock.patch('stripe.checkout.Session.create') as create:
+            response = self.checkout('complete_bundle', order.source_document)
+        self.assertEqual(response.json(), {'order_url': reverse('billing:zelda_order', args=[order.id])})
+        create.assert_not_called()
+
+    def test_webhook_still_marks_a_coming_soon_order_paid_and_starts_fulfillment(self):
+        from billing.zelda_views import handle_product_event
+        user = self.user('founder')
+        order = ZeldaOrder.objects.create(user=user, source_document=self.evidence(user), product='valuation',
+                                          reports=['valuation'], amount=PRODUCTS['valuation'][1], stripe_session_id='cs_late')
+        session = {'id': 'cs_late', 'mode': 'payment', 'status': 'complete', 'payment_status': 'paid', 'currency': 'usd',
+                   'amount_total': order.amount, 'metadata': {'purpose': 'zelda_product', 'order_id': str(order.id), 'user_id': str(user.id)}}
+        with mock.patch('billing.tasks.fulfill_zelda_order.delay') as fulfill:
+            with self.captureOnCommitCallbacks(execute=True):
+                handle_product_event('checkout.session.completed', session)
+        order.refresh_from_db()
+        self.assertEqual(order.status, 'paid')
+        fulfill.assert_called_once_with(str(order.id))
+
+    def test_failed_paid_order_can_still_be_retried(self):
+        user = self.user('seller'); self.client.force_login(user)
+        order = self.paid_order(user, product='truth_delta', status='failed')
+        with mock.patch('billing.tasks.fulfill_zelda_order.delay') as fulfill:
+            with self.captureOnCommitCallbacks(execute=True):
+                response = self.client.post(reverse('billing:zelda_order_retry', args=[order.id]))
+        self.assertEqual(response.json(), {'status': 'paid'})
+        fulfill.assert_called_once()
+
+    def test_purchased_report_and_library_listing_still_open(self):
+        user = self.user('founder'); self.client.force_login(user)
+        order = self.paid_order(user, product='ic_memo')
+        with mock.patch('billing.fulfillment.report_sections', return_value=[{'title': 'Executive Summary', 'text': 'Kept.'}]):
+            response = self.client.get(reverse('billing:zelda_report', args=[order.id, 'ic_memo']))
+        self.assertContains(response, 'Executive Summary')
+        page = self.client.get(reverse('billing:zelda_order', args=[order.id]))
+        self.assertEqual(page.status_code, 200)
+        self.assertNotContains(page, 'id="order-coming-soon"')
+        # The order page lists report links from its status endpoint.
+        status = self.client.get(reverse('billing:zelda_order_status', args=[order.id])).json()
+        self.assertEqual(status['status'], 'ready')
+        self.assertEqual([r['url'] for r in status['reports']], [reverse('billing:zelda_report', args=[order.id, 'ic_memo'])])
+
+    def test_entity_report_page_is_print_ready_and_others_are_unchanged(self):
+        user = self.user('founder'); self.client.force_login(user)
+        entity = self.paid_order(user, product='entity')
+        memo = self.paid_order(user, product='ic_memo')
+        sections = [{'title': 'SEC filer record', 'text': 'Kept.'}]
+        with mock.patch('billing.fulfillment.report_sections', return_value=sections):
+            entity_page = self.client.get(reverse('billing:zelda_report', args=[entity.id, 'entity']))
+            memo_page = self.client.get(reverse('billing:zelda_report', args=[memo.id, 'ic_memo']))
+        self.assertContains(entity_page, 'id="print-saved-report"')
+        self.assertContains(entity_page, '@media print')
+        self.assertContains(entity_page, f'Order {entity.pk} · Evidence: evidence.txt')
+        self.assertNotContains(entity_page, '?download=1')  # HTML download stays bundle-only
+        self.assertContains(memo_page, 'SEC filer record')  # positive control
+        self.assertNotContains(memo_page, 'id="print-saved-report"')
+
+    def test_founder_dashboard_keeps_purchased_badge_for_a_coming_soon_product(self):
+        user = self.user('founder')
+        self.paid_order(user, product='ic_memo')
+        cards = {p['key']: p for p in catalog_with_purchase_state(user)}
+        self.assertTrue(cards['ic_memo']['purchased'])
+        self.assertEqual(cards['ic_memo']['cta_label'], 'Coming soon · get notified')
+        self.assertEqual(cards['entity']['cta_label'], 'Create report')
+        self.assertEqual(next(iter(cards)), 'entity')  # purchasable first
+
+
+class ReleaseOptInTests(Base):
+    def post(self, product, as_json=True):
+        if as_json:
+            return self.client.post(reverse('billing:zelda_release_opt_in'), json.dumps({'product': product}),
+                                    content_type='application/json')
+        return self.client.post(reverse('billing:zelda_release_opt_in'), {'product': product})
+
+    def test_opt_in_saves_once_and_repeat_submissions_are_harmless(self):
+        user = self.user('founder'); self.client.force_login(user)
+        first = self.post('valuation')
+        self.assertEqual(first.status_code, 201)
+        self.assertEqual(first.json()['status'], 'created')
+        for _ in range(3):
+            again = self.post('valuation')
+            self.assertEqual(again.status_code, 200)
+            self.assertEqual(again.json()['status'], 'already_opted_in')
+        self.assertEqual(self.post('valuation', as_json=False).json()['status'], 'already_opted_in')
+        self.assertEqual(ZeldaReleaseOptIn.objects.filter(user=user, product='valuation').count(), 1)
+        self.assertEqual(self.post('ic_memo').status_code, 201)
+        self.assertEqual(ZeldaReleaseOptIn.objects.filter(user=user).count(), 2)
+
+    def test_only_coming_soon_products_signed_in_and_post(self):
+        user = self.user('buyer'); self.client.force_login(user)
+        for product in ('entity', 'nonsense', '', None):
+            with self.subTest(product=product):
+                self.assertEqual(self.post(product).status_code, 400)
+        self.assertEqual(self.post('truth_delta_diligence').status_code, 201)
+        self.assertEqual(self.client.get(reverse('billing:zelda_release_opt_in')).status_code, 405)
+        bad = self.client.post(reverse('billing:zelda_release_opt_in'), 'not json', content_type='application/json')
+        self.assertEqual(bad.status_code, 400)
+        self.client.logout()
+        self.assertEqual(self.post('valuation').status_code, 302)
+        self.assertEqual(ZeldaReleaseOptIn.objects.count(), 1)
+
+    def test_release_notifies_each_opted_in_user_once(self):
+        from billing.zelda_release import notify_release
+        from notifications.models import Notification
+        a, b = self.user('founder', 'opt_a'), self.user('seller', 'opt_b')
+        ZeldaReleaseOptIn.objects.create(user=a, product='valuation')
+        ZeldaReleaseOptIn.objects.create(user=b, product='valuation')
+        ZeldaReleaseOptIn.objects.create(user=b, product='ic_memo')
+        self.assertEqual(notify_release('valuation'), 2)
+        self.assertEqual(notify_release('valuation'), 0)
+        self.assertEqual(Notification.objects.filter(notification_type='zelda_release').count(), 2)
+        self.assertEqual(Notification.objects.get(recipient=a).message, 'Business valuation is now available in Zelda.')
+        self.assertIsNone(ZeldaReleaseOptIn.objects.get(user=b, product='ic_memo').notified_at)
+
+
+class RenderedSurfacesTests(Base):
+    def panel_html(self, user):
+        self.client.force_login(user)
+        response = self.client.get(reverse('billing:pricing'))  # any page that extends base.html
+        self.assertEqual(response.status_code, 200)
+        return response.content.decode()
+
+    def tab(self, html, key):
+        match = re.search(rf'<button class="zelda-tab[^"]*" data-tab="product-{key}"[^>]*>', html)
+        return match and match.group(0)
+
+    def panel(self, html, key):
+        start = html.index(f'id="tab-product-{key}"')
+        nxt = html.find('id="tab-product-', start + 10)
+        return html[start: nxt if nxt != -1 else start + 20000]
+
+    def test_founder_and_seller_tabs_panels_and_nav(self):
+        for role in ('founder', 'seller'):
+            html = self.panel_html(self.user(role))
+            with self.subTest(role=role):
+                entity_tab = self.tab(html, 'entity')
+                self.assertIsNotNone(entity_tab, 'positive control: entity tab renders')
+                self.assertNotIn('zelda-tab-coming-soon', entity_tab)
+                self.assertIn('Purchase Entity Integrity Report · $', self.panel(html, 'entity'))
+                for key in SIX:
+                    tab = self.tab(html, key)
+                    self.assertIn('zelda-tab-coming-soon', tab)
+                    self.assertIn('coming soon. Opens details and a release notification.', tab)
+                    panel = self.panel(html, key)
+                    self.assertIn('data-coming-soon="true"', panel)
+                    self.assertIn('Coming soon · Zelda 2.0', panel)
+                    self.assertIn("Notify me when it's released", panel)
+                    self.assertNotIn('zelda-product-checkout', panel)
+                    self.assertNotIn('zelda-product-upload', panel)
+                    self.assertNotIn(f'${PRODUCTS[key][1] / 100:.2f}', panel)
+                # Purchasable tab first.
+                self.assertLess(html.index('data-tab="product-entity"'), html.index('data-tab="product-intelligence_memo"'))
+                self.assertIn('Soon</span></button>', html)  # nav menu badge
+
+    def test_investor_and_buyer_see_coming_soon_and_credit_holders_keep_redeem(self):
+        for role in ('investor', 'buyer'):
+            user = self.user(role)
+            html = self.panel_html(user)
+            with self.subTest(role=role, credits=0):
+                for key in ('truth_delta_diligence', 'truth_delta_credit_pack'):
+                    self.assertIn('zelda-tab-coming-soon', self.tab(html, key))
+                    panel = self.panel(html, key)
+                    self.assertNotIn('zelda-product-checkout', panel)
+                    self.assertNotIn('zelda-credit-pack-checkout', panel)
+                    self.assertNotIn('zelda-credit-redeem', panel)
+                self.assertIsNone(self.tab(html, 'entity'))  # never offered to these roles
+            TruthDeltaCreditWallet.objects.create(user=user, balance=2)
+            html = self.panel_html(user)
+            with self.subTest(role=role, credits=2):
+                panel = self.panel(html, 'truth_delta_diligence')
+                self.assertIn('zelda-credit-redeem', panel)
+                self.assertIn('zelda-product-upload', panel)
+                self.assertNotIn('zelda-product-checkout', panel)
+                self.assertIn('Truth Delta credits you already own can still be used below', panel)
+
+    def test_opted_in_user_sees_confirmation_instead_of_the_button(self):
+        user = self.user('founder')
+        ZeldaReleaseOptIn.objects.create(user=user, product='valuation')
+        html = self.panel_html(user)
+        self.assertIn("You're on the list.", self.panel(html, 'valuation'))
+        self.assertNotIn('zelda-release-opt-in', self.panel(html, 'valuation'))
+        self.assertIn('zelda-release-opt-in', self.panel(html, 'ic_memo'))
+
+    def test_pricing_page_quotes_only_entity(self):
+        html = self.client.get(reverse('billing:pricing')).content.decode()
+        for key in list(SIX) + ['truth_delta_diligence', 'truth_delta_credit_pack', 'entity']:
+            row = re.search(rf'<tr data-product="{key}">(.*?)</tr>', html, re.S).group(1)
+            with self.subTest(key=key):
+                if key == 'entity':
+                    self.assertIn(f'${PRODUCTS["entity"][1] / 100:.2f}', row)
+                    self.assertNotIn('Coming soon', row)
+                else:
+                    self.assertIn('Coming soon', row)
+                    self.assertIsNone(re.search(r'\$\d', row))
+
+    def test_unpaid_coming_soon_order_page_offers_no_checkout(self):
+        user = self.user('founder'); self.client.force_login(user)
+        order = ZeldaOrder.objects.create(user=user, source_document=self.evidence(user), product='valuation',
+                                          reports=['valuation'], amount=999)
+        page = self.client.get(reverse('billing:zelda_order', args=[order.id]))
+        self.assertContains(page, 'id="order-coming-soon"')
+        self.assertNotContains(page, 'id="order-checkout-form"')
+        entity = ZeldaOrder.objects.create(user=user, source_document=self.evidence(user), product='entity',
+                                           reports=['entity'], amount=999)
+        self.assertContains(self.client.get(reverse('billing:zelda_order', args=[entity.id])), 'id="order-checkout-form"')
+
+
+class EntityReportWordingTests(TestCase):
+    def test_labels_and_selected_evidence_wording(self):
+        from zelda_api.entity_verification import check_label, display_rows, evidence_wording
+        self.assertEqual(check_label('sec_filer'), 'SEC filer record')
+        self.assertEqual(check_label('sec_capital_raised'), 'SEC capital raised')
+        self.assertEqual(check_label('sec_brand_new_check'), 'SEC brand new check')
+        self.assertEqual(check_label('brand_new_check'), 'Brand new check')
+        self.assertEqual(evidence_wording('Incorporation: not on the profile'),
+                         'Incorporation: not stated in the selected evidence')
+        self.assertEqual(evidence_wording('Prior capital raised: not claimed on the profile'),
+                         'Prior capital raised: not stated in the selected evidence')
+        self.assertEqual(evidence_wording('Shown for reference and not compared with the profile.'),
+                         'Shown for reference and not compared with the selected evidence.')
+        report = mock.Mock(findings=[{'check': 'sec_incorporation', 'claim': 'Incorporation: not on the profile',
+                                      'evidence': 'Incorporated in CA.', 'result': 'public_record'}])
+        evidence_row = display_rows(report, evidence_subject=True)[0]
+        self.assertEqual((evidence_row['check_label'], evidence_row['claim']),
+                         ('SEC state of incorporation', 'Incorporation: not stated in the selected evidence'))
+        # Profile-based reports keep their (correct) profile wording.
+        self.assertEqual(display_rows(report)[0]['claim'], 'Incorporation: not on the profile')
+
+
+class LaunchCopyTests(Base):
+    """Pricing, Membership and the valuation screens agree on what can be bought at launch."""
+    STALE = ('paid unlock', 'Preview unlocks beyond your allowance are separate purchases',
+             'credit packs are separate purchases', 'Individual Zelda reports are separate purchases',
+             'Full reports require a separate purchase', 'A new paid Zelda IC Memo is a separate purchase',
+             'The price is the same either way', 'upgrade anytime', 'Zelda reports are separate purchases',
+             'full access requires a separate unlock', 'Individual Zelda products are one-time purchases')
+
+    def assert_no_stale(self, html, where):
+        for phrase in self.STALE:
+            with self.subTest(where=where, phrase=phrase):
+                self.assertNotIn(phrase, html)
+
+    def test_pricing_page(self):
+        html = self.client.get(reverse('billing:pricing')).content.decode()
+        self.assertIn('the Entity Integrity Report is the one Zelda report on sale', html)  # positive control
+        self.assert_no_stale(html, 'pricing')
+
+    def test_membership_for_every_role(self):
+        expected = {'founder': 'At launch, the Entity Integrity Report is the one Zelda report on sale',
+                    'seller': 'The Entity Integrity Report is available as a one-time purchase',
+                    'investor': 'Truth Delta reports and credit packs are coming soon with Zelda 2.0',
+                    'buyer': 'Truth Delta reports and credit packs are coming soon with Zelda 2.0'}
+        for role, marker in expected.items():
+            user = self.user(role); self.client.force_login(user)
+            html = self.client.get(reverse('billing:billing_page')).content.decode()
+            with self.subTest(role=role):
+                self.assertIn(marker, html)
+                self.assertIn('Free preview (unlocks coming soon)' if role in ('investor', 'buyer') else 'Entity Integrity Report (one-time); others coming soon', html)
+            self.assert_no_stale(html, f'membership:{role}')
+
+    def test_valuation_upload_page_and_preview_disclosure(self):
+        from zelda_api.disclaimers import VALUATION_RANGE_RULE, valuation_range_copy
+        self.client.force_login(self.user('founder'))
+        html = self.client.get(reverse('zelda_api:valuation_request')).content.decode()
+        self.assertIn('free Lite preview', html)
+        self.assertIn(VALUATION_RANGE_RULE, html)
+        self.assert_no_stale(html, 'upload')
+        self.assertEqual(valuation_range_copy(), VALUATION_RANGE_RULE)
+        source = open('templates/zelda_valuation_report.html', encoding='utf-8').read()
+        self.assertIn('The full report, arriving with Zelda 2.0, adds:', source)
+
+    def test_included_entitlements_are_still_described(self):
+        from billing.benefits import public_benefits
+        benefits = public_benefits()
+        self.assertTrue(any('IC Memo view' in b for b in benefits['founder']))
+        self.assertTrue(any('full valuation requests per rolling' in b for b in benefits['investor']))
+        self.assertFalse(any('paid preview unlock' in b for b in benefits['investor'] + benefits['buyer']))
