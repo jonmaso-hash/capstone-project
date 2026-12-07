@@ -22,6 +22,7 @@ from billing.pricing import (
 )
 from matchmaking.models import Application, InvestorApplication
 from matchmaking.tests import _mock_embedding_generation
+from billing.test_support import all_zelda_products_available
 
 User = get_user_model()
 
@@ -45,6 +46,7 @@ def _investor(user):
         investment_focus='SaaS', investment_stage='Seed')
 
 
+@all_zelda_products_available()
 @override_settings(PASSWORD_HASHERS=['django.contrib.auth.hashers.MD5PasswordHasher'])
 class PublicPricingTests(TestCase):
     """Signed-out visitors can read every price; nothing on the page can charge them."""

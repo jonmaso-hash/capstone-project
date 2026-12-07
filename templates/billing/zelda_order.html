@@ -1,4 +1,5 @@
 {% extends 'base.html' %}
+{% load zelda_products %}
 {% block content %}
 <div class="container py-5" style="max-width: 800px;">
     <h1 class="h3">{{ product_name }}</h1>
@@ -15,11 +16,14 @@
         {% endif %}
         <button id="order-refresh" class="btn btn-outline-secondary mt-3" hidden>Check status again</button>
         <button id="order-retry" class="btn btn-outline-primary mt-3" hidden>Retry without another payment</button>
-        {% if order.status == 'awaiting_payment' or order.status == 'canceled' %}
+        {% if order.status == 'awaiting_payment' or order.status == 'canceled' %}{% if order.product|zelda_coming_soon %}
+        <p class="mt-3 mb-0 small text-muted" id="order-coming-soon">{{ product_name }} is coming soon with Zelda 2.0, so this checkout can no longer be started. Nothing was charged for it. If you already completed payment, this page confirms it and your reports are generated as usual.</p>
+        {% else %}
         <form id="order-checkout-form" class="mt-3">
             {% csrf_token %}
             <button id="order-checkout" type="submit" class="btn btn-primary">Continue to Stripe Checkout</button>
         </form>
+        {% endif %}
         {% endif %}
     </div>
     <p class="small text-muted mt-3">Reports are saved automatically in Zelda’s Library. Payment confirmation comes from Stripe; returning to this page does not itself unlock a report.</p>

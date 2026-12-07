@@ -15,6 +15,7 @@ urlpatterns = [
     path('zelda/search/', zelda_views.external_search, name='zelda_external_search'),
     path('zelda/intake/', zelda_views.product_intake, name='zelda_intake'),
     path('zelda/checkout/', zelda_views.product_checkout, name='zelda_checkout'),
+    path('zelda/release-opt-in/', zelda_views.release_opt_in, name='zelda_release_opt_in'),
     path('zelda/truth-delta/credits/checkout/', zelda_views.truth_delta_credit_pack_checkout, name='truth_delta_credit_pack_checkout'),
     path('zelda/truth-delta/credits/redeem/', zelda_views.redeem_truth_delta_credit, name='truth_delta_credit_redeem'),
     path('zelda/orders/<uuid:order_id>/', zelda_views.order_page, name='zelda_order'),

@@ -1,24 +1,48 @@
 {% load zelda_products static %}
-{% zelda_role_products as products %}{% zelda_individual_reports as individual_reports %}{% truth_delta_credit_balance as truth_delta_credit_balance %}
+{% zelda_role_products as products %}{% zelda_individual_reports as individual_reports %}{% truth_delta_credit_balance as truth_delta_credit_balance %}{% zelda_release_opt_ins as release_opt_ins %}
 <div id="zelda-product-config" hidden
      data-search-url="{% url 'billing:zelda_external_search' %}"
      data-intake-url="{% url 'billing:zelda_intake' %}"
      data-checkout-url="{% url 'billing:zelda_checkout' %}"
      data-credit-pack-checkout-url="{% url 'billing:truth_delta_credit_pack_checkout' %}"
-     data-credit-redeem-url="{% url 'billing:truth_delta_credit_redeem' %}"></div>
+     data-credit-redeem-url="{% url 'billing:truth_delta_credit_redeem' %}"
+     data-release-opt-in-url="{% url 'billing:zelda_release_opt_in' %}"></div>
 
 {% for product in products %}
-<div id="tab-product-{{ product.key }}" class="tab-content zelda-product-panel" data-product="{{ product.key }}"
+<div id="tab-product-{{ product.key }}" class="tab-content zelda-product-panel{% if product.coming_soon %} zelda-product-coming-soon{% endif %}" data-product="{{ product.key }}"{% if product.coming_soon %} data-coming-soon="true"{% endif %}
      style="display: none; flex-direction: column; gap: 1rem;">
     <div class="zelda-card p-4">
-        {% if product.key == 'truth_delta_credit_pack' %}
+        {% if product.coming_soon %}
+        <span class="badge bg-secondary-subtle text-secondary border mb-3"><i class="bi bi-hourglass-split me-1" aria-hidden="true"></i>Coming soon · Zelda 2.0</span>
+        {% elif product.key == 'truth_delta_credit_pack' %}
         <span class="badge bg-warning-subtle text-dark border mb-3">Reusable credits</span>
         {% else %}
         <span class="badge bg-light text-dark border mb-3">One-time purchase</span>
         {% endif %}
         <h2 class="h5 fw-bold">{{ product.name }}</h2>
         <p class="small text-muted">{{ product.description }}</p>
+        {% if product.coming_soon %}
+        <div class="zelda-coming-soon-info border rounded p-3 mt-3 bg-light">
+            <h3 class="h6 fw-bold mb-1">Not available to buy yet</h3>
+            <p class="small text-muted mb-2">
+                We are improving how Zelda reads financial statements before this report goes on sale. New purchases are paused;
+                anything you already bought stays in your Library{% if product.key == 'truth_delta_diligence' %}, and Truth Delta credits you already own can still be used below{% endif %}.
+            </p>
+            {% if product.key in release_opt_ins %}
+            <p class="small fw-semibold text-success mb-0" role="status"><i class="bi bi-check-circle-fill me-1" aria-hidden="true"></i>You're on the list. We'll notify you in Zelda when it's released.</p>
+            {% else %}
+            <form class="zelda-release-opt-in" data-product="{{ product.key }}">
+                {% csrf_token %}
+                <button type="submit" class="btn btn-outline-dark btn-sm">
+                    <i class="bi bi-bell me-1" aria-hidden="true"></i>Notify me when it's released
+                </button>
+            </form>
+            <p class="small mt-2 mb-0 zelda-release-status" role="status" aria-live="polite"></p>
+            {% endif %}
+        </div>
+        {% else %}
         <p class="h3 fw-bold mb-0">${{ product.price }} <span class="small fw-normal text-muted">USD</span></p>
+        {% endif %}
         {% if product.key == 'complete_bundle' %}
         <div class="border rounded p-3 mt-3 small">
             <strong>Exclusive bundle benefit: free match reassessment</strong>
@@ -37,7 +61,9 @@
         {% endif %}
     </div>
 
-    {% if product.key == 'truth_delta_credit_pack' %}
+    {% if product.coming_soon and product.key != 'truth_delta_diligence' or product.coming_soon and not truth_delta_credit_balance %}
+    {# Coming soon: no evidence intake or purchase controls. Diligence users who already own credits keep the redeem flow below. #}
+    {% elif product.key == 'truth_delta_credit_pack' %}
     <div class="zelda-card p-3">
         <h3 class="h6 fw-bold">3 reports, 3 companies, use them when you need them</h3>
         <p class="small text-muted mb-3">
@@ -109,7 +135,7 @@
     {% endif %}
 
     <div class="zelda-card p-3">
-        {% if product.key == 'valuation' or product.key == 'complete_bundle' or product.key == 'three_pack' %}
+        {% if not product.coming_soon %}{% if product.key == 'valuation' or product.key == 'complete_bundle' or product.key == 'three_pack' %}
         <p class="small mb-2 zelda-valuation-range-disclosure">
             <strong>{% if product.key == 'three_pack' %}If you include Business valuation:{% elif product.key == 'complete_bundle' %}Business valuation, included in this bundle:{% else %}Before you pay:{% endif %}</strong>
             {% valuation_range_disclosure %}
@@ -119,18 +145,21 @@
         <button type="button" class="btn btn-warning w-100 fw-semibold zelda-product-checkout" disabled>
             Purchase {{ product.name }} · ${{ product.price }}
         </button>
+        {% endif %}
         {% if product.key == 'truth_delta_diligence' %}
             {% if truth_delta_credit_balance %}
-            <div class="text-center small text-muted my-2">or</div>
+            {% if not product.coming_soon %}<div class="text-center small text-muted my-2">or</div>{% endif %}
             <button type="button" class="btn btn-outline-success w-100 fw-semibold zelda-credit-redeem" disabled>
                 <i class="bi bi-ticket-perforated me-1"></i>Use 1 Truth Delta credit
             </button>
-            {% else %}
+            {% elif not product.coming_soon %}
             <p class="small text-muted mt-2 mb-0">Want to compare multiple companies? Buy 3 Truth Delta credits for $25.</p>
             {% endif %}
         {% endif %}
         <p class="small text-muted mt-2 mb-0">
-            {% if product.key == 'truth_delta_diligence' %}
+            {% if product.key == 'truth_delta_diligence' and product.coming_soon %}
+            Redeem one of the Truth Delta credits you already own. The completed report is saved in Library.
+            {% elif product.key == 'truth_delta_diligence' %}
             Pay $10 for this company or redeem one existing credit. The completed report is saved in Library.
             {% else %}
             Review and pay through Stripe Checkout. After payment confirmation, Zelda generates your reports and saves them in Library.

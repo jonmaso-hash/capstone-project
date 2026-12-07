@@ -37,6 +37,7 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.template.loader import render_to_string
 from django.test import RequestFactory, TestCase, override_settings
 from django.urls import reverse
+from billing.test_support import all_zelda_products_available
 
 User = get_user_model()
 ROOT = Path(__file__).resolve().parents[1]
@@ -201,6 +202,7 @@ class _Harness(BaseHTTPRequestHandler):
         pass
 
 
+@all_zelda_products_available()
 @override_settings(STORAGES=STATIC_STORAGE)
 class SharedDocumentAcrossTabsBrowserTests(TestCase):
     def setUp(self):

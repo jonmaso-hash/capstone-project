@@ -1,4 +1,5 @@
 """The seven one-time Zelda products sold in the hub. Amounts are USD cents."""
+import re
 
 REPORTS = {
     'intelligence_memo': (
@@ -67,17 +68,51 @@ DILIGENCE_PRODUCTS = {
 
 ALL_STRIPE_PRODUCTS = {**PRODUCTS, **DILIGENCE_PRODUCTS}
 
+# Launch availability (2026-12). End-to-end QA on 2026-12-06 found that these
+# products complete payment, generation and delivery but their reports misread
+# well-labelled financial evidence (see the Zelda e2e QA report). They stay
+# listed as "Coming soon" with a Zelda 2.0 release opt-in; no new checkout can
+# start for them. Paid orders, fulfillment, retries, purchased reports and
+# already-purchased Truth Delta credits are unaffected. Entity Integrity stays
+# on sale wherever it was offered.
+COMING_SOON_PRODUCTS = frozenset({
+    'intelligence_memo', 'ic_memo', 'truth_delta', 'valuation', 'three_pack', 'complete_bundle',
+    # The investor/buyer Truth Delta purchases are the same Truth Delta report.
+    'truth_delta_diligence', 'truth_delta_credit_pack',
+})
+COMING_SOON_MESSAGE = ('{name} is coming soon with Zelda 2.0. Nothing was charged. '
+                       'You can ask to be notified when it is released.')
+
+
+def is_coming_soon(product_key):
+    return product_key in COMING_SOON_PRODUCTS
+
+
+def coming_soon_message(product_key):
+    return COMING_SOON_MESSAGE.format(name=ALL_STRIPE_PRODUCTS[product_key][0])
+
+
+def _without_prices(description):
+    """Drop sentences that quote a dollar amount: Coming Soon entries quote no prices."""
+    sentences = re.split(r'(?<=[.!?])\s+', description)
+    return ' '.join(sentence for sentence in sentences if '$' not in sentence)
+
+
+def _entry(key, value):
+    coming_soon = is_coming_soon(key)
+    return dict(key=key, name=value[0], amount=value[1], price=f'{value[1] / 100:.2f}',
+                description=_without_prices(value[2]) if coming_soon else value[2], coming_soon=coming_soon)
+
+
+def available_first(products):
+    """Purchasable products first, keeping each group's existing order."""
+    return sorted(products, key=lambda product: product.get('coming_soon', False))
+
 
 def diligence_catalog():
     return sorted(
         [
-            dict(
-                key=key,
-                name=value[0],
-                amount=value[1],
-                price=f'{value[1] / 100:.2f}',
-                description=value[2],
-            )
+            _entry(key, value)
             for key, value in DILIGENCE_PRODUCTS.items()
         ],
         key=lambda product: (product['amount'], product['name']),
@@ -111,13 +146,7 @@ def selected_reports(product, selected=()):
 def catalog():
     return sorted(
         [
-            dict(
-                key=key,
-                name=value[0],
-                amount=value[1],
-                price=f'{value[1] / 100:.2f}',
-                description=value[2],
-            )
+            _entry(key, value)
             for key, value in PRODUCTS.items()
         ],
         key=lambda product: (product['amount'], product['name']),
@@ -132,7 +161,7 @@ def catalog_with_purchase_state(user):
     paid_at is the purchase/update timestamp because Stripe payment is the
     authoritative point at which the user bought the new report run.
     """
-    products = catalog()
+    products = available_first(catalog())
     if not user or not getattr(user, 'is_authenticated', False):
         return products
 
@@ -164,4 +193,7 @@ def catalog_with_purchase_state(user):
             product['cta_label'] = 'Update reports' if product['purchase_kind'] == 'package' else 'Update report'
         else:
             product['cta_label'] = 'Buy package' if product['purchase_kind'] == 'package' else 'Create report'
+        if product['coming_soon']:
+            # Earlier purchases still show (Purchased + date); a new run cannot start.
+            product['cta_label'] = 'Coming soon · get notified'
     return products

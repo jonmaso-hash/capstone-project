@@ -325,6 +325,31 @@
         color: var(--zelda-primary);
     }
 
+    /* Coming Soon products: grayed, still focusable, and they open the info panel. */
+    .zelda-tab.zelda-tab-coming-soon {
+        color: #6b7280;  /* 4.8:1 on white: grayed but still readable (these are live controls) */
+        font-weight: 400;
+    }
+    .zelda-tab.zelda-tab-coming-soon i:first-child { opacity: 0.5; }
+    .zelda-tab.zelda-tab-coming-soon.active {
+        color: #64748b;
+        border-bottom-color: #cbd5e1;
+    }
+    .zelda-tab-soon {
+        display: inline-block;
+        margin-left: 0.35rem;
+        padding: 0 0.4rem;
+        border-radius: 999px;
+        font-size: 0.7rem;
+        background: #f1f5f9;
+        color: #475569;
+        border: 1px solid #e2e8f0;
+    }
+    .zelda-tab.zelda-tab-coming-soon:focus-visible {
+        outline: 2px solid #64748b;
+        outline-offset: -2px;
+    }
+
     /* Form Elements */
     .zelda-input {
         background: #f1f5f9;
@@ -659,7 +684,7 @@
             </button>
             {% load zelda_products %}{% zelda_role_products as zelda_catalog %}
             {% for product in zelda_catalog %}
-                <button class="zelda-tab" data-tab="product-{{ product.key }}">
+                <button class="zelda-tab{% if product.coming_soon %} zelda-tab-coming-soon{% endif %}" data-tab="product-{{ product.key }}"{% if product.coming_soon %} aria-label="About {{ product.name }}, coming soon. Opens details and a release notification." title="Coming soon with Zelda 2.0"{% endif %}>
                     {% if product.key == 'intelligence_memo' %}<i class="bi bi-stars me-2"></i>
                     {% elif product.key == 'truth_delta' or product.key == 'truth_delta_diligence' %}<i class="bi bi-shield-check me-2"></i>
                     {% elif product.key == 'truth_delta_credit_pack' %}<i class="bi bi-ticket-perforated me-2"></i>
@@ -668,7 +693,7 @@
                     {% elif product.key == 'valuation' %}<i class="bi bi-graph-up-arrow me-2"></i>
                     {% elif product.key == 'complete_bundle' %}<i class="bi bi-stack me-2"></i>
                     {% elif product.key == 'three_pack' %}<i class="bi bi-files me-2"></i>
-                    {% endif %}{{ product.name }}
+                    {% endif %}{{ product.name }}{% if product.coming_soon %}<span class="zelda-tab-soon" aria-hidden="true"><i class="bi bi-info-circle ms-1"></i> Soon</span>{% endif %}
                 </button>
             {% endfor %}
         </div>
@@ -950,7 +975,8 @@
     const subjectSearchButton = document.getElementById('zelda-subject-search');
     if (subjectSearchButton) {
         subjectSearchButton.addEventListener('click', () => {
-            const firstProductTab = document.querySelector('.zelda-tab[data-tab^="product-"]');
+            const firstProductTab = document.querySelector('.zelda-tab[data-tab^="product-"]:not(.zelda-tab-coming-soon)')
+                || document.querySelector('.zelda-tab[data-tab^="product-"]');
             if (firstProductTab) firstProductTab.click();
         });
     }

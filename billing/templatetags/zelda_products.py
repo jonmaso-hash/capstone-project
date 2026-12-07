@@ -1,7 +1,13 @@
 from django import template
-from billing.zelda_catalog import catalog, role_catalog, REPORTS
+from billing.zelda_catalog import catalog, role_catalog, available_first, is_coming_soon, REPORTS
 
 register = template.Library()
+
+
+@register.filter
+def zelda_coming_soon(product_key):
+    """{% if 'valuation'|zelda_coming_soon %} — one source of truth: zelda_catalog."""
+    return is_coming_soon(product_key)
 
 
 @register.simple_tag
@@ -16,13 +22,23 @@ def zelda_individual_reports():
 
 @register.simple_tag
 def valuation_range_disclosure():
-    from zelda_api.disclaimers import VALUATION_RANGE_DISCLOSURE
-    return VALUATION_RANGE_DISCLOSURE
+    from zelda_api.disclaimers import valuation_range_copy
+    return valuation_range_copy()
 
 
 @register.simple_tag(takes_context=True)
 def zelda_role_products(context):
-    return role_catalog(context.get('user'))
+    # Purchasable products first, so the first product tab is one users can buy.
+    return available_first(role_catalog(context.get('user')))
+
+
+@register.simple_tag(takes_context=True)
+def zelda_release_opt_ins(context):
+    """Product keys the signed-in user already asked to hear about."""
+    user = context.get('user')
+    if not user or not getattr(user, 'is_authenticated', False):
+        return set()
+    return set(user.zelda_release_opt_ins.values_list('product', flat=True))
 
 
 @register.simple_tag(takes_context=True)

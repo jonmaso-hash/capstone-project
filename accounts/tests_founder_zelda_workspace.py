@@ -8,11 +8,13 @@ from django.utils import timezone
 from billing.models import ZeldaOrder
 from matchmaking.models import Application
 from zelda_api.vector_models import DocumentSource
+from billing.test_support import all_zelda_products_available
 
 
 User = get_user_model()
 
 
+@all_zelda_products_available()
 class FounderProfileZeldaWorkspaceTests(TestCase):
     def setUp(self):
         self.embedding_patch = patch(

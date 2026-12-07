@@ -10,10 +10,12 @@ from django.utils import timezone
 from .models import ZeldaOrder
 from .zelda_catalog import PRODUCTS, catalog, catalog_with_purchase_state, selected_reports
 from zelda_api.vector_models import DocumentSource, IntelligenceMemo, BusinessValuationReport
+from billing.test_support import all_zelda_products_available
 
 User = get_user_model()
 
 
+@all_zelda_products_available()
 @override_settings(STRIPE_SECRET_KEY='sk_test_zelda_ci_only')
 class ZeldaProductTests(TestCase):
     def setUp(self):

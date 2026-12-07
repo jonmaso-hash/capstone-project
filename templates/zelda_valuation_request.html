@@ -16,8 +16,15 @@
                         </a>
                     </div>
                     <p class="text-muted mb-4">
+                        {% if 'valuation'|zelda_coming_soon %}
+                        Upload your financial documents and Zelda will generate a free Lite preview: a business overview,
+                        a risk count and a disclosure scorecard. The full report, with verified financials, the risk report and
+                        a valuation range when what you submit supports one, is included with Investor and Buyer Premium
+                        and arrives for everyone else with Zelda 2.0.
+                        {% else %}
                         Upload your financial documents and Zelda will generate a business overview,
                         verified financials, a risk report, and an estimated valuation range when what you submit supports one.
+                        {% endif %}
                     </p>
                     <p class="small mb-4 zelda-valuation-range-disclosure">{% valuation_range_disclosure %}</p>
 

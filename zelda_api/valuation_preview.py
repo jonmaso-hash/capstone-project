@@ -130,10 +130,10 @@ def build_valuation_response(doc, report, insights, confidence_breakdown, overal
     response['risk_count'] = len(risk_lines)
     response['scorecard'] = build_valuation_scorecard(confidence_breakdown)
     # Whether the range exists is told before the unlock; the range itself is not.
-    from .disclaimers import NO_RANGE_PREVIEW, VALUATION_RANGE_DISCLOSURE
+    from .disclaimers import NO_RANGE_PREVIEW, valuation_range_copy
     range_available = report.valuation_low is not None and report.valuation_high is not None
     response['range_available'] = range_available
     response['no_range_note'] = '' if range_available else NO_RANGE_PREVIEW
-    response['range_disclosure'] = VALUATION_RANGE_DISCLOSURE
+    response['range_disclosure'] = valuation_range_copy()
     response['unlock_includes'] = unlock_includes(range_available)
     return response

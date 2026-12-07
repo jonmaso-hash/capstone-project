@@ -33,12 +33,21 @@ NO_CLAIMS_SUMMARY = (
 # Complete Bundle, or in a 3-Report Pack) and on the paid unlock. The report
 # withholds a numeric range unless the evidence supports one (see
 # zelda_api/valuation_gate.py); the buyer must know that before paying.
-VALUATION_RANGE_DISCLOSURE = (
+VALUATION_RANGE_RULE = (
     "A numeric valuation range is given only when your documents support one: annual revenue from "
     "a financial statement that states its period, currency and scale, and a basis for the valuation "
     "multiple stated in the documents themselves. Otherwise the report gives the verified financials "
-    "and lists the missing inputs, with no numeric range. The price is the same either way."
+    "and lists the missing inputs, with no numeric range."
 )
+# Shown before a valuation purchase. While valuation purchases are Coming Soon
+# (billing.zelda_catalog) only VALUATION_RANGE_RULE is shown: there is no price.
+VALUATION_RANGE_DISCLOSURE = VALUATION_RANGE_RULE + " The price is the same either way."
+
+
+def valuation_range_copy():
+    """The disclosure for the current launch state: no price sentence while purchases are paused."""
+    from billing.zelda_catalog import is_coming_soon
+    return VALUATION_RANGE_RULE if is_coming_soon('valuation') else VALUATION_RANGE_DISCLOSURE
 
 # The preview of a finished report that has no range says so before the unlock.
 NO_RANGE_PREVIEW = (

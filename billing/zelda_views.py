@@ -15,7 +15,10 @@ from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_POST
 from .models import ZeldaOrder, TruthDeltaCreditPurchase, TruthDeltaCreditWallet, TruthDeltaCreditRedemption
-from .zelda_catalog import PRODUCTS, REPORTS, ALL_STRIPE_PRODUCTS, DILIGENCE_PRODUCTS, role_catalog, selected_reports
+from .zelda_catalog import (
+    PRODUCTS, REPORTS, ALL_STRIPE_PRODUCTS, DILIGENCE_PRODUCTS, role_catalog, selected_reports,
+    is_coming_soon, coming_soon_message, COMING_SOON_PRODUCTS,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -239,6 +242,18 @@ def product_checkout(request):
         document_id = int(data['document_id'])
     except (ValueError, KeyError, TypeError):
         return JsonResponse({'error': 'Select a product, evidence and the required reports.'}, status=400)
+    if is_coming_soon(product):
+        # No new purchase can start: nothing is written and Stripe is not
+        # called. An order that was already paid keeps its page, where
+        # fulfillment, retry and purchased reports carry on unchanged; an unpaid
+        # order's own page still reconciles a payment Stripe already took.
+        existing = ZeldaOrder.objects.filter(
+            user=request.user, source_document_id=document_id, product=product,
+            status__in=['paid', 'processing', 'ready', 'failed'],
+        ).first()
+        if existing:
+            return JsonResponse({'order_url': reverse('billing:zelda_order', args=[existing.id])})
+        return coming_soon_response(product)
     try:
         # Lock the evidence while selecting/creating an order. Concurrent retries
         # then share the same order and Stripe idempotency key.
@@ -343,6 +358,33 @@ def handle_product_event(event_type, session):
 
 
 
+def coming_soon_response(product):
+    return JsonResponse({'error': coming_soon_message(product), 'coming_soon': True, 'product': product}, status=403)
+
+
+@login_required
+@require_POST
+def release_opt_in(request):
+    """Ask to be notified when a Coming Soon product is released. Idempotent."""
+    from .models import ZeldaReleaseOptIn
+    try:
+        if request.content_type == 'application/json':
+            product = json.loads(request.body).get('product')
+        else:
+            product = request.POST.get('product')
+    except (ValueError, AttributeError):
+        product = None
+    if product not in COMING_SOON_PRODUCTS:
+        return JsonResponse({'error': 'Choose a Zelda product that is coming soon.'}, status=400)
+    _opt_in, created = ZeldaReleaseOptIn.objects.get_or_create(user=request.user, product=product)
+    name = ALL_STRIPE_PRODUCTS[product][0]
+    return JsonResponse({
+        'status': 'created' if created else 'already_opted_in',
+        'message': (f"You're on the list. We'll notify you in Zelda when {name} is released." if created
+                    else f"You're already on the list for {name}. We'll notify you once."),
+    }, status=201 if created else 200)
+
+
 def _is_diligence_user(user):
     return bool(
         getattr(user, 'match_investor_profile', None)
@@ -361,6 +403,9 @@ def truth_delta_credit_pack_checkout(request):
         user=request.user,
         status='awaiting_payment',
     ).order_by('-created_at').first()
+    coming_soon = is_coming_soon('truth_delta_credit_pack')
+    if coming_soon and not (purchase and purchase.stripe_session_id):
+        return coming_soon_response('truth_delta_credit_pack')
     if not purchase:
         purchase = TruthDeltaCreditPurchase.objects.create(user=request.user, amount=amount)
 
@@ -375,6 +420,9 @@ def truth_delta_credit_pack_checkout(request):
                 return JsonResponse({'credit_balance': TruthDeltaCreditWallet.objects.filter(
                     user=request.user
                 ).values_list('balance', flat=True).first() or 0})
+            if coming_soon:
+                # A payment Stripe already completed is recorded above; nothing new opens.
+                return coming_soon_response('truth_delta_credit_pack')
             if session.get('status') == 'open' and session.get('url'):
                 return JsonResponse({'checkout_url': session['url']})
             if session.get('status') == 'expired':
@@ -626,11 +674,14 @@ def purchased_report(request, order_id, report_key):
         raise Http404()
     from zelda_api.principal import Principal
     printable_bundle_report = order.product == 'complete_bundle' and report_key == 'truth_delta'
+    # Entity Integrity is on sale at launch, so it gets the same print-clean
+    # page (Print / Save as PDF, no site chrome) as the bundle's Truth Delta.
+    printable_report = printable_bundle_report or report_key == 'entity'
     download = printable_bundle_report and request.GET.get('download') == '1'
     response = render(request, 'billing/zelda_report.html', {
         'order': order, 'report_name': REPORTS[report_key][0],
         'sections': report_sections(order, report_key, Principal.from_request(request, 'purchased Zelda report')),
-        'printable_bundle_report': printable_bundle_report, 'download': download,
+        'printable_bundle_report': printable_bundle_report, 'printable_report': printable_report, 'download': download,
     })
     response['Cache-Control'] = 'private, no-store'
     if download:

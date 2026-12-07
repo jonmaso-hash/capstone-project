@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% load zelda_products %}
 
 {% block title %}Business Valuation Report | Interlink Foundry{% endblock title %}
 
@@ -260,10 +261,21 @@ function renderPreview(data) {
             <div class="card-body p-4 text-center">
                 <h5 class="fw-bold mb-1">Zelda Lite Report</h5>
                 <p class="text-muted small mb-3">Free — a real analysis, not a teaser</p>
+                {% if 'valuation'|zelda_coming_soon %}
+                <p class="text-muted mb-3">The full report, arriving with Zelda 2.0, adds:</p>
+                <ul class="list-unstyled mb-4 d-inline-block text-start">${includes}</ul>
+                <p class="text-muted small mb-3">Your Lite report is saved in your Library.</p>
+                <p class="small mb-3 text-start zelda-valuation-range-disclosure"><strong>About valuation ranges:</strong> ${escapeHtml(data.range_disclosure || '')}</p>
+                {% else %}
                 <p class="text-muted mb-3">Upgrade to Zelda AI for the complete report:</p>
                 <ul class="list-unstyled mb-4 d-inline-block text-start">${includes}</ul>
                 <p class="text-muted small mb-3">Your report has been securely saved — upgrade anytime.</p>
                 <p class="small mb-3 text-start zelda-valuation-range-disclosure"><strong>Before you pay:</strong> ${escapeHtml(data.range_disclosure || '')}</p>
+                {% endif %}
+                {% if 'valuation'|zelda_coming_soon %}
+                <p class="fw-semibold mb-1 zelda-unlock-coming-soon">Unlocking the full report is coming soon with Zelda 2.0.</p>
+                <p class="text-muted small mb-0">Your Lite report stays saved. Open the Business valuation tab in the Zelda panel to be notified when full reports are released.</p>
+                {% else %}
                 <form method="post" action="{% url 'billing:create_valuation_purchase_checkout_session' %}">
                     {% csrf_token %}
                     <input type="hidden" name="document_id" value="{{ document.id }}">
@@ -272,6 +284,7 @@ function renderPreview(data) {
                     </button>
                     <p class="text-muted small mt-2 mb-0 zelda-unlock-price-note">Unlocking this report is a separate one-time purchase. Stripe Checkout shows the price before you pay.</p>
                 </form>
+                {% endif %}
             </div>
         </div>
         ${disclaimerHtml(data)}

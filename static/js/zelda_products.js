@@ -476,5 +476,30 @@
         }
     });
 
+    // Coming Soon tabs: ask to hear when the product is released. The server
+    // keeps one row per user and product, so a repeat click is harmless.
+    document.querySelectorAll('.zelda-release-opt-in').forEach(form => {
+        form.addEventListener('submit', async event => {
+            event.preventDefault();
+            const button = form.querySelector('button[type="submit"]');
+            const statusLine = form.parentElement.querySelector('.zelda-release-status');
+            button.disabled = true;
+            try {
+                const data = await post(config.dataset.releaseOptInUrl, {product: form.dataset.product}, true);
+                if (statusLine) {
+                    statusLine.textContent = data.message;
+                    statusLine.className = 'small mt-2 mb-0 zelda-release-status text-success fw-semibold';
+                }
+                form.hidden = true;
+            } catch (error) {
+                if (statusLine) {
+                    statusLine.textContent = error.message;
+                    statusLine.className = 'small mt-2 mb-0 zelda-release-status text-danger';
+                }
+                button.disabled = false;
+            }
+        });
+    });
+
     sync();
 })();

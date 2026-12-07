@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% load zelda_products %}
 {% load humanize %}
 
 {% block title %}Plans and Pricing | Interlink Foundry{% endblock title %}
@@ -11,7 +12,7 @@
             <h1 class="fw-bold mb-2">Plans and pricing</h1>
             <p class="text-muted mb-4">
                 Discover businesses and build connections with Free membership. Premium plans are optional and priced by marketplace role.
-                Individual Zelda products are one-time purchases; included valuation access is listed with each plan. All prices are in US dollars.
+                {% if 'intelligence_memo'|zelda_coming_soon %}At launch, the Entity Integrity Report is the one Zelda report on sale, as a one-time purchase for founders and sellers; reports marked Coming soon arrive with Zelda 2.0. Included valuation access is listed with each plan.{% else %}Individual Zelda products are one-time purchases; included valuation access is listed with each plan.{% endif %} All prices are in US dollars.
             </p>
 
             <div class="d-flex flex-wrap gap-2 mb-5">
@@ -107,15 +108,20 @@
                         <tr data-product="{{ product.key }}">
                             <td class="fw-semibold">{{ product.name }}</td>
                             <td class="text-muted">{{ product.description }}</td>
-                            <td class="text-end text-nowrap">${{ product.price }}</td>
+                            <td class="text-end text-nowrap">{% if product.coming_soon %}<span class="badge bg-secondary-subtle text-secondary border">Coming soon</span>{% else %}${{ product.price }}{% endif %}</td>
                         </tr>
                         {% endfor %}
                     </tbody>
                 </table>
             </div>
             <p class="small text-muted mb-4" data-note="valuation-unlock">
+                {% if 'valuation'|zelda_coming_soon %}
+                Reports marked Coming soon are not on sale yet; they arrive with Zelda 2.0, and you can ask to be notified from the Zelda panel.
+                Unlocking the full version of a free valuation preview is also paused until then.
+                {% else %}
                 The business valuation above is a one-time Zelda report. Unlocking the full version of a free valuation
                 preview is a separate purchase; its price is shown at Stripe Checkout before you pay.
+                {% endif %}
             </p>
 
             <h3 class="h6 fw-bold mb-2">For investors and buyers</h3>
@@ -127,7 +133,7 @@
                         <tr data-product="{{ product.key }}">
                             <td class="fw-semibold">{{ product.name }}</td>
                             <td class="text-muted">{{ product.description }}</td>
-                            <td class="text-end text-nowrap">${{ product.price }}</td>
+                            <td class="text-end text-nowrap">{% if product.coming_soon %}<span class="badge bg-secondary-subtle text-secondary border">Coming soon</span>{% else %}${{ product.price }}{% endif %}</td>
                         </tr>
                         {% endfor %}
                     </tbody>

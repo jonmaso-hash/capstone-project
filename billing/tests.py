@@ -14,6 +14,7 @@ from django.urls import reverse
 from matchmaking.models import Application, InvestorApplication, SellerApplication, BuyerApplication
 from matchmaking.tests import _mock_embedding_generation
 from .models import Subscription
+from billing.test_support import all_zelda_products_available
 
 User = get_user_model()
 
@@ -184,6 +185,7 @@ class WebhookLifecycleTests(TestCase):
         self.assertEqual(response.status_code, 400)
 
 
+@all_zelda_products_available()
 @override_settings(PASSWORD_HASHERS=['django.contrib.auth.hashers.MD5PasswordHasher'], **FAKE_STRIPE_SETTINGS)
 class BillingPageCopyTests(TestCase):
     """
@@ -480,6 +482,7 @@ class FirmTierTests(TestCase):
         self.assertEqual(weekly_credit_limit(owner), 70)  # ceil(100 * 0.7), vs 40 for an individual Premium seat
 
 
+@all_zelda_products_available()
 @override_settings(PASSWORD_HASHERS=['django.contrib.auth.hashers.MD5PasswordHasher'], **FAKE_STRIPE_SETTINGS)
 class ValuationPurchaseCheckoutTests(TestCase):
     """

@@ -39,6 +39,7 @@ from matchmaking.models import (
     Application, BusinessEmailVerification, Firm, FirmMembership, InvestorApplication, SellerApplication,
 )
 from matchmaking.tests import _mock_embedding_generation
+from billing.test_support import all_zelda_products_available
 
 User = get_user_model()
 
@@ -98,6 +99,7 @@ class _Base(TestCase):
         return response.content.decode()
 
 
+@all_zelda_products_available()
 @override_settings(PASSWORD_HASHERS=['django.contrib.auth.hashers.MD5PasswordHasher'], **FAKE_STRIPE)
 class ValuationPurchasePathsTests(_Base):
 

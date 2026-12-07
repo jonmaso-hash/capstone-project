@@ -210,3 +210,27 @@ class SubscriptionConsent(models.Model):
 
     def __str__(self):
         return f"{self.user.username} agreed to {self.plan} at {self.agreed_at:%Y-%m-%d}"
+
+
+class ZeldaReleaseOptIn(models.Model):
+    """A signed-in user asked to hear when a Coming Soon Zelda product launches.
+
+    One row per user and product, so repeat submissions change nothing. When a
+    product is released, billing.zelda_release.notify_release() sends each
+    opted-in user one in-app notification (the existing notifications app) and
+    stamps notified_at so it is never sent twice.
+    """
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='zelda_release_opt_ins',
+    )
+    product = models.CharField(max_length=40)
+    created_at = models.DateTimeField(auto_now_add=True)
+    notified_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ['-created_at']
+        constraints = [models.UniqueConstraint(fields=['user', 'product'], name='zelda_release_opt_in_once')]
+
+    def __str__(self):
+        return f"{self.user.username} → {self.product}"

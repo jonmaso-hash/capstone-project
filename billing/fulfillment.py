@@ -115,9 +115,11 @@ def report_sections(order, key, principal):
             ('risk_report', 'Risk Report'), ('valuation_summary', 'Valuation and Assumptions'))]
     if key == 'entity':
         from zelda_api.entity_verification import display_rows
-        return [{'title': row['check'].replace('_', ' ').title(), 'text':
+        # Purchased reports describe the selected evidence's company, so rows
+        # saved before the wording fix are reworded on display as well.
+        return [{'title': row['check_label'], 'text':
                  f"{row.get('claim', '')}\n{row.get('evidence', '')}\nResult: {row['result_label']}\nSource: {row.get('source_url') or row.get('evidence_source', '')}"}
-                for row in display_rows(order.entity_report)]
+                for row in display_rows(order.entity_report, evidence_subject=True)]
     from zelda_api.truth_delta_models import TruthDeltaReport, ClaimedDatapoint
     document = order.analysis_document
     report = TruthDeltaReport.objects.filter(document=document).order_by('-created_at', '-id').first()

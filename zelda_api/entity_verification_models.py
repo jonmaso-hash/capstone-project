@@ -32,6 +32,26 @@ class EntityVerificationReport(models.Model):
     NOT_APPLICABLE = 'not_applicable'
     COULDNT_CHECK = 'couldnt_check'
     PUBLIC_RECORD = 'public_record'
+    # Reader-facing names for the finding keys written by collect_findings,
+    # sec_identity and sec_financing. Never shown as raw keys.
+    CHECK_LABELS = {
+        'business_registration': 'Business registration',
+        'commercial_footprint': 'Commercial footprint',
+        'company_name': 'Company name',
+        'current_revenue': 'Current revenue',
+        'founding_year': 'Founding year',
+        'officer_of_record': 'Officer of record',
+        'person_name': 'Named person',
+        'sec_capital_raised': 'SEC capital raised',
+        'sec_filer': 'SEC filer record',
+        'sec_founding_year': 'SEC founding year',
+        'sec_incorporation': 'SEC state of incorporation',
+        'sec_offering': 'SEC securities offering (Form D)',
+        'sec_person': 'SEC people named in filings',
+        'sec_revenue': 'SEC reported revenue',
+        'website': 'Company website',
+    }
+
     RESULT_LABELS = {
         MATCHES: 'Matches',
         DOESNT_MATCH: "Doesn't match",

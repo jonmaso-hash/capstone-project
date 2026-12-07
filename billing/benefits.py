@@ -24,17 +24,31 @@ def public_benefits():
     from matchmaking.views import FREE_CRM_LEAD_LIMIT
     ai = f'{quotas.PREMIUM_CREDITS} AI analyses per rolling {quotas.CREDIT_WINDOW_DAYS} days, subject to a rolling {quotas.WEEKLY_WINDOW_DAYS}-day allowance'
     highlight = f'{int(HIGHLIGHT_DURATION.total_seconds() / 3600)}-hour Highlight, available every {HIGHLIGHT_COOLDOWN.days} days'
-    valuation = f'{quotas.VALUATION_INVESTOR_BUYER_MONTHLY_LIMIT} full valuation requests per rolling {quotas.CREDIT_WINDOW_DAYS} days; optional paid preview unlock after the allowance'
+    from .zelda_catalog import is_coming_soon
+    # Launch copy follows the catalog's Coming Soon list, so it cannot drift
+    # from what checkout actually allows.
+    unlock_paused = is_coming_soon('valuation')
+    reports_paused = is_coming_soon('intelligence_memo')
+    valuation = (f'{quotas.VALUATION_INVESTOR_BUYER_MONTHLY_LIMIT} full valuation requests per rolling {quotas.CREDIT_WINDOW_DAYS} days'
+                 + ('; unlocking previews beyond the allowance is coming soon with Zelda 2.0' if unlock_paused
+                    else '; optional paid preview unlock after the allowance'))
+    free_valuation = ('Free valuation previews; full reports arrive with Zelda 2.0' if unlock_paused
+                      else 'Free valuation previews; full access requires a separate unlock')
+    seller_reports = ('No included full-valuation allowance; Entity Integrity Report available as a one-time purchase, other Zelda reports arrive with Zelda 2.0'
+                      if reports_paused else 'No included full-valuation allowance; Zelda reports are separate purchases')
+    founder_memo = ('Full own-company IC Memo view from existing analyzed evidence; new paid IC Memos arrive with Zelda 2.0'
+                    if is_coming_soon('ic_memo') else
+                    'Full own-company IC Memo view from existing analyzed evidence; new paid reports are separate')
     return {
         'free': [f'{quotas.FREE_CREDITS} AI analyses per rolling {quotas.CREDIT_WINDOW_DAYS} days, subject to a rolling {quotas.WEEKLY_WINDOW_DAYS}-day allowance',
-                 'Free valuation previews; full access requires a separate unlock',
+                 free_valuation,
                  f'Free founders can add {FREE_CRM_LEAD_LIMIT} CRM leads per calendar month'],
         'founder': [ai, 'Founder Insights, featured placement and Premium Match Alerts', highlight,
                     'Unlimited new Fundraising CRM leads',
-                    'Full own-company IC Memo view from existing analyzed evidence; new paid reports are separate',
+                    founder_memo,
                     'No included full-valuation allowance'],
         'seller': [ai, 'Buyer Interest Analytics, featured placement and Premium Match Alerts', highlight,
-                   'No included full-valuation allowance; Zelda reports are separate purchases'],
+                   seller_reports],
         'investor': [ai, 'Uncapped introduction requests, deal-flow CSV export and Premium Match Alerts', valuation],
         'buyer': [ai, 'Uncapped introduction requests, acquisition CSV export and Premium Match Alerts', valuation],
         'firm': [ai, f'{quotas.VALUATION_FIRM_MONTHLY_LIMIT} full valuation requests per seat per rolling {quotas.CREDIT_WINDOW_DAYS} days',
