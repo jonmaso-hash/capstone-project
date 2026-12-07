@@ -35,6 +35,7 @@ def report_archive_for_owner(user, search=''):
                 continue
             url = reverse(route, args=[document.id])
             shareable = link.report_key in ('memo', 'truth_delta') and not document.is_external_subject
+            evidence = document.filename or ''
         else:
             order = orders.get(link.source_id)
             if not order or order.status != 'ready' or not order.paid_at or link.report_key not in order.reports:
@@ -46,12 +47,16 @@ def report_archive_for_owner(user, search=''):
                       if link.report_key == 'entity' else 'Memos')
             url = reverse('billing:zelda_report', args=[order.id, link.report_key])
             shareable = False
+            evidence = order.source_document.filename or ''
+        # Same company + type + day is common; the evidence file and the time
+        # it was saved tell versions apart.
         entries.append({'folder': folder, 'subject': subject, 'title': title,
-                        'url': url, 'date': link.saved_at, 'shareable': shareable})
+                        'url': url, 'date': link.saved_at, 'shareable': shareable, 'evidence': evidence})
 
     term = search.strip().casefold()[:100]
     if term:
         entries = [entry for entry in entries if term in ' '.join(
-            (entry['folder'], entry['subject'], entry['title'])).casefold()]
+            (entry['folder'], entry['subject'], entry['title'], entry.get('evidence', ''))).casefold()]
+    entries.sort(key=lambda entry: entry['date'], reverse=True)   # newest version first in each folder
     return [{'name': name, 'entries': [entry for entry in entries if entry['folder'] == name]}
             for name in REPORT_FOLDERS if any(entry['folder'] == name for entry in entries)]

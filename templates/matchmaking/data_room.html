@@ -298,7 +298,7 @@
                 <div class="d-flex justify-content-between align-items-center gap-2 py-2 border-bottom">
                     <div>
                         <a href="{{ entry.url }}" class="fw-semibold">{{ entry.subject }} · {{ entry.title }}</a>
-                        <span class="small text-muted ms-2">{{ entry.date|date:"M j, Y" }}</span>
+                        <span class="small text-muted ms-2">Generated {{ entry.date|date:"M j, Y, g:i A" }}{% if entry.evidence %} · Evidence: {{ entry.evidence }}{% endif %}</span>
                     </div>
                     {% if entry.shareable %}
                     <button type="button" class="btn btn-outline-secondary btn-sm text-nowrap data-room-copy-report" data-report-path="{{ entry.url }}" title="Recipient access is checked when they open it">Copy restricted link</button>
@@ -314,10 +314,12 @@
     </section>
     {% endif %}
 
-    <div class="card border-0 shadow-sm rounded-4">
+    <div class="card border-0 shadow-sm rounded-4" id="uploaded-files" aria-labelledby="uploaded-files-heading">
         <div class="card-body p-4">
+            <h2 id="uploaded-files-heading" class="h5 fw-bold mb-2">Uploaded files</h2>
+            <p class="small text-secondary mb-3">Documents uploaded to this data room. Zelda reports are listed separately{% if report_folders %} in the report archive above{% endif %}.</p>
             {% if not documents %}
-            <p class="text-muted mb-0">No documents in this data room yet.</p>
+            <p class="text-muted mb-0">No files have been uploaded to this data room yet.{% if report_folders %} Generated Zelda reports are in the report archive above.{% endif %}</p>
             {% else %}
                 {% regroup documents by get_category_display as category_groups %}
                 {% for group in category_groups %}

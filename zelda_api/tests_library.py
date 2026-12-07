@@ -356,6 +356,33 @@ class DataRoomReportArchiveTests(TestCase):
         self.assertContains(response, 'Memos')
         self.assertNotContains(self.client.get(self.room_url, {'q': 'NoSuchCompany'}), 'Tesla, Inc.')
 
+    def test_archive_entries_name_their_evidence_and_uploads_are_a_separate_section(self):
+        # Walkthrough W06: same company/type/day entries must be distinguishable,
+        # and the uploads card must not say the room is empty while it holds reports.
+        self.assertTrue(try_save_report(self.owner, 'order', self.order.id, 'intelligence_memo', 1024))
+        self.client.force_login(self.owner)
+        html = self.client.get(self.room_url).content.decode()
+        self.assertIn('Zelda report archive', html)
+        self.assertIn('Evidence: input.pdf', html)
+        self.assertIn('Generated ', html)
+        self.assertIn('id="uploaded-files-heading"', html)
+        self.assertNotIn('No documents in this data room yet.', html)
+        self.assertIn('Generated Zelda reports are in the report archive above.', html)
+
+    def test_archive_lists_newest_version_first(self):
+        from datetime import timedelta
+        from zelda_api.archive import report_archive_for_owner
+        newer = ZeldaOrder.objects.create(
+            user=self.owner, source_document=self.source, product='intelligence_memo',
+            reports=['intelligence_memo'], amount=199, status='ready', paid_at=timezone.now(),
+        )
+        self.assertTrue(try_save_report(self.owner, 'order', self.order.id, 'intelligence_memo', 1024))
+        self.assertTrue(try_save_report(self.owner, 'order', newer.id, 'intelligence_memo', 1024))
+        DataRoomReportLink.objects.filter(source_id=str(self.order.id)).update(saved_at=timezone.now() - timedelta(days=2))
+        entries = report_archive_for_owner(self.owner)[0]['entries']
+        self.assertEqual([e['url'] for e in entries][0], reverse('billing:zelda_report', args=[newer.id, 'intelligence_memo']))
+        self.assertTrue(report_archive_for_owner(self.owner, search='input.pdf'))  # evidence filename is searchable
+
     def test_new_memo_is_saved_to_archive_automatically(self):
         document = _analyzed_deck(self.owner, 'FoundryCo')
         self.assertTrue(DataRoomReportLink.objects.filter(
