@@ -225,7 +225,8 @@
                             
                             <div class="d-flex flex-column flex-md-row justify-content-between align-items-start gap-3 border-bottom pb-3 mb-3">
                                 <div>
-                                    <h3 class="fw-bold text-dark mb-1">{{ match.founder.company_name }}</h3>
+                                    {# The name opens the founder's read-only profile; introductions stay on this card. #}
+                                    <h3 class="fw-bold text-dark mb-1"><a href="{% url 'accounts:profile' match.founder.user.username %}" class="text-reset text-decoration-none recommendation-profile-link" aria-label="View {{ match.founder.company_name }} profile">{{ match.founder.company_name }}</a></h3>
                                     <div class="d-flex flex-column flex-md-row justify-content-between align-items-start gap-3 border-bottom pb-3 mb-3">
                             <!-- NEW: Added Intelligence Brief Button Here -->
                                 <button onclick="analyzeFounderWithZelda(this, '{{ match.founder.user.username }}', '{{ match.founder.company_name|escapejs }}', {statusElementId: 'scraper-status-{{ match.founder.id }}', preferredTab: 'intelligence'})"
