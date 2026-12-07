@@ -629,7 +629,14 @@ def order_status(request, order_id):
         response['Cache-Control'] = 'no-store'
         response['Retry-After'] = '5'
         return response
-    response = JsonResponse({'status': order.status, **payment_details,
+    failure_reason = None
+    if order.status == 'failed' and order.entity_report_id:
+        from zelda_api.entity_verification import no_completed_checks
+        from zelda_api.entity_verification_models import EntityVerificationReport
+        report = order.entity_report
+        if report.status == EntityVerificationReport.FAILED and report.findings and no_completed_checks(report.findings):
+            failure_reason = 'source_unavailable'
+    response = JsonResponse({'status': order.status, **payment_details, 'failure_reason': failure_reason,
         'reassessment_url': reverse('billing:bundle_reassessment', args=[order.pk])
             if order.product == 'complete_bundle' and order.status == 'ready' and order.paid_at else None,
         'reports': [

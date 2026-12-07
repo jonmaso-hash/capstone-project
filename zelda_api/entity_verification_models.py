@@ -61,6 +61,14 @@ class EntityVerificationReport(models.Model):
         PUBLIC_RECORD: 'Public record',
     }
 
+    # Why a COULDNT_CHECK row could not be checked, when the cause was a public
+    # source that did not answer (timeout, connection error, error status).
+    # Kept on the row as `reason`: a source outage is a fact about the ATTEMPT,
+    # never about the company, so it must not read like NOT_FOUND, and it is the
+    # only "couldn't check" a free retry can fix (an ambiguous name is not).
+    SOURCE_UNAVAILABLE = 'source_unavailable'
+    SOURCE_UNAVAILABLE_LABEL = "Couldn't check (source unavailable)"
+
     PENDING = 'pending'
     COMPLETE = 'complete'
     FAILED = 'failed'

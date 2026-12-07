@@ -114,12 +114,22 @@ def report_sections(order, key, principal):
             ('business_overview', 'Business Overview'), ('financial_summary', 'Financial Summary'),
             ('risk_report', 'Risk Report'), ('valuation_summary', 'Valuation and Assumptions'))]
     if key == 'entity':
-        from zelda_api.entity_verification import display_rows
+        from zelda_api.entity_verification import display_rows, unreachable_sources
         # Purchased reports describe the selected evidence's company, so rows
         # saved before the wording fix are reworded on display as well.
-        return [{'title': row['check_label'], 'text':
-                 f"{row.get('claim', '')}\n{row.get('evidence', '')}\nResult: {row['result_label']}\nSource: {row.get('source_url') or row.get('evidence_source', '')}"}
-                for row in display_rows(order.entity_report, evidence_subject=True)]
+        sections = [{'title': row['check_label'], 'text':
+                     f"{row.get('claim', '')}\n{row.get('evidence', '')}\nResult: {row['result_label']}\nSource: {row.get('source_url') or row.get('evidence_source', '')}"}
+                    for row in display_rows(order.entity_report, evidence_subject=True)]
+        unreachable = unreachable_sources(order.entity_report.findings or [])
+        if unreachable:
+            # A partial outage keeps every completed finding; say plainly which
+            # sources did not answer, and that this is not a "not found".
+            sections.insert(0, {'title': 'Sources not reached', 'text': (
+                f"These public sources could not be reached when this report was generated: {', '.join(unreachable)}. "
+                "Checks that depended on them are marked \"Couldn't check (source unavailable)\". "
+                "That is about the connection, not the company: it does not mean a record was not found.\n"
+                "The other findings in this report were completed.")})
+        return sections
     from zelda_api.truth_delta_models import TruthDeltaReport, ClaimedDatapoint
     document = order.analysis_document
     report = TruthDeltaReport.objects.filter(document=document).order_by('-created_at', '-id').first()

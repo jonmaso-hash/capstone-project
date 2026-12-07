@@ -360,7 +360,7 @@ def sec_findings(add, *, company_name, company_claim, person_name, person_claim,
     try:
         filer = find_sec_filer(company_name, selected_cik=selected_cik)
     except SecUnavailable as error:
-        add('sec_filer', company_claim, 'SEC EDGAR', str(error), R.COULDNT_CHECK)
+        add('sec_filer', company_claim, 'SEC EDGAR', str(error), R.COULDNT_CHECK, reason=R.SOURCE_UNAVAILABLE)
         return
     if filer.status == 'not_found':
         add('sec_filer', company_claim, 'SEC EDGAR',
@@ -382,7 +382,8 @@ def sec_findings(add, *, company_name, company_claim, person_name, person_claim,
         latest = filings[0] if filings else None
         form_d = fetch_form_d(filer.cik, latest['accession']) if latest else None
     except SecUnavailable as error:
-        add('sec_incorporation', incorporation_claim, 'SEC EDGAR', str(error), R.COULDNT_CHECK, company_url)
+        add('sec_incorporation', incorporation_claim, 'SEC EDGAR', str(error), R.COULDNT_CHECK, company_url,
+            reason=R.SOURCE_UNAVAILABLE)
         return
     filing_url = filing_index_url(filer.cik, latest['accession']) if latest else company_url
 
@@ -467,7 +468,8 @@ def sec_findings(add, *, company_name, company_claim, person_name, person_claim,
                 if accession in by_accession and accession not in parsed:
                     pending.append(read(accession).previous_accession)
         except SecUnavailable as error:
-            add('sec_capital_raised', capital_claim, 'SEC Form D', str(error), R.COULDNT_CHECK, company_url)
+            add('sec_capital_raised', capital_claim, 'SEC Form D', str(error), R.COULDNT_CHECK, company_url,
+                reason=R.SOURCE_UNAVAILABLE)
         else:
             sec_financing.add_capital_rows(
                 add, sec_financing.financing_events(list(parsed.values())), capital_claim=capital_claim,
@@ -482,7 +484,8 @@ def sec_findings(add, *, company_name, company_claim, person_name, person_claim,
             annual_revenue = sec_financing.annual_report_revenue(company_facts(filer.cik))
         except SecUnavailable as error:
             # Annual report data SEC didn't return isn't replaced by a weaker Form D bracket.
-            add('sec_revenue', revenue_claim, 'SEC 10-K', str(error), R.COULDNT_CHECK, company_url)
+            add('sec_revenue', revenue_claim, 'SEC 10-K', str(error), R.COULDNT_CHECK, company_url,
+                reason=R.SOURCE_UNAVAILABLE)
             return
     if annual_revenue:
         sec_financing.add_annual_report_revenue_row(

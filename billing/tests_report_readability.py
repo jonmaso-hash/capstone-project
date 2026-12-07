@@ -293,3 +293,22 @@ class PanelTabStripTests(TestCase):
         source = open('templates/includes/zelda_ai_assistant_enhanced.html', encoding='utf-8').read()
         block = source[source.index('.zelda-tab-soon {'):]
         self.assertIn('display: block;', block[:block.index('}')])
+
+
+class ReportPrintHidesFloatingZeldaTests(SimpleTestCase):
+    """WO1: a printed Entity report showed the yellow AI-usage toast over a finding's source line."""
+    def _hidden_in_print(self):
+        css = open('templates/billing/report_print_styles.html', encoding='utf-8').read()
+        rule = css[:css.index('{ display: none !important; }')]
+        rule = rule[rule.rindex('@page'):]
+        return {s.strip() for s in rule[rule.index(';') + 1:].replace('\n', ' ').split(',')}
+
+    def test_every_fixed_zelda_overlay_is_hidden_when_printing(self):
+        hidden = self._hidden_in_print()
+        panel = open('templates/includes/zelda_ai_assistant_enhanced.html', encoding='utf-8').read()
+        fixed_ids = set(re.findall(r'(#[\w-]+)\s*\{[^}]*position:\s*fixed', panel))
+        self.assertIn('#zelda-stage-toast', fixed_ids)  # positive control: the parser sees the toast
+        for selector in fixed_ids | {'#ai-agent-toggle', '#aiAgentSidebar', '#zelda-unread-badge',
+                                     '#zelda-notification-preview', '#zelda-stage-toast'}:
+            with self.subTest(selector=selector):
+                self.assertIn(selector, hidden)

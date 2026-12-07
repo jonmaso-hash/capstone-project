@@ -63,6 +63,7 @@
             refresh.hidden = true;
             const wording = {awaiting_payment:'Waiting for Stripe payment confirmation.', paid:'Payment confirmed. Your reports are queued.', processing:'Zelda is processing your evidence.', ready:'Your reports are ready and saved in Library.', failed:'The reports could not finish. You can retry without another payment.', canceled:'Payment was not completed.'};
             state.textContent = wording[data.status] || 'Refresh this page for the latest status.';
+            if (data.status === 'failed' && data.failure_reason === 'source_unavailable') state.textContent = 'The public records sources could not be reached, so no check was completed. Your payment is kept. Retry without another payment.';
             if (checkout) checkout.hidden = !(['awaiting_payment','canceled'].includes(data.status) && data.checkout_state !== 'complete');
             if (data.status === 'awaiting_payment') {
                 if (data.payment_check_unavailable) state.textContent = 'Stripe payment status could not be checked right now. If you already paid, do not pay again. This page will retry automatically.';
