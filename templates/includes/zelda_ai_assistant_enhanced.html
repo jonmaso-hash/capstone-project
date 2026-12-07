@@ -1506,15 +1506,23 @@
             }
         });
         if (data.purchases && data.purchases.length) {
-            const rows = data.purchases.map(purchase => `<div class="p-3 bg-light rounded-3">
+            const dateLabel = iso => { const d = iso ? new Date(iso) : null; return d && !isNaN(d) ? d.toLocaleDateString(undefined, {year: 'numeric', month: 'short', day: 'numeric'}) : ''; };
+            const purchaseRow = purchase => `<div class="p-3 bg-light rounded-3" data-purchase-state="${zeldaEscape(purchase.state || '')}">
                 <div class="d-flex justify-content-between align-items-start gap-2">
                     <a href="${zeldaEscape(purchase.url)}" class="small fw-bold">${zeldaEscape(purchase.company)} · ${zeldaEscape(purchase.product)}</a>
                     ${renderLibraryDismiss('order', purchase.order_id, purchase.company + ' · ' + purchase.product)}
                 </div>
-                <div class="small text-muted">${zeldaEscape(purchase.status)}</div>
-                ${(purchase.reports || []).map(report => `<a class="d-block small mt-1" href="${zeldaEscape(report.url)}">${zeldaEscape(report.name)}</a>`).join('')}
-            </div>`).join('');
-            cards.unshift(`<div class="zelda-card p-3"><h6 class="fw-bold">Purchased intelligence</h6><div class="d-grid gap-2">${rows}</div></div>`);
+                <div class="small text-muted">${purchase.ready
+                    ? `Generated ${zeldaEscape(dateLabel(purchase.ready_at || purchase.created_at))}`
+                    : `${zeldaEscape(purchase.status)} · started ${zeldaEscape(dateLabel(purchase.created_at))}`}${purchase.evidence ? ` · Evidence: ${zeldaEscape(purchase.evidence)}` : ''}</div>
+                ${(purchase.reports || []).map(report => `<a class="d-block small mt-1" href="${zeldaEscape(report.url)}">View ${zeldaEscape(report.name)}</a>`).join('')}
+            </div>`;
+            const ready = data.purchases.filter(p => p.ready);
+            const pending = data.purchases.filter(p => !p.ready);
+            let html = '';
+            if (ready.length) html += `<h6 class="fw-bold">Your reports</h6><div class="d-grid gap-2 mb-3">${ready.map(purchaseRow).join('')}</div>`;
+            if (pending.length) html += `<h6 class="fw-bold small text-muted">Orders not ready yet</h6><p class="small text-muted mb-2">Unpaid, processing or failed orders. These are not saved reports.</p><div class="d-grid gap-2">${pending.map(purchaseRow).join('')}</div>`;
+            cards.unshift(`<div class="zelda-card p-3" data-library-purchases="true">${html}</div>`);
         }
         if (!cards.length) {
             cards.push(`<div class="zelda-card p-3" data-library-empty="true">
@@ -1647,7 +1655,10 @@
     // as a filled bar, an "N/10" label, and a one-line explanation.
     // ──────────────────────────────────────────────────────────────────────────
 
-    function renderConfidenceGauge(containerEl, score0to1, label) {
+    // The score is DOCUMENT COVERAGE: how many business areas the submitted
+    // material addresses. It never implies a claim is verified. Evidence
+    // verdicts, when a Truth Delta exists, are shown as a separate line.
+    function renderConfidenceGauge(containerEl, score0to1, label, verdicts, evidenceUrl) {
         if (!containerEl) return;
         const pct = Math.max(0, Math.min(100, Math.round((score0to1 || 0) * 100)));
         const tenScale = (Math.round(pct / 10 * 10) / 10).toFixed(1).replace(/\.0$/, '');
@@ -1655,13 +1666,13 @@
         let color, explanation;
         if (pct >= 70) {
             color = '#198754';
-            explanation = 'Strong evidence base — most claims are well-supported by the source documents.';
+            explanation = 'Broad coverage — the submitted documents address most of the business areas Zelda reviews.';
         } else if (pct >= 40) {
             color = '#ffc107';
-            explanation = 'Partial evidence base — some claims are inferred or missing supporting detail.';
+            explanation = 'Partial coverage — some business areas are thin or missing in the submitted documents.';
         } else {
             color = '#dc3545';
-            explanation = 'Limited evidence base — treat this output as a starting point, not a final answer.';
+            explanation = 'Limited coverage — the submitted documents leave most business areas unaddressed.';
         }
 
         containerEl.innerHTML = `
@@ -1672,7 +1683,9 @@
             <div style="height: 8px; background: #e9ecef; border-radius: 999px; overflow: hidden;">
                 <div class="zelda-gauge-fill" style="height: 100%; width: 0%; background: ${color}; border-radius: 999px; transition: width 0.6s ease;"></div>
             </div>
-            <p class="text-muted mb-0 mt-1" style="font-size: 0.75rem;">${explanation}</p>
+            <p class="text-muted mb-0 mt-1" style="font-size: 0.75rem;">${explanation} Coverage describes what the documents discuss, not whether any claim is verified.</p>
+            ${verdicts ? `<p class="mb-0 mt-1 zelda-evidence-verdicts" style="font-size: 0.75rem;"><span class="fw-semibold">Evidence verdicts:</span> ${Number(verdicts.verified) || 0} supported · ${Number(verdicts.contradicted) || 0} contradicted · ${Number(verdicts.not_established) || 0} not established${evidenceUrl ? ` · <a href="${zeldaEscape(evidenceUrl)}">Evidence report</a>` : ''}</p>`
+                       : `<p class="text-muted mb-0 mt-1 zelda-evidence-verdicts" style="font-size: 0.75rem;">No evidence check has been recorded for this document.</p>`}
         `;
 
         // setTimeout (not requestAnimationFrame) so the fill still animates in
@@ -1946,7 +1959,7 @@
             memoHTML += renderDisclaimerFooter(data.disclaimer);
 
             document.getElementById('memo-content').innerHTML = memoHTML;
-            renderConfidenceGauge(document.getElementById('memo-confidence-gauge'), data.completeness_score, 'Memo Completeness');
+            renderConfidenceGauge(document.getElementById('memo-confidence-gauge'), data.completeness_score, 'Document coverage', data.evidence_counts, data.evidence_url);
             addLogEntry(`Memo loaded successfully for document ${docId}`, 'success');
 
         } catch (err) {
@@ -2347,7 +2360,7 @@
             html += '</div>';
             html += renderDisclaimerFooter(data.disclaimer);
             content.innerHTML = html;
-            renderConfidenceGauge(document.getElementById('brief-confidence-gauge'), data.completeness_score, 'Analysis Completeness');
+            renderConfidenceGauge(document.getElementById('brief-confidence-gauge'), data.completeness_score, 'Document coverage', data.evidence_counts, data.evidence_url);
             content.style.display = 'block';
             addLogEntry(`Intelligence brief loaded for document ${founderId}`, 'success');
 

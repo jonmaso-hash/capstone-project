@@ -25,6 +25,23 @@ from .tasks import process_document_pipeline, process_valuation_document_task
 logger = logging.getLogger(__name__)
 
 
+def _evidence_verdicts(document):
+    """
+    Evidence verdict counts for a memo's document, kept apart from the
+    completeness score: completeness measures what the documents discuss,
+    these say what an external comparison found. Counts come from the one
+    canonical helper (ic_memo.coverage_counts); None when no Truth Delta exists.
+    """
+    from django.urls import reverse
+    from .ic_memo import coverage_counts
+    from .truth_delta_models import TruthDeltaReport
+    report = TruthDeltaReport.objects.filter(document=document).order_by('-created_at', '-id').first()
+    if not report:
+        return {'evidence_counts': None, 'evidence_url': ''}
+    return {'evidence_counts': coverage_counts(report.claim_stats()),
+            'evidence_url': reverse('zelda_api:truth_delta_ui', args=[document.id])}
+
+
 def _query_from(request):
     """The search query from a request body: a stripped string, or '' for anything else."""
     query = request.data.get('query', '')
@@ -326,6 +343,7 @@ class DocumentMemoView(APIView):
                 'locked': False,
                 'evidence_level': memo.evidence_level,
                 'completeness_score': memo.completeness_score,
+                **_evidence_verdicts(doc),
                 'citations_count': memo.citations_count,
                 'sections': {
                     'executive_summary': memo.executive_summary,

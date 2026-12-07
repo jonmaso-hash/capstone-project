@@ -167,17 +167,26 @@ def catalog_with_purchase_state(user):
 
     from .models import ZeldaOrder
 
+    from django.urls import reverse
     orders = list(
         ZeldaOrder.objects.filter(user=user, paid_at__isnull=False)
-        .only('product', 'reports', 'paid_at')
+        .only('id', 'product', 'reports', 'paid_at', 'status', 'finished_at')
         .order_by('-paid_at')
     )
     latest_report_purchase = {}
     latest_product_purchase = {}
+    # The newest READY saved version of each report / package. Opening it is a
+    # plain GET of the stored order: no checkout, no regeneration.
+    latest_ready_report = {}
+    latest_ready_package = {}
     for order in orders:
         latest_product_purchase.setdefault(order.product, order.paid_at)
         for report_key in order.reports or []:
             latest_report_purchase.setdefault(report_key, order.paid_at)
+        if order.status == 'ready':
+            latest_ready_package.setdefault(order.product, order)
+            for report_key in order.reports or []:
+                latest_ready_report.setdefault(report_key, order)
 
     for product in products:
         key = product['key']
@@ -189,8 +198,16 @@ def catalog_with_purchase_state(user):
             product['purchase_kind'] = 'package'
         product['purchased'] = purchased_at is not None
         product['last_purchased_at'] = purchased_at
+        ready = latest_ready_report.get(key) if key in REPORTS else latest_ready_package.get(key)
+        product['latest_ready_url'] = (
+            (reverse('billing:zelda_report', args=[ready.id, key]) if key in REPORTS
+             else reverse('billing:zelda_order', args=[ready.id])) if ready else '')
+        product['latest_ready_at'] = (ready.finished_at or ready.paid_at) if ready else None
+        product['purchase_pending'] = product['purchased'] and not ready
         if purchased_at:
-            product['cta_label'] = 'Update reports' if product['purchase_kind'] == 'package' else 'Update report'
+            # Secondary to "View latest report"; the price is stated before checkout.
+            product['cta_label'] = (f"Create updated reports · ${product['price']} one-time" if product['purchase_kind'] == 'package'
+                                    else f"Create an updated report · ${product['price']} one-time")
         else:
             product['cta_label'] = 'Buy package' if product['purchase_kind'] == 'package' else 'Create report'
         if product['coming_soon']:

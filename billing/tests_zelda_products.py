@@ -97,12 +97,13 @@ class ZeldaProductTests(TestCase):
 
         self.assertTrue(products['complete_bundle']['purchased'])
         self.assertEqual(products['complete_bundle']['last_purchased_at'], older)
-        self.assertEqual(products['complete_bundle']['cta_label'], 'Update reports')
+        self.assertEqual(products['complete_bundle']['cta_label'], 'Create updated reports · $49.99 one-time')
 
         for key in ('intelligence_memo', 'ic_memo', 'truth_delta', 'entity', 'valuation'):
             with self.subTest(key=key):
                 self.assertTrue(products[key]['purchased'])
-                self.assertEqual(products[key]['cta_label'], 'Update report')
+                self.assertTrue(products[key]['cta_label'].startswith('Create an updated report · $'))
+                self.assertTrue(products[key]['latest_ready_url'].endswith(f'/reports/{key}/'))
 
         self.assertEqual(products['truth_delta']['last_purchased_at'], newer)
         self.assertEqual(products['ic_memo']['last_purchased_at'], older)

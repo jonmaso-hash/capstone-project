@@ -218,6 +218,11 @@ def build_library(user, page=1):
             continue
         purchases.append({'order_id': str(order.id), 'company': order.source_document.source_entity, 'product': ALL_STRIPE_PRODUCTS[order.product][0],
                           'created_at': order.created_at.isoformat(),
+                          # Ready results are listed apart from unfinished orders, and each
+                          # version names its evidence file and the date it was generated.
+                          'state': order.status, 'ready': order.status == 'ready',
+                          'evidence': order.source_document.filename or '',
+                          'ready_at': order.finished_at.isoformat() if order.status == 'ready' and order.finished_at else '',
                           'status': order.get_status_display(), 'url': reverse('billing:zelda_order', args=[order.id]),
                           'reports': [{'name': REPORTS[key][0], 'url': reverse('billing:zelda_report', args=[order.id, key])}
                                       for key in order.reports] if order.status == 'ready' else []})

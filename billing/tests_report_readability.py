@@ -1,0 +1,163 @@
+"""Evidence wording and owned-report access (walkthrough W03, W04, W06)."""
+import re
+from types import SimpleNamespace
+from unittest import mock
+
+from django.contrib.auth import get_user_model
+from django.core.cache import cache
+from django.test import SimpleTestCase, TestCase
+from django.urls import reverse
+from django.utils import timezone
+
+from billing.models import ZeldaOrder
+from billing.templatetags.report_presentation import (
+    evidence_amount, evidence_reason, evidence_state,
+)
+from zelda_api.vector_models import DocumentSource
+
+User = get_user_model()
+RAW_CODES = ('INSUFFICIENT', 'VERIFIED', 'CONTRADICTED', 'SELF_REPORTED', 'no_external_evidence',
+             'source_unavailable', 'period_unknown', 'corroboration_only')
+
+
+def item(category, status, statement, reason='', external=(), pages=(3,)):
+    return SimpleNamespace(kind='claim', category=category, status=status, statement=statement, reason=reason,
+                           external=tuple(external), sources=tuple(SimpleNamespace(page_number=p) for p in pages))
+
+
+class PresentationHelperTests(SimpleTestCase):
+    def test_one_verdict_vocabulary(self):
+        self.assertEqual([evidence_state(s) for s in ('VERIFIED', 'CONTRADICTED', 'INSUFFICIENT', 'SELF_REPORTED')],
+                         ['Supported', 'Contradicted', 'Not established', 'Self-reported'])
+
+    def test_reasons_are_plain_language(self):
+        self.assertEqual(evidence_reason('no_external_evidence'), 'No external data was found for this claim.')
+        self.assertIn('could not be reached', evidence_reason('source_unavailable'))
+        self.assertIn('could not finish', evidence_reason('verification_failed'))
+        self.assertEqual(evidence_reason(''), '')
+        self.assertNotIn('_', evidence_reason('some_new_code'))
+
+    def test_amounts_keep_precision_and_name_currency(self):
+        self.assertEqual(evidence_amount(1948000.0, 'revenue', 'usd'), 'USD 1,948,000')
+        self.assertEqual(evidence_amount(1948000.0, 'revenue', ''), '1,948,000 (currency not stated)')
+        self.assertEqual(evidence_amount(312, 'customers', ''), '312')
+        self.assertEqual(evidence_amount(None, 'revenue', 'usd'), 'Not stated')
+
+
+class TruthDeltaSectionsTests(SimpleTestCase):
+    def sections(self, items, stats):
+        from billing.fulfillment import truth_delta_sections
+        document = SimpleNamespace(filename='deck.pdf')
+        report = SimpleNamespace(claim_stats=lambda: stats, summary='Checked against SEC EDGAR.')
+        with mock.patch('zelda_api.grounded_context.GroundedContext.build', return_value=SimpleNamespace(items=items)):
+            return truth_delta_sections(document, report, principal=None)
+
+    def test_result_first_canonical_labels_no_raw_codes_and_a_source_or_limit_per_claim(self):
+        external = SimpleNamespace(value=1948000.0, source='SEC EDGAR', role='establishes', period='FY2025',
+                                   registrant='', currency='usd')
+        sections = self.sections([
+            item('revenue', 'VERIFIED', 'Revenue was $1.9M in FY2025.', external=[external]),
+            item('customers', 'INSUFFICIENT', '312 paying customers.', reason='no_external_evidence'),
+        ], {'total': 2, 'verified': 1, 'contradicted': 0, 'no_data': 1})
+        self.assertEqual(sections[0]['title'], 'Result')
+        self.assertIn('1 supported · 0 contradicted · 1 not established, of 2 checked claims.', sections[0]['text'])
+        self.assertIn('does not mean the claim is false', sections[0]['text'])
+        titles = [s['title'] for s in sections]
+        self.assertIn('Revenue — Supported', titles)
+        self.assertTrue(any(t.endswith('— Not established') for t in titles))
+        blob = '\n'.join(s['title'] + '\n' + s['text'] for s in sections)
+        for code in RAW_CODES:
+            with self.subTest(code=code):
+                self.assertNotIn(code, blob)
+        self.assertNotRegex(blob, r'\d\.0\b')            # no "1948000.0"
+        self.assertIn('Source: SEC EDGAR — USD 1,948,000 (FY2025) · Establishing source', blob)
+        self.assertIn('Source limitation: no external record was available to compare.', blob)
+        self.assertIn('Basis: No external data was found for this claim.', blob)
+        self.assertIn('From: deck.pdf, page 3', blob)
+
+    def test_no_report_says_so_without_a_verdict(self):
+        from billing.fulfillment import truth_delta_sections
+        sections = truth_delta_sections(SimpleNamespace(filename='x'), None, principal=None)
+        self.assertEqual(len(sections), 1)
+        self.assertIn('This is not a finding about the company', sections[0]['text'])
+
+
+class CoverageWordingTests(TestCase):
+    def test_gauge_describes_coverage_never_verification(self):
+        source = open('templates/includes/zelda_ai_assistant_enhanced.html', encoding='utf-8').read()
+        gauge = source[source.index('function renderConfidenceGauge'):source.index('// MEMO VIEWER')]
+        for phrase in ('well-supported', 'evidence base', 'Analysis Completeness', 'Memo Completeness'):
+            self.assertNotIn(phrase, source if 'Completeness' in phrase else gauge)
+        self.assertIn('not whether any claim is verified', gauge)
+        self.assertIn('Evidence verdicts:', gauge)
+        self.assertEqual(source.count("'Document coverage', data.evidence_counts, data.evidence_url"), 2)
+
+    def test_memo_payload_carries_verdicts_separately(self):
+        from zelda_api.pipeline_views import _evidence_verdicts
+        from zelda_api.truth_delta_models import TruthDeltaReport
+        user = User.objects.create_user('cov_owner', password='x')
+        doc = DocumentSource.objects.create(uploaded_by=user, source_entity='Cov Co', filename='d.pdf', raw_text_full='x' * 50)
+        self.assertEqual(_evidence_verdicts(doc), {'evidence_counts': None, 'evidence_url': ''})
+        TruthDeltaReport.objects.create(document=doc, details={})
+        out = _evidence_verdicts(doc)
+        self.assertEqual(set(out['evidence_counts']), {'verified', 'contradicted', 'not_established', 'total', 'scoreable'})
+        self.assertEqual(out['evidence_url'], reverse('zelda_api:truth_delta_ui', args=[doc.id]))
+
+
+class OwnedReportAccessTests(TestCase):
+    def setUp(self):
+        from matchmaking.tests import _mock_embedding_generation
+        _mock_embedding_generation(self)
+        cache.clear()
+        self.user = User.objects.create_user('owned_founder', password='x')
+        self.doc = DocumentSource.objects.create(uploaded_by=self.user, source_entity='Owned Co', filename='owned-deck.pdf',
+                                                 raw_text_full='x' * 50, is_product_input=True, is_external_subject=True)
+
+    def order(self, status, product='entity', session='cs_x', **kw):
+        return ZeldaOrder.objects.create(user=self.user, source_document=self.doc, product=product, reports=[product],
+                                         amount=999, status=status, paid_at=kw.pop('paid_at', timezone.now()),
+                                         stripe_session_id=session, finished_at=timezone.now() if status == 'ready' else None, **kw)
+
+    def test_view_latest_links_the_ready_saved_version_only(self):
+        from billing.zelda_catalog import catalog_with_purchase_state
+        ready = self.order('ready', session='cs_ready', paid_at=timezone.now() - timezone.timedelta(days=2))
+        self.order('processing', session='cs_newer')     # a newer paid run that is not ready yet
+        card = {p['key']: p for p in catalog_with_purchase_state(self.user)}['entity']
+        self.assertEqual(card['latest_ready_url'], reverse('billing:zelda_report', args=[ready.id, 'entity']))
+        self.assertFalse(card['purchase_pending'])
+        self.assertEqual(card['cta_label'], 'Create an updated report · $9.99 one-time')
+
+    def test_paid_but_unfinished_is_flagged_not_linked(self):
+        from billing.zelda_catalog import catalog_with_purchase_state
+        self.order('processing')
+        card = {p['key']: p for p in catalog_with_purchase_state(self.user)}['entity']
+        self.assertEqual(card['latest_ready_url'], '')
+        self.assertTrue(card['purchase_pending'])
+
+    def test_view_latest_opens_without_checkout(self):
+        ready = self.order('ready', session='cs_open')
+        self.client.force_login(self.user)
+        with mock.patch('stripe.checkout.Session.create') as create, \
+                mock.patch('billing.fulfillment.report_sections', return_value=[{'title': 'Saved', 'text': 'Kept.'}]):
+            response = self.client.get(reverse('billing:zelda_report', args=[ready.id, 'entity']))
+        self.assertContains(response, 'Saved')
+        create.assert_not_called()
+        self.assertEqual(ZeldaOrder.objects.filter(user=self.user).count(), 1)
+
+    def test_library_separates_ready_reports_from_unfinished_orders(self):
+        from zelda_api.library import build_library
+        self.order('ready', session='cs_lib_ready')
+        self.order('awaiting_payment', session='', paid_at=None, product='entity')
+        with mock.patch('billing.fulfillment.reconcile_order', side_effect=lambda o: o):
+            data = build_library(self.user)
+        states = {(p['state'], p['ready'], p['evidence']) for p in data['purchases']}
+        self.assertIn(('ready', True, 'owned-deck.pdf'), states)
+        self.assertIn(('awaiting_payment', False, 'owned-deck.pdf'), states)
+        ready = next(p for p in data['purchases'] if p['ready'])
+        self.assertTrue(ready['ready_at'])
+        self.assertTrue(ready['reports'])
+        pending = next(p for p in data['purchases'] if not p['ready'])
+        self.assertEqual(pending['reports'], [])
+        source = open('templates/includes/zelda_ai_assistant_enhanced.html', encoding='utf-8').read()
+        self.assertIn('Orders not ready yet', source)
+        self.assertIn('These are not saved reports.', source)
