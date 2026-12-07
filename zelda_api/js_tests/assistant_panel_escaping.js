@@ -10,25 +10,28 @@ const vm = require('vm');
 const { extractFunction, extractConst } = require('./panel_source').panelSource(process.argv[2]);
 
 const FUNCTIONS = ['zeldaEscape', 'addLogEntry', 'renderDisclaimerFooter', 'initPopovers',
-    'renderLockedMemoCard', 'renderLiteMemo', 'fetchMemoWhenReady', 'renderMemoGenerating',
+    'renderLockedMemoCard', 'renderLiteMemo', 'setPipelineBusy', 'fetchMemoWhenReady', '_fetchMemoWhenReady',
+    'renderMemoGenerating',
     'renderMemoFailed', 'renderMemoTimedOut', 'loadMemo', 'loadIntelligenceBrief'];
 const code = [extractConst('ZELDA_LITE_SECTIONS'), ...FUNCTIONS.map(extractFunction)].join('\n\n');
 
-function makeSandbox(respond) {
+function makeSandbox(respond, overrides = {}) {
     const elements = {};
     const logEntries = [];
     const element = id => elements[id] || (elements[id] = {
-        id, innerHTML: '', value: '', style: {}, scrollTop: 0, scrollHeight: 0,
+        id, innerHTML: '', value: '', textContent: '', style: {}, dataset: {}, scrollTop: 0, scrollHeight: 0,
         appendChild(child) { logEntries.push(child); }, querySelectorAll() { return []; },
+        querySelector(sel) { return element(`${id} ${sel}`); },
     });
     const sandbox = {
         document: { getElementById: element, createElement: () => ({ className: '', innerHTML: '' }) },
         fetch: async () => respond(),
         getCookie: () => 'csrf', ZELDA_API: '/api/v1/zelda',
-        ZELDA_MEMO_POLL_INTERVAL_MS: 1, ZELDA_MEMO_POLL_TIMEOUT_MS: 1, _zeldaMemoPolls: {},
+        ZELDA_MEMO_POLL_INTERVAL_MS: 1, ZELDA_MEMO_POLL_TIMEOUT_MS: 1, _zeldaMemoPolls: {}, _zeldaPendingPolls: 0,
         renderConfidenceGauge: () => {}, bootstrap: { Popover: { getInstance: () => null } },
         console: { log() {} }, setTimeout, Promise, JSON, Math, String, Date, Error, SyntaxError,
     };
+    Object.assign(sandbox, overrides);
     vm.createContext(sandbox);
     vm.runInContext(code, sandbox);
     return { sandbox, element, logEntries };
@@ -90,6 +93,29 @@ const SCENARIOS = {
                 log: logEntries.map(e => e.innerHTML).join('\n'),
             };
         }
+    }
+    // Processing: one 202 (pipeline still running), then the memo. The header
+    // badge must say "Processing a report…" while waiting and "Ready" after.
+    {
+        let calls = 0;
+        const seen = [];
+        let probe = () => ({});
+        const respond = () => {
+            calls += 1;
+            seen.push(probe());
+            return calls === 1 ? { status: 202, ok: true, json: async () => ({ status: 'processing' }) }
+                : SCENARIOS.full();
+        };
+        const { sandbox, element } = makeSandbox(respond, { ZELDA_MEMO_POLL_TIMEOUT_MS: 60000 });
+        const label = () => element('zelda-pipeline-status .zelda-pipeline-label').textContent;
+        probe = () => ({ label: label(), state: element('zelda-pipeline-status').dataset.state || '',
+                         generating: element('memo-content').innerHTML.includes('data-zelda-memo-state="generating"') });
+        element('memo-doc-id').value = '3133';
+        await vm.runInContext('loadMemo()', sandbox);
+        results['memo:processing'] = {
+            html: element('memo-content').innerHTML, log: '', calls,
+            during: seen[1] || null, after: probe(), pending: sandbox._zeldaPendingPolls,
+        };
     }
     process.stdout.write(JSON.stringify(results));
 })().catch(err => { console.error(err && err.stack || err); process.exit(1); });

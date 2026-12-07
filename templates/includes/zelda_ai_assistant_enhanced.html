@@ -722,7 +722,7 @@
             {% endfor %}
             <button type="button" class="zelda-tabs-more is-right" tabindex="-1" aria-hidden="true" data-tabs-scroll="1"><i class="bi bi-chevron-right"></i></button>
         </div>
-        <p class="zelda-tabs-hint small text-muted mb-2 d-none" id="zelda-tabs-hint">More reports: swipe the tabs or tap ›</p>
+        <p class="zelda-tabs-hint small text-muted mb-2 d-none" id="zelda-tabs-hint">More reports: scroll the tabs or use ›</p>
 
         {% include 'includes/zelda_product_panels.html' %}
 
@@ -830,13 +830,13 @@
                 Opening a memo by raw document ID is a staff tool. Everyone else opens
                 reports from the Library. The lookup stays in the page, hidden, because
                 the analyze flow writes the document into #memo-doc-id and loadMemo()
-                reads it back.
+                reads it back. Hide only that lookup: a broader selector once also
+                hid #memo-content, so non-staff saw an empty memo viewer.
                 {% endcomment %}
-                <style>#tab-memo .zelda-card > div { display: none !important; }</style>
                 <p class="small text-muted mb-0" id="memo-library-hint">Open your reports from the <strong>Library</strong> tab.</p>
                 {% endif %}
 
-                <div>
+                <div id="memo-doc-lookup"{% if not user.is_staff %} class="d-none"{% endif %}>
                     <label class="small text-muted d-block mb-2">Document ID</label>
                     <div class="input-group" style="gap: 0.5rem;">
                         <input 

@@ -318,7 +318,10 @@ class LibraryPanelTests(TestCase):
     def test_the_raw_document_id_tools_are_hidden_from_non_staff(self):
         html = self._panel(User.objects.create_user('lib_member', password='x'))
         self.assertRegex(html, r'class="zelda-card p-4 d-none" id="vector-search-card"')
-        self.assertIn('#tab-memo .zelda-card > div { display: none !important; }', html)
+        self.assertIn('<div id="memo-doc-lookup" class="d-none">', html)
+        # Only the lookup is hidden; the memo viewer itself must stay visible.
+        self.assertNotIn('#tab-memo .zelda-card > div', html)
+        self.assertIn('<div id="memo-content"></div>', html)
         self.assertIn('id="memo-library-hint"', html)
         # Still in the page: the analyze flow writes to and reads from these.
         self.assertIn('id="memo-doc-id"', html)
@@ -328,6 +331,7 @@ class LibraryPanelTests(TestCase):
         html = self._panel(User.objects.create_user('lib_staff', password='x', is_staff=True))
         self.assertRegex(html, r'class="zelda-card p-4" id="vector-search-card"')
         self.assertNotIn('id="memo-library-hint"', html)
+        self.assertIn('<div id="memo-doc-lookup">', html)
 
 
 class DataRoomReportArchiveTests(TestCase):
