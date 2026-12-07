@@ -176,3 +176,32 @@ class PipelineStatusLabelTests(SimpleTestCase):
         self.assertIn('setPipelineBusy(1)', wrapper)
         self.assertIn('finally', wrapper)
         self.assertIn('setPipelineBusy(-1)', wrapper)
+
+
+class PanelTabStripTests(TestCase):
+    """Walkthrough W07: at phone width the report tabs must be discoverable by touch and keyboard."""
+    def test_rendered_strip_is_a_tablist_with_edge_controls_and_a_hint(self):
+        user = User.objects.create_user('strip_founder', password='x')
+        from matchmaking.models import Application
+        from matchmaking.tests import _mock_embedding_generation
+        _mock_embedding_generation(self)
+        Application.objects.create(user=user, company_name='StripCo', founder_name='F', email='s@ex.com',
+                                   description='A company.', sector='SaaS', stage='Seed')
+        self.client.force_login(user)
+        html = self.client.get(reverse('matchmaking:founder_dashboard')).content.decode()
+        self.assertIn('class="zelda-tabs" role="tablist" aria-label="Zelda sections and reports"', html)
+        self.assertIn('zelda-tabs-more is-left', html)
+        self.assertIn('zelda-tabs-more is-right', html)
+        self.assertIn('id="zelda-tabs-hint"', html)
+        self.assertIn('data-tab="product-entity"', html)          # report choices render in the strip
+
+    def test_one_sync_path_keeps_active_tab_visible_and_supports_arrow_keys(self):
+        source = open('templates/includes/zelda_ai_assistant_enhanced.html', encoding='utf-8').read()
+        block = source[source.index('// ── Tab strip: ARIA state'):source.index("document.querySelectorAll('.zelda-tab').forEach(tab => {")]
+        for needle in ("attributeFilter: ['class']", "'aria-selected'", 'revealActive', 'ArrowRight', 'ArrowLeft',
+                       'Home', 'End', "shown.bs.offcanvas", 'tabIndex = on ? 0 : -1'):
+            with self.subTest(needle=needle):
+                self.assertIn(needle, block)
+        # Edge buttons are not .zelda-tab, so existing tab loops never treat them as tabs.
+        self.assertNotIn('class="zelda-tab zelda-tabs-more', source)
+        self.assertIn('#aiAgentSidebar.zelda-fullscreen .zelda-tabs-more { display: none !important; }', source)

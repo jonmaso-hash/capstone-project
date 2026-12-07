@@ -321,6 +321,28 @@
         border-bottom-color: var(--zelda-accent);
     }
 
+    /* Narrow panels: the strip scrolls, so say so. Sticky edge buttons appear
+       only while tabs are hidden on that side (touch); arrow keys move between
+       tabs for keyboard users. */
+    .zelda-tabs-more {
+        position: sticky;
+        z-index: 2;
+        flex: 0 0 44px;
+        display: none;
+        align-items: center;
+        justify-content: center;
+        border: none;
+        color: var(--zelda-primary, #1e1b4b);
+        font-size: 1.1rem;
+    }
+    /* -1rem: sticky insets start inside the strip's 1rem padding; cover it so no label slivers show. */
+    .zelda-tabs-more.is-right { right: -1rem; margin-left: -44px; background: linear-gradient(to right, rgba(248,250,252,0), #f8fafc 40%); }
+    .zelda-tabs-more.is-left { left: -1rem; margin-right: -44px; background: linear-gradient(to left, rgba(248,250,252,0), #f8fafc 40%); }
+    .zelda-tabs.more-right .zelda-tabs-more.is-right,
+    .zelda-tabs.more-left .zelda-tabs-more.is-left { display: flex; }
+    #aiAgentSidebar.zelda-fullscreen .zelda-tabs-more { display: none !important; }
+    .zelda-tab:focus-visible { outline: 2px solid var(--zelda-accent); outline-offset: -2px; }
+
     .zelda-tab:hover {
         color: var(--zelda-primary);
     }
@@ -660,7 +682,8 @@
         </div>
 
         <!-- HUB NAVIGATION -->
-        <div class="zelda-tabs" style="margin: 0 -1rem 0 -1rem; padding: 0 1rem;">
+        <div class="zelda-tabs" role="tablist" aria-label="Zelda sections and reports" style="margin: 0 -1rem 0 -1rem; padding: 0 1rem;">
+            <button type="button" class="zelda-tabs-more is-left" tabindex="-1" aria-hidden="true" data-tabs-scroll="-1"><i class="bi bi-chevron-left"></i></button>
             <button class="zelda-tab active" data-tab="ask">
                 <i class="bi bi-stars me-2"></i>Ask Zelda
             </button>
@@ -697,7 +720,9 @@
                     {% endif %}{{ product.name }}{% if product.coming_soon %}<span class="zelda-tab-soon" aria-hidden="true"><i class="bi bi-info-circle ms-1"></i> Soon</span>{% endif %}
                 </button>
             {% endfor %}
+            <button type="button" class="zelda-tabs-more is-right" tabindex="-1" aria-hidden="true" data-tabs-scroll="1"><i class="bi bi-chevron-right"></i></button>
         </div>
+        <p class="zelda-tabs-hint small text-muted mb-2 d-none" id="zelda-tabs-hint">More reports: swipe the tabs or tap ›</p>
 
         {% include 'includes/zelda_product_panels.html' %}
 
@@ -989,6 +1014,73 @@
             if (target) target.click();
         });
     });
+
+    // ── Tab strip: ARIA state, roving focus, keep the active tab in view ──
+    (function () {
+        const strip = document.querySelector('#aiAgentSidebar .zelda-tabs');
+        if (!strip) return;
+        const hint = document.getElementById('zelda-tabs-hint');
+        const tabs = () => [...strip.querySelectorAll('.zelda-tab')];
+        const visibleTabs = () => tabs().filter(t => t.offsetParent !== null && t.getAttribute('aria-hidden') !== 'true');
+        tabs().forEach(t => {
+            t.setAttribute('role', 'tab');
+            t.setAttribute('type', 'button');
+            const panel = document.getElementById(`tab-${t.dataset.tab}`);
+            if (panel) { t.setAttribute('aria-controls', panel.id); panel.setAttribute('role', 'tabpanel'); }
+        });
+        function updateEdges() {
+            const max = strip.scrollWidth - strip.clientWidth;
+            const column = getComputedStyle(strip).flexDirection === 'column';
+            const left = !column && strip.scrollLeft > 4;
+            const right = !column && max - strip.scrollLeft > 4;
+            strip.classList.toggle('more-left', left);
+            strip.classList.toggle('more-right', right);
+            if (hint) hint.classList.toggle('d-none', !(right && strip.scrollLeft < 4));
+        }
+        function revealActive() {
+            const active = strip.querySelector('.zelda-tab.active');
+            if (!active || getComputedStyle(strip).flexDirection === 'column') return updateEdges();
+            const pad = 48;   // room for the sticky edge button
+            const a = active.offsetLeft - strip.offsetLeft, b = a + active.offsetWidth;
+            if (a - pad < strip.scrollLeft) strip.scrollLeft = Math.max(0, a - pad);
+            else if (b + pad > strip.scrollLeft + strip.clientWidth) strip.scrollLeft = b + pad - strip.clientWidth;
+            updateEdges();
+        }
+        function sync() {
+            tabs().forEach(t => {
+                const on = t.classList.contains('active');
+                t.setAttribute('aria-selected', on ? 'true' : 'false');
+                t.tabIndex = on ? 0 : -1;
+            });
+            revealActive();
+        }
+        window.zeldaSyncTabs = sync;
+        new MutationObserver(sync).observe(strip, { subtree: true, attributes: true, attributeFilter: ['class'] });
+        strip.addEventListener('scroll', updateEdges, { passive: true });
+        window.addEventListener('resize', revealActive);
+        const sidebar = document.getElementById('aiAgentSidebar');
+        if (sidebar) sidebar.addEventListener('shown.bs.offcanvas', sync);
+        strip.querySelectorAll('[data-tabs-scroll]').forEach(btn => btn.addEventListener('click', () => {
+            strip.scrollBy({ left: Number(btn.dataset.tabsScroll) * strip.clientWidth * 0.7, behavior: 'smooth' });
+        }));
+        strip.addEventListener('keydown', ev => {
+            const list = visibleTabs();
+            const i = list.indexOf(document.activeElement);
+            if (i < 0) return;
+            const next = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: list.length - 1 }[ev.key];
+            if (next === undefined) return;
+            ev.preventDefault();
+            const target = list[(next + list.length) % list.length];
+            list.forEach(t => { t.tabIndex = t === target ? 0 : -1; });
+            target.focus({ preventScroll: true });
+            const a = target.offsetLeft - strip.offsetLeft;
+            if (a < strip.scrollLeft + 48 || a + target.offsetWidth > strip.scrollLeft + strip.clientWidth - 48) {
+                strip.scrollLeft = Math.max(0, a - 48);
+            }
+            updateEdges();
+        });
+        sync();
+    })();
 
     document.querySelectorAll('.zelda-tab').forEach(tab => {
         tab.addEventListener('click', function() {
