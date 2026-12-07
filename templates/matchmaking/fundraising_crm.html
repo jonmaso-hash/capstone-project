@@ -34,7 +34,7 @@
     <div class="d-flex justify-content-between align-items-center mb-4 flex-wrap gap-2">
         <div>
             <h2 class="fw-bold mb-0"><i class="bi bi-kanban-fill me-2"></i>Fundraising CRM</h2>
-            <p class="text-muted small mb-0">Track your outreach — drag cards between stages.</p>
+            <p class="text-muted small mb-0">Track your outreach — drag cards between stages, or use each card's Stage menu.</p>
             {% if not application.is_premium %}
             <p class="small mb-0 mt-1">
                 <span class="{% if lead_count >= lead_limit %}text-danger fw-semibold{% else %}text-muted{% endif %}">
@@ -90,6 +90,7 @@
         </div>
     </div>
 
+    <div id="crm-stage-status" class="small mb-2" role="status" aria-live="polite"></div>
     <div class="kanban-board">
         {% for column in board %}
         <div class="kanban-column" data-stage="{{ column.key }}" ondragover="allowDrop(event)" ondrop="dropCard(event)" ondragleave="dragLeave(event)">
@@ -112,6 +113,11 @@
                     {% if lead.firm_name %}<div class="text-muted small">{{ lead.firm_name }}</div>{% endif %}
                     {% if lead.contact_email %}<div class="text-muted small"><i class="bi bi-envelope me-1"></i>{{ lead.contact_email }}</div>{% endif %}
                     {% if lead.notes %}<p class="small text-secondary mb-0 mt-1">{{ lead.notes|truncatewords:15 }}</p>{% endif %}
+                    {# Keyboard and touch alternative to dragging; same endpoint. #}
+                    <label class="small text-muted mt-2 mb-0" for="lead-stage-{{ lead.id }}">Stage</label>
+                    <select id="lead-stage-{{ lead.id }}" class="form-select form-select-sm kanban-stage-select" data-lead-id="{{ lead.id }}" aria-label="Stage for {{ lead.investor_name }}">
+                        {% for key, label in stage_choices %}<option value="{{ key }}"{% if key == lead.stage %} selected{% endif %}>{{ label }}</option>{% endfor %}
+                    </select>
                     {% if lead.contact_email %}
                     <form method="post" action="{% url 'growth:create_referral_invite' %}" class="mt-2">
                         {% csrf_token %}
@@ -159,17 +165,21 @@ document.addEventListener("DOMContentLoaded", function () {
         column.querySelector('.column-count').textContent = column.querySelectorAll('.kanban-card').length;
     }
 
-    window.dropCard = function (ev) {
-        ev.preventDefault();
-        const column = ev.currentTarget;
-        column.classList.remove('drag-over');
-        if (!draggedCard) return;
+    const statusEl = document.getElementById('crm-stage-status');
+    function say(message, failed) {
+        if (!statusEl) return;
+        statusEl.textContent = message;
+        statusEl.className = 'small mb-2 ' + (failed ? 'text-danger' : 'text-success');
+    }
 
-        const leadId = draggedCard.dataset.leadId;
-        const newStage = column.dataset.stage;
-        const oldColumn = draggedCard.closest('.kanban-column');
-
-        fetch(`/matchmaking/crm/lead/${leadId}/stage/`, {
+    // One move path for drag, select, keyboard and touch.
+    function moveLead(card, newStage) {
+        const column = document.querySelector(`.kanban-column[data-stage="${newStage}"]`);
+        const oldColumn = card.closest('.kanban-column');
+        const select = card.querySelector('.kanban-stage-select');
+        const name = (card.querySelector('strong') || {}).textContent || 'Lead';
+        if (!column || column === oldColumn) return;
+        fetch(`/matchmaking/crm/lead/${card.dataset.leadId}/stage/`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrftoken },
             body: JSON.stringify({ stage: newStage })
@@ -177,17 +187,37 @@ document.addEventListener("DOMContentLoaded", function () {
         .then(res => res.json())
         .then(data => {
             if (data.status === 'success') {
-                column.querySelector('.kanban-cards').appendChild(draggedCard);
+                column.querySelector('.kanban-cards').appendChild(card);
                 if (oldColumn) updateCount(oldColumn);
                 updateCount(column);
+                if (select) select.value = newStage;
+                say(`${name.trim()} moved to ${column.querySelector('h6 span').textContent.trim()}.`, false);
+                if (select) select.focus();
             } else {
-                alert(data.message || 'Could not move this lead.');
+                if (select && oldColumn) select.value = oldColumn.dataset.stage;
+                say(data.message || 'Could not move this lead.', true);
             }
         })
-        .catch(err => console.error('Stage update failed:', err));
+        .catch(() => {
+            if (select && oldColumn) select.value = oldColumn.dataset.stage;
+            say('Could not move this lead. Check your connection and try again.', true);
+        });
+    }
 
+    window.dropCard = function (ev) {
+        ev.preventDefault();
+        const column = ev.currentTarget;
+        column.classList.remove('drag-over');
+        if (!draggedCard) return;
+        moveLead(draggedCard, column.dataset.stage);
         draggedCard = null;
     };
+
+    document.querySelectorAll('.kanban-stage-select').forEach(function (select) {
+        select.addEventListener('change', function () {
+            moveLead(select.closest('.kanban-card'), select.value);
+        });
+    });
 });
 </script>
 {% endblock scripts %}
