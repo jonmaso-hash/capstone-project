@@ -266,3 +266,30 @@ class PanelTabStripTests(TestCase):
         self.assertEqual([key for _, key in tabs], expected)
         self.assertEqual([key for soon, key in tabs if not soon], ['entity'])
         self.assertEqual(strip.count('<span class="zelda-tab-soon"'), 6)
+
+    def test_paused_tabs_lead_with_a_coming_soon_label(self):
+        """A trailing "Soon" pill sat after long report names, off-screen at most scroll
+        positions. Each paused tab must START with a "Coming Soon" label; Entity has none."""
+        import re
+        from matchmaking.models import Application
+        from matchmaking.tests import _mock_embedding_generation
+        _mock_embedding_generation(self)
+        user = User.objects.create_user('strip_label', password='x')
+        Application.objects.create(user=user, company_name='LabelCo', founder_name='F', email='l@ex.com',
+                                   description='A company.', sector='SaaS', stage='Seed')
+        self.client.force_login(user)
+        html = self.client.get(reverse('matchmaking:founder_dashboard')).content.decode()
+        strip = html[html.index('class="zelda-tabs" role="tablist"'):html.index('id="zelda-tabs-hint"')]
+        buttons = dict(re.findall(r'data-tab="product-([a-z_]+)"[^>]*>(.*?)</button>', strip, re.S))
+        self.assertEqual(len(buttons), 7)
+        for key, inner in buttons.items():
+            with self.subTest(key=key):
+                body = re.sub(r'\{#.*?#\}', '', inner).strip()
+                if key == 'entity':
+                    self.assertNotIn('zelda-tab-soon', body)
+                else:
+                    self.assertTrue(body.startswith('<span class="zelda-tab-soon" aria-hidden="true">'), body[:80])
+                    self.assertIn('Coming Soon</span>', body)
+        source = open('templates/includes/zelda_ai_assistant_enhanced.html', encoding='utf-8').read()
+        block = source[source.index('.zelda-tab-soon {'):]
+        self.assertIn('display: block;', block[:block.index('}')])
