@@ -289,7 +289,9 @@
                                         Latest saved {% if product.purchase_kind == 'package' %}package{% else %}report{% endif %}: {{ product.latest_ready_at|date:"M j, Y, g:i A" }}
                                     </span>
                                     {% elif product.purchase_pending %}
-                                    <span class="d-block small text-warning-emphasis mt-3">Paid · report still processing</span>
+                                    <span class="d-block small text-warning-emphasis mt-3">Paid · report still processing · <a href="{{ product.latest_order_url }}">Order status</a></span>
+                                    {% elif product.purchase_failed %}
+                                    <span class="d-block small text-danger-emphasis mt-3">Paid · this run could not finish. <a href="{{ product.latest_order_url }}">Retry without another payment</a></span>
                                     {% endif %}
                                 </span>
                                 <span class="card-footer bg-transparent border-0 px-4 pb-4 pt-0 d-flex flex-wrap gap-2">

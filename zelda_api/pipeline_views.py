@@ -35,6 +35,11 @@ def _evidence_verdicts(document):
     from django.urls import reverse
     from .ic_memo import coverage_counts
     from .truth_delta_models import TruthDeltaReport
+    from .vector_models import DocumentSource
+    # Same rule as the evidence page (truth_delta_ui_view): when the newest run
+    # found nothing to check, an older report is not the current answer.
+    if document.verification_state == DocumentSource.NO_CLAIMS:
+        return {'evidence_counts': None, 'evidence_url': ''}
     report = TruthDeltaReport.objects.filter(document=document).order_by('-created_at', '-id').first()
     if not report:
         return {'evidence_counts': None, 'evidence_url': ''}

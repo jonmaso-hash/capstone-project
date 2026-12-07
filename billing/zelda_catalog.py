@@ -179,10 +179,16 @@ def catalog_with_purchase_state(user):
     # plain GET of the stored order: no checkout, no regeneration.
     latest_ready_report = {}
     latest_ready_package = {}
+    # The newest paid order of each report / package, whatever its state, so a
+    # run that could not finish is not described as still processing.
+    latest_report_order = {}
+    latest_package_order = {}
     for order in orders:
         latest_product_purchase.setdefault(order.product, order.paid_at)
+        latest_package_order.setdefault(order.product, order)
         for report_key in order.reports or []:
             latest_report_purchase.setdefault(report_key, order.paid_at)
+            latest_report_order.setdefault(report_key, order)
         if order.status == 'ready':
             latest_ready_package.setdefault(order.product, order)
             for report_key in order.reports or []:
@@ -203,7 +209,11 @@ def catalog_with_purchase_state(user):
             (reverse('billing:zelda_report', args=[ready.id, key]) if key in REPORTS
              else reverse('billing:zelda_order', args=[ready.id])) if ready else '')
         product['latest_ready_at'] = (ready.finished_at or ready.paid_at) if ready else None
-        product['purchase_pending'] = product['purchased'] and not ready
+        newest = latest_report_order.get(key) if key in REPORTS else latest_package_order.get(key)
+        unfinished = newest.status if newest and not ready and newest.status in ('paid', 'processing', 'failed') else ''
+        product['purchase_pending'] = unfinished in ('paid', 'processing')
+        product['purchase_failed'] = unfinished == 'failed'
+        product['latest_order_url'] = reverse('billing:zelda_order', args=[newest.id]) if unfinished else ''
         if purchased_at:
             # Secondary to "View latest report"; the price is stated before checkout.
             product['cta_label'] = (f"Create updated reports · ${product['price']} one-time" if product['purchase_kind'] == 'package'

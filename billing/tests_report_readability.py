@@ -102,6 +102,12 @@ class CoverageWordingTests(TestCase):
         out = _evidence_verdicts(doc)
         self.assertEqual(set(out['evidence_counts']), {'verified', 'contradicted', 'not_established', 'total', 'scoreable'})
         self.assertEqual(out['evidence_url'], reverse('zelda_api:truth_delta_ui', args=[doc.id]))
+        # A newer run that found no claims supersedes the old counts, as on the evidence page.
+        DocumentSource.objects.filter(pk=doc.pk).update(
+            verification_no_claims_at=timezone.now() + timezone.timedelta(minutes=1))
+        doc.refresh_from_db()
+        self.assertEqual(doc.verification_state, DocumentSource.NO_CLAIMS)
+        self.assertEqual(_evidence_verdicts(doc), {'evidence_counts': None, 'evidence_url': ''})
 
 
 class OwnedReportAccessTests(TestCase):
@@ -133,6 +139,16 @@ class OwnedReportAccessTests(TestCase):
         card = {p['key']: p for p in catalog_with_purchase_state(self.user)}['entity']
         self.assertEqual(card['latest_ready_url'], '')
         self.assertTrue(card['purchase_pending'])
+
+    def test_failed_run_is_not_called_processing_and_offers_the_free_retry(self):
+        from billing.zelda_catalog import catalog_with_purchase_state
+        failed = self.order('failed', session='cs_failed')
+        card = {p['key']: p for p in catalog_with_purchase_state(self.user)}['entity']
+        self.assertFalse(card['purchase_pending'])
+        self.assertTrue(card['purchase_failed'])
+        self.assertEqual(card['latest_order_url'], reverse('billing:zelda_order', args=[failed.id]))
+        source = open('templates/accounts/profile.html', encoding='utf-8').read()
+        self.assertIn('Retry without another payment', source)
 
     def test_view_latest_opens_without_checkout(self):
         ready = self.order('ready', session='cs_open')
