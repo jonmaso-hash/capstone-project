@@ -221,3 +221,48 @@ class PanelTabStripTests(TestCase):
         # Edge buttons are not .zelda-tab, so existing tab loops never treat them as tabs.
         self.assertNotIn('class="zelda-tab zelda-tabs-more', source)
         self.assertIn('#aiAgentSidebar.zelda-fullscreen .zelda-tabs-more { display: none !important; }', source)
+
+    def _strip_block(self):
+        source = open('templates/includes/zelda_ai_assistant_enhanced.html', encoding='utf-8').read()
+        return source, source[source.index('// ── Tab strip: ARIA state'):source.index("document.querySelectorAll('.zelda-tab').forEach(tab => {")]
+
+    def test_scrolling_the_strip_is_not_pulled_back_to_the_active_tab(self):
+        """Every scroll toggles the strip's own more-left/more-right classes. An observer that
+        re-centred on ANY class change snapped the strip back mid-swipe, so users saw only the
+        first two or three tabs. Re-centre only when the active tab changes; resize (fired by
+        mobile toolbars during a scroll) only refreshes the edge cues."""
+        source, block = self._strip_block()
+        self.assertNotIn('new MutationObserver(sync)', block)
+        self.assertIn("if (strip.querySelector('.zelda-tab.active') !== shownActive) sync();", block)
+        self.assertNotIn("addEventListener('resize', revealActive)", block)
+        self.assertIn("window.addEventListener('resize', updateEdges);", block)
+        self.assertIn("strip.addEventListener('scroll', updateEdges, { passive: true });", block)
+        # Nothing captures the gesture: no snapping, touch-action or drag handlers in the panel.
+        for needle in ('scroll-snap', 'touch-action', 'touchstart', 'touchmove', 'pointerdown', 'mousedown'):
+            with self.subTest(needle=needle):
+                self.assertNotIn(needle, source)
+        self.assertIn('overscroll-behavior-x: contain;', source)
+
+    def test_phone_width_tabs_wrap_so_a_whole_tab_and_its_soon_label_fit(self):
+        source, block = self._strip_block()
+        self.assertIn('#aiAgentSidebar:not(.zelda-fullscreen) .zelda-tab {\n            white-space: normal;\n            max-width: 15rem;', source)
+        self.assertIn('b - a + 2 * pad > strip.clientWidth', block)
+
+    def test_every_catalog_product_is_a_tab_in_catalog_order(self):
+        import re
+        from billing.zelda_catalog import available_first, catalog
+        from matchmaking.models import Application
+        from matchmaking.tests import _mock_embedding_generation
+        _mock_embedding_generation(self)
+        user = User.objects.create_user('strip_order', password='x')
+        Application.objects.create(user=user, company_name='OrderCo', founder_name='F', email='o@ex.com',
+                                   description='A company.', sector='SaaS', stage='Seed')
+        self.client.force_login(user)
+        html = self.client.get(reverse('matchmaking:founder_dashboard')).content.decode()
+        strip = html[html.index('class="zelda-tabs" role="tablist"'):html.index('id="zelda-tabs-hint"')]
+        tabs = re.findall(r'<button class="zelda-tab( zelda-tab-coming-soon)?" data-tab="product-([a-z_]+)"', strip)
+        expected = [p['key'] for p in available_first(catalog())]
+        self.assertEqual(len(expected), 7)
+        self.assertEqual([key for _, key in tabs], expected)
+        self.assertEqual([key for soon, key in tabs if not soon], ['entity'])
+        self.assertEqual(strip.count('<span class="zelda-tab-soon"'), 6)

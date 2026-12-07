@@ -301,6 +301,8 @@
         /* the tabs are wider than the panel: scroll this bar, not the whole body */
         flex-shrink: 0;
         overflow-x: auto;
+        /* a sideways trackpad swipe at either end must not become browser back/forward */
+        overscroll-behavior-x: contain;
     }
 
     .zelda-tab {
@@ -342,6 +344,16 @@
     .zelda-tabs.more-left .zelda-tabs-more.is-left { display: flex; }
     #aiAgentSidebar.zelda-fullscreen .zelda-tabs-more { display: none !important; }
     .zelda-tab:focus-visible { outline: 2px solid var(--zelda-accent); outline-offset: -2px; }
+    /* Phones: long report names wrap to two lines so a whole tab, including its
+       "Soon" label, fits between the edge buttons instead of filling the strip. */
+    @media (max-width: 575.98px) {
+        #aiAgentSidebar:not(.zelda-fullscreen) .zelda-tab {
+            white-space: normal;
+            max-width: 15rem;
+            text-align: left;
+            line-height: 1.25;
+        }
+    }
 
     .zelda-tab:hover {
         color: var(--zelda-primary);
@@ -1042,22 +1054,32 @@
             if (!active || getComputedStyle(strip).flexDirection === 'column') return updateEdges();
             const pad = 48;   // room for the sticky edge button
             const a = active.offsetLeft - strip.offsetLeft, b = a + active.offsetWidth;
-            if (a - pad < strip.scrollLeft) strip.scrollLeft = Math.max(0, a - pad);
+            // A tab wider than the free space shows its start (its name), not its end.
+            if (a - pad < strip.scrollLeft || b - a + 2 * pad > strip.clientWidth) strip.scrollLeft = Math.max(0, a - pad);
             else if (b + pad > strip.scrollLeft + strip.clientWidth) strip.scrollLeft = b + pad - strip.clientWidth;
             updateEdges();
         }
+        let shownActive = null;
         function sync() {
+            const active = strip.querySelector('.zelda-tab.active');
             tabs().forEach(t => {
-                const on = t.classList.contains('active');
+                const on = t === active;
                 t.setAttribute('aria-selected', on ? 'true' : 'false');
                 t.tabIndex = on ? 0 : -1;
             });
+            shownActive = active;
             revealActive();
         }
         window.zeldaSyncTabs = sync;
-        new MutationObserver(sync).observe(strip, { subtree: true, attributes: true, attributeFilter: ['class'] });
+        // Re-centre only when the ACTIVE TAB changes. The strip's own edge classes
+        // (more-left/more-right) change on every scroll; reacting to those pulled
+        // the strip back to the active tab mid-swipe, so it could not scroll.
+        new MutationObserver(() => {
+            if (strip.querySelector('.zelda-tab.active') !== shownActive) sync();
+        }).observe(strip, { subtree: true, attributes: true, attributeFilter: ['class'] });
         strip.addEventListener('scroll', updateEdges, { passive: true });
-        window.addEventListener('resize', revealActive);
+        // Mobile browsers fire resize while the toolbar hides during a scroll: only refresh the edge cues.
+        window.addEventListener('resize', updateEdges);
         const sidebar = document.getElementById('aiAgentSidebar');
         if (sidebar) sidebar.addEventListener('shown.bs.offcanvas', sync);
         strip.querySelectorAll('[data-tabs-scroll]').forEach(btn => btn.addEventListener('click', () => {
