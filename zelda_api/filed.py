@@ -148,6 +148,24 @@ def _data(detail):
     return data or {}
 
 
+def matches_state_registration(detail, name, state):
+    """Check the detail response as well as the search candidate."""
+    record = _data(detail)
+    source = _meta(detail).get('source')
+    return (
+        bool(source)
+        and source == filed_authority.authority_for(state)
+        and record.get('state') == state
+        and _normalise_name(record.get('name')) == _normalise_name(name)
+    )
+
+
+def state_entity_id(detail):
+    """Return the registrar’s identifier, distinct from Filed’s internal ID."""
+    value = _data(detail).get('stateEntityId')
+    return str(value).strip() if value is not None else ''
+
+
 def record_age_days(detail, now=None):
     """
     Age of the record in whole days, or None when undated.

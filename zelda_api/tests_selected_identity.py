@@ -157,3 +157,41 @@ class SelectedIdentityReportTests(TestCase):
             report = build_document_identity_report(self.document(''))
         by_name.assert_called_once_with('Harbor Brand')
         self.assertEqual(self.filer_row(report)['result'], R.NOT_FOUND)
+
+    def test_checkout_registration_adds_evidence_only_for_the_selected_entity(self):
+        from . import filed
+        from .entity_verification import build_document_identity_report
+        from .entity_verification_models import EntityVerificationReport as R
+        from .sec_company_identity import NOT_FOUND, CompanyIdentity
+
+        document = self.document('')
+        business = {'id': 'filed-internal-id', 'name': 'Harbor Brand', 'state': 'DE'}
+        detail = {**business, 'stateEntityId': '00123', 'status': 'Active'}
+        cases = (
+            ('exact name and jurisdiction', [business], detail, 'Delaware DOS', '', R.PUBLIC_RECORD, 'lists Harbor Brand'),
+            ('matching file number', [business], detail, 'Delaware DOS', '00123', R.PUBLIC_RECORD, 'file number matches'),
+            ('different file number', [business], detail, 'Delaware DOS', '00999', R.COULDNT_CHECK, 'file number differs'),
+            ('duplicate name', [business, {**business, 'id': 'another'}], detail, 'Delaware DOS', '', R.COULDNT_CHECK, 'Multiple records'),
+            ('federal substitute', [business], detail, 'IRS Exempt Organizations Business Master File', '', R.COULDNT_CHECK, 'expected state registry'),
+            ('wrong detail record', [business], {**detail, 'state': 'CA'}, 'Delaware DOS', '', R.COULDNT_CHECK, 'expected state registry'),
+            ('no state record', [], detail, 'Delaware DOS', '', R.COULDNT_CHECK, 'No matching record'),
+        )
+        with mock.patch('zelda_api.sec_company_identity.resolve_company_identity',
+                        return_value=CompanyIdentity(status=NOT_FOUND)):
+            baseline = build_document_identity_report(document)
+            self.assertEqual(self.filer_row(baseline)['result'], R.NOT_FOUND)
+            self.assertFalse(any(row['check'] == 'business_registration' for row in baseline.findings))
+            for label, candidates, record, authority, number, result, expected in cases:
+                with self.subTest(label=label), mock.patch.object(filed, '_key', return_value='fixture'), \
+                        mock.patch.object(filed, '_search', return_value={'data': candidates}) as search, \
+                        mock.patch.object(filed, '_detail', return_value={
+                            'data': record, 'meta': {'source': authority},
+                        }):
+                    report = build_document_identity_report(document, registration={
+                        'legal_name': 'Harbor Brand', 'jurisdiction': 'DE', 'state_file_number': number,
+                    })
+                    search.assert_called_once_with('Harbor Brand', state='DE')
+                    self.assertEqual(self.filer_row(report)['result'], R.NOT_FOUND)
+                    row = next(row for row in report.findings if row['check'] == 'business_registration')
+                    self.assertEqual(row['result'], result)
+                    self.assertIn(expected, row['evidence'])

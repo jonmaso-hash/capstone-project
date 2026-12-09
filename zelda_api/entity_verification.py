@@ -193,15 +193,24 @@ def add_document_registration_finding(add, registration):
         claim += f' · State file number supplied: {file_number}'
     outcome, detail = filed.company_record(name, state=state)
     source = (detail.get('meta') or {}).get('source') if detail else None
-    if outcome == filed.FOUND and source == filed_authority.authority_for(state) and source:
+    if outcome == filed.FOUND and filed.matches_state_registration(detail, name, state):
         evidence = filed.describe_record(detail)
         if file_number:
-            evidence += ' The lookup matched the legal name and jurisdiction. The supplied file number was not independently checked.'
+            recorded_number = filed.state_entity_id(detail)
+            if recorded_number and file_number.casefold() != recorded_number.casefold():
+                add('business_registration', claim, source,
+                    'A name match was found, but its state file number differs from the number supplied. '
+                    'Zelda could not attribute this record to the selected business.', R.COULDNT_CHECK)
+                return
+            evidence += (
+                ' The state file number matches the registry record.' if recorded_number else
+                ' The registry response did not include a state file number to compare.'
+            )
         add('business_registration', claim, source, evidence, R.PUBLIC_RECORD)
         return
 
     messages = {
-        filed.FOUND: 'The returned source could not establish a record from the requested state registry.',
+        filed.FOUND: 'The returned record did not confirm the legal name and jurisdiction through the expected state registry.',
         filed.AMBIGUOUS: 'Multiple records matched the legal name. Zelda could not attribute one to this business.',
         filed.UNRESOLVED: 'The registry results did not include an exact legal-name match.',
         filed.NO_RECORD: 'No matching record was found in the available registry data.',
