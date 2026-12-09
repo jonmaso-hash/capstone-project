@@ -1,4 +1,6 @@
 from django import template
+
+from zelda_api.jurisdiction import US_STATES
 from billing.zelda_catalog import catalog, role_catalog, available_first, is_coming_soon, REPORTS
 
 register = template.Library()
@@ -48,3 +50,8 @@ def truth_delta_credit_balance(context):
         return 0
     from billing.models import TruthDeltaCreditWallet
     return TruthDeltaCreditWallet.objects.filter(user=user).values_list('balance', flat=True).first() or 0
+
+
+@register.simple_tag
+def entity_registration_jurisdictions():
+    return sorted(US_STATES.items(), key=lambda state: state[1])

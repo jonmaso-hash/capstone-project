@@ -144,6 +144,23 @@
         </p>
         {% endif %}
         <p class="small text-muted zelda-valuation-evidence-status" role="status"></p>
+        {% if product.key == 'entity' %}
+        {% entity_registration_jurisdictions as jurisdictions %}
+        <fieldset class="d-grid gap-2 mb-3 zelda-entity-registration">
+            <legend class="h6 fw-bold">Business registration details</legend>
+            <label class="small fw-semibold" for="entity-legal-name">Legal business name (required)</label>
+            <input id="entity-legal-name" name="legal_name" class="form-control form-control-sm" required maxlength="255">
+            <label class="small fw-semibold" for="entity-jurisdiction">Incorporation jurisdiction (required)</label>
+            <select id="entity-jurisdiction" name="jurisdiction" class="form-select form-select-sm" required aria-describedby="entity-jurisdiction-help">
+                <option value="">Select a U.S. state or D.C.</option>
+                {% for code, label in jurisdictions %}<option value="{{ code }}">{{ label }}</option>{% endfor %}
+            </select>
+            <p id="entity-jurisdiction-help" class="small text-muted mb-0">Choose where the business was legally formed.</p>
+            <label class="small fw-semibold" for="entity-state-file-number">State file number (optional)</label>
+            <input id="entity-state-file-number" name="state_file_number" class="form-control form-control-sm" maxlength="80" aria-describedby="entity-file-number-help">
+            <p id="entity-file-number-help" class="small text-muted mb-0">Enter the entity ID from the state filing if you have it. Zelda records it with your request. Do not enter a federal EIN.</p>
+        </fieldset>
+        {% endif %}
         <button type="button" class="btn btn-warning w-100 fw-semibold zelda-product-checkout" disabled>
             Purchase {{ product.name }} · ${{ product.price }}
         </button>

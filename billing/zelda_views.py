@@ -275,9 +275,34 @@ def product_checkout(request):
                 # An IC Memo reads a pitch deck: an SEC registration snapshot has none to read.
                 if product == 'ic_memo' and _is_sec_registration_snapshot(doc) and (not order or not order.stripe_session_id):
                     return JsonResponse({'error': PITCH_DECK_REQUIRED}, status=422)
+                registration = {}
+                if product == 'entity' and (not order or not order.stripe_session_id):
+                    from zelda_api.jurisdiction import US_STATES
+
+                    name = data.get('legal_name')
+                    jurisdiction = data.get('jurisdiction')
+                    file_number = data.get('state_file_number', '')
+                    if (
+                        not isinstance(name, str) or not name.strip() or len(name.strip()) > 255
+                        or not isinstance(jurisdiction, str) or jurisdiction not in US_STATES
+                        or not isinstance(file_number, str) or len(file_number.strip()) > 80
+                    ):
+                        return JsonResponse({
+                            'error': 'Enter the legal company name and U.S. incorporation jurisdiction.'
+                        }, status=422)
+                    registration = {
+                        'legal_name': name.strip(),
+                        'jurisdiction': jurisdiction,
+                        'state_file_number': file_number.strip(),
+                    }
+                    if order and order.entity_registration != registration:
+                        return JsonResponse({
+                            'error': 'This evidence already has a pending checkout with different registration details.'
+                        }, status=409)
                 if not order:
                     order = ZeldaOrder.objects.create(user=request.user, source_document=doc, product=product,
-                                                     reports=reports, amount=ALL_STRIPE_PRODUCTS[product][1])
+                                                     reports=reports, amount=ALL_STRIPE_PRODUCTS[product][1],
+                                                     entity_registration=registration)
             if not order.stripe_session_id:
                 break
             # A saved URL can outlive its Checkout session. Ask Stripe before

@@ -181,7 +181,39 @@ def unreachable_sources(rows):
     return seen
 
 
-def build_document_identity_report(document):
+def add_document_registration_finding(add, registration):
+    """Compare checkout details with registry evidence for the document subject."""
+    from .entity_verification_models import EntityVerificationReport as R
+
+    name = registration['legal_name']
+    state = registration['jurisdiction']
+    file_number = registration['state_file_number']
+    claim = f'{name} · {state}'
+    if file_number:
+        claim += f' · State file number supplied: {file_number}'
+    outcome, detail = filed.company_record(name, state=state)
+    source = (detail.get('meta') or {}).get('source') if detail else None
+    if outcome == filed.FOUND and source == filed_authority.authority_for(state) and source:
+        evidence = filed.describe_record(detail)
+        if file_number:
+            evidence += ' The lookup matched the legal name and jurisdiction. The supplied file number was not independently checked.'
+        add('business_registration', claim, source, evidence, R.PUBLIC_RECORD)
+        return
+
+    messages = {
+        filed.FOUND: 'The returned source could not establish a record from the requested state registry.',
+        filed.AMBIGUOUS: 'Multiple records matched the legal name. Zelda could not attribute one to this business.',
+        filed.UNRESOLVED: 'The registry results did not include an exact legal-name match.',
+        filed.NO_RECORD: 'No matching record was found in the available registry data.',
+        filed.UNAVAILABLE: 'The state registration source could not be reached.',
+        filed.UNCONFIGURED: 'The state registration source was unavailable for this report.',
+    }
+    reason = R.SOURCE_UNAVAILABLE if outcome in (filed.UNAVAILABLE, filed.UNCONFIGURED) else ''
+    evidence = messages.get(outcome, 'The state registration check could not be completed.')
+    add('business_registration', claim, 'Business registration record', evidence, R.COULDNT_CHECK, reason=reason)
+
+
+def build_document_identity_report(document, *, registration=None):
     """Public registry evidence about the named document subject, never its uploader."""
     from .entity_verification_models import EntityVerificationReport as R
     report = R.objects.create(document=document, status=R.PENDING)
@@ -191,11 +223,16 @@ def build_document_identity_report(document):
                          evidence_source=evidence_source, evidence=evidence, result=result,
                          source_url=source_url, checked_at=timezone.now().isoformat(), **_reason(reason)))
     try:
+        registration = registration or {}
+        company_name = registration.get('legal_name') or document.source_entity
+        selected_cik = document.external_cik if company_name.casefold() == document.source_entity.casefold() else None
         sec_identity.sec_findings(
-            add, company_name=document.source_entity, company_claim=f'Company: {document.source_entity}',
+            add, company_name=company_name, company_claim=f'Company: {company_name}',
             person_name='', person_claim='No representative authority asserted', claimed_year=None,
-            founding_claim='No founding year asserted', selected_cik=document.external_cik or None,
+            founding_claim='No founding year asserted', selected_cik=selected_cik or None,
         )
+        if registration:
+            add_document_registration_finding(add, registration)
         for row in rows:
             row['claim'], row['evidence'] = evidence_wording(row['claim']), evidence_wording(row['evidence'])
         # A temporary outage that left NO completed check is not a report: keep the

@@ -175,7 +175,16 @@
                 const reports = selectedReports(panel);
                 const packValid = panel.dataset.product !== 'three_pack' || reports.length === 3;
                 const blockReason = checkoutEvidenceBlockReason(panel, reports);
-                checkout.disabled = awaitingEvidence || !packValid || Boolean(blockReason);
+                const legalName = panel.querySelector('[name="legal_name"]');
+                const jurisdiction = panel.querySelector('[name="jurisdiction"]');
+                if (legalName && evidence && legalName.dataset.documentId !== String(evidence.document_id)) {
+                    legalName.value = evidence.company || '';
+                    legalName.dataset.documentId = evidence.document_id;
+                    jurisdiction.value = '';
+                    panel.querySelector('[name="state_file_number"]').value = '';
+                }
+                const registrationMissing = legalName && (!legalName.value.trim() || !jurisdiction.value);
+                checkout.disabled = awaitingEvidence || !packValid || Boolean(blockReason) || Boolean(registrationMissing);
                 const evidenceStatus = panel.querySelector('.zelda-valuation-evidence-status');
                 if (evidenceStatus) evidenceStatus.textContent = blockReason;
             }
@@ -416,6 +425,8 @@
             });
         }
 
+        const registration = panel.querySelector('.zelda-entity-registration');
+        if (registration) registration.addEventListener('input', sync);
         const checkout = panel.querySelector('.zelda-product-checkout');
         if (checkout) {
             checkout.addEventListener('click', async event => {
@@ -425,7 +436,11 @@
                 button.disabled = true;
                 status(panel, 'Opening Stripe Checkout…');
                 try {
+                    const registrationDetails = registration ? Object.fromEntries(
+                        Array.from(registration.querySelectorAll('[name]'), field => [field.name, field.value.trim()])
+                    ) : {};
                     const data = await post(config.dataset.checkoutUrl, {
+                        ...registrationDetails,
                         product: panel.dataset.product,
                         document_id: evidence.document_id,
                         reports,
