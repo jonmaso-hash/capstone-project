@@ -1,5 +1,6 @@
 from django import template
 
+from zelda_api import filed_authority
 from zelda_api.jurisdiction import US_STATES
 from billing.zelda_catalog import catalog, role_catalog, available_first, is_coming_soon, REPORTS
 
@@ -54,4 +55,13 @@ def truth_delta_credit_balance(context):
 
 @register.simple_tag
 def entity_registration_jurisdictions():
-    return sorted(US_STATES.items(), key=lambda state: state[1])
+    options = []
+    for code, label in sorted(US_STATES.items(), key=lambda state: state[1]):
+        if code not in filed_authority.jurisdictions():
+            coverage = 'unavailable'
+        elif filed_authority.classification_for(code) != filed_authority.STATE_REGISTRY:
+            coverage = 'unavailable'
+        else:
+            coverage = filed_authority.coverage_for(code)
+        options.append((code, label, coverage))
+    return options

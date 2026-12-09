@@ -175,11 +175,15 @@
                 Check the articles of incorporation or organization for the state or D.C. that accepted the original formation filing. Use that jurisdiction even if the business is headquartered somewhere else.
                 <a href="https://www.nass.org/business-services/corporate-registration" target="_blank" rel="noopener noreferrer">Find the state filing office<span class="visually-hidden"> (opens in a new tab)</span></a>.
             </p>
-            <select id="entity-jurisdiction" name="jurisdiction" class="form-select form-select-sm" required aria-describedby="entity-jurisdiction-help">
+            <select id="entity-jurisdiction" name="jurisdiction" class="form-select form-select-sm" required aria-describedby="entity-jurisdiction-help entity-coverage-note">
                 <option value="">Select a U.S. state or D.C.</option>
-                {% for code, label in jurisdictions %}<option value="{{ code }}">{{ label }}</option>{% endfor %}
+                {% for code, label, coverage in jurisdictions %}<option value="{{ code }}" data-registry-coverage="{{ coverage }}">{{ label }}</option>{% endfor %}
             </select>
             <p id="entity-jurisdiction-help" class="small text-muted mb-0">Choose where the business was legally formed.</p>
+            <p id="entity-coverage-note" class="small mb-0 text-warning-emphasis" role="status" hidden
+               data-partial="Zelda currently has limited state registration coverage here. The report may have no state registration finding."
+               data-unavailable="Zelda may be unable to check state registration here. The report can still include other available public records."
+               data-version="State registration checks are in version 1, and we’re expanding coverage."></p>
             <div class="d-flex align-items-center gap-2">
                 <label class="small fw-semibold" for="entity-state-file-number">State file number (optional)</label>
                 <button type="button" class="btn btn-sm btn-link px-2 py-1"

@@ -183,6 +183,14 @@
                     jurisdiction.value = '';
                     panel.querySelector('[name="state_file_number"]').value = '';
                 }
+                const coverageNote = panel.querySelector('#entity-coverage-note');
+                if (coverageNote) {
+                    const coverage = jurisdiction.selectedOptions[0]?.dataset.registryCoverage;
+                    const warning = coverage === 'partial' || coverage === 'unavailable'
+                        ? coverageNote.dataset[coverage] : '';
+                    coverageNote.textContent = warning ? warning + ' ' + coverageNote.dataset.version : '';
+                    coverageNote.hidden = !warning;
+                }
                 const registrationMissing = legalName && (!legalName.value.trim() || !jurisdiction.value);
                 checkout.disabled = awaitingEvidence || !packValid || Boolean(blockReason) || Boolean(registrationMissing);
                 const evidenceStatus = panel.querySelector('.zelda-valuation-evidence-status');
