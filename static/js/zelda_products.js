@@ -185,7 +185,16 @@
                 }
                 const coverageNote = panel.querySelector('#entity-coverage-note');
                 if (coverageNote) {
-                    const coverage = jurisdiction.selectedOptions[0]?.dataset.registryCoverage;
+                    const selected = jurisdiction.selectedOptions[0];
+                    const lookup = selected?.dataset.registryLookupUrl;
+                    const links = panel.querySelectorAll('[data-entity-registry-link]');
+                    links.forEach(link => {
+                        link.dataset.directoryUrl ||= link.getAttribute('href');
+                        link.href = lookup || link.dataset.directoryUrl;
+                    });
+                    panel.querySelector('[data-entity-registry-label]').textContent = lookup
+                        ? `Search ${selected.textContent} business records` : 'Find a state business registry';
+                    const coverage = selected?.dataset.registryCoverage;
                     const warning = coverage === 'partial' || coverage === 'unavailable'
                         ? coverageNote.dataset[coverage] : '';
                     coverageNote.textContent = warning ? warning + ' ' + coverageNote.dataset.version : '';

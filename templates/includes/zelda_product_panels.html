@@ -159,7 +159,7 @@
             </div>
             <p id="entity-legal-name-info" class="collapse small mb-0">
                 Copy the name as it appears on the formation document or state record, including LLC, Inc., or any other legal suffix.
-                <a href="https://www.nass.org/business-services/corporate-registration" target="_blank" rel="noopener noreferrer">Find the state business-name search<span class="visually-hidden"> (opens in a new tab)</span></a>.
+                <a href="https://www.nass.org/business-services/corporate-registration" data-entity-registry-link target="_blank" rel="noopener noreferrer">Find the state business-name search<span class="visually-hidden"> (opens in a new tab)</span></a>.
             </p>
             <input id="entity-legal-name" name="legal_name" class="form-control form-control-sm" required maxlength="255">
             <div class="d-flex align-items-center gap-2">
@@ -173,13 +173,18 @@
             </div>
             <p id="entity-jurisdiction-info" class="collapse small mb-0">
                 Check the articles of incorporation or organization for the state or D.C. that accepted the original formation filing. Use that jurisdiction even if the business is headquartered somewhere else.
-                <a href="https://www.nass.org/business-services/corporate-registration" target="_blank" rel="noopener noreferrer">Find the state filing office<span class="visually-hidden"> (opens in a new tab)</span></a>.
+                <a href="https://www.nass.org/business-services/corporate-registration" data-entity-registry-link target="_blank" rel="noopener noreferrer">Open the state registry<span class="visually-hidden"> (opens in a new tab)</span></a>.
             </p>
             <select id="entity-jurisdiction" name="jurisdiction" class="form-select form-select-sm" required aria-describedby="entity-jurisdiction-help entity-coverage-note">
                 <option value="">Select a U.S. state or D.C.</option>
-                {% for code, label, coverage in jurisdictions %}<option value="{{ code }}" data-registry-coverage="{{ coverage }}">{{ label }}</option>{% endfor %}
+                {% for code, label, coverage, lookup_url in jurisdictions %}<option value="{{ code }}" data-registry-coverage="{{ coverage }}" data-registry-lookup-url="{{ lookup_url }}">{{ label }}</option>{% endfor %}
             </select>
             <p id="entity-jurisdiction-help" class="small text-muted mb-0">Choose where the business was legally formed.</p>
+            <p class="small mb-0">
+                <a href="https://www.nass.org/business-services/corporate-registration" data-entity-registry-link data-entity-registry-primary target="_blank" rel="noopener noreferrer">
+                    <span data-entity-registry-label>Find a state business registry</span><span class="visually-hidden"> (opens in a new tab)</span>
+                </a>
+            </p>
             <p id="entity-coverage-note" class="small mb-0 text-warning-emphasis" role="status" hidden
                data-partial="Zelda currently has limited state registration coverage here. The report may have no state registration finding."
                data-unavailable="Zelda may be unable to check state registration here. The report can still include other available public records."
@@ -195,7 +200,7 @@
             </div>
             <p id="entity-state-file-number-info" class="collapse small mb-0">
                 Open the business record and look for Entity ID, File Number, or Document Number. The state filing confirmation may also list it.
-                <a href="https://www.nass.org/business-services/corporate-registration" target="_blank" rel="noopener noreferrer">Find the state business-record search<span class="visually-hidden"> (opens in a new tab)</span></a>.
+                <a href="https://www.nass.org/business-services/corporate-registration" data-entity-registry-link target="_blank" rel="noopener noreferrer">Find the state business-record search<span class="visually-hidden"> (opens in a new tab)</span></a>.
             </p>
             <input id="entity-state-file-number" name="state_file_number" class="form-control form-control-sm" maxlength="80" aria-describedby="entity-file-number-help">
             <p id="entity-file-number-help" class="small text-muted mb-0">Enter the entity ID from the state filing if you have it. Zelda compares it when the registry provides a file number. Do not enter a federal EIN.</p>
