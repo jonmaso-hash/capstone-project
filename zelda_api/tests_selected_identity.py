@@ -169,11 +169,11 @@ class SelectedIdentityReportTests(TestCase):
         detail = {**business, 'stateEntityId': '00123', 'status': 'Active'}
         cases = (
             ('exact name and jurisdiction', [business], detail, 'Delaware DOS', '', R.PUBLIC_RECORD, 'lists Harbor Brand'),
-            ('matching file number', [business], detail, 'Delaware DOS', '00123', R.PUBLIC_RECORD, 'file number matches'),
-            ('different file number', [business], detail, 'Delaware DOS', '00999', R.COULDNT_CHECK, 'file number differs'),
+            ('matching file number', [business], detail, 'Delaware DOS', '00123', R.PUBLIC_RECORD, 'file number supplied matches'),
+            ('different file number', [business], detail, 'Delaware DOS', '00999', R.DOESNT_MATCH, 'lists a different state file number'),
             ('duplicate name', [business, {**business, 'id': 'another'}], detail, 'Delaware DOS', '', R.COULDNT_CHECK, 'Multiple records'),
-            ('federal substitute', [business], detail, 'IRS Exempt Organizations Business Master File', '', R.COULDNT_CHECK, 'expected state registry'),
-            ('wrong detail record', [business], {**detail, 'state': 'CA'}, 'Delaware DOS', '', R.COULDNT_CHECK, 'expected state registry'),
+            ('federal substitute', [business], detail, 'IRS Exempt Organizations Business Master File', '', R.COULDNT_CHECK, 'does not accept as evidence of Delaware'),
+            ('wrong detail record', [business], {**detail, 'state': 'CA'}, 'Delaware DOS', '', R.COULDNT_CHECK, 'did not match the legal name and jurisdiction exactly'),
             ('no state record', [], detail, 'Delaware DOS', '', R.COULDNT_CHECK, 'No matching record'),
         )
         with mock.patch('zelda_api.sec_company_identity.resolve_company_identity',

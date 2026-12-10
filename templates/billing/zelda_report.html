@@ -16,7 +16,7 @@
     </div>
     {% endif %}
     {% for section in sections %}
-    <section class="card rounded-4 p-4 mb-3"><h2 class="h5">{{ section.title }}</h2><div>{{ section.text|linebreaks }}</div></section>
+    <section class="card rounded-4 p-4 mb-3"><h2 class="h5">{{ section.title }}</h2><div>{{ section.text|urlize|linebreaks }}</div></section>
     {% endfor %}
 </article>
 {% if printable_report and not download %}{% include 'billing/report_print_assets.html' %}{% endif %}

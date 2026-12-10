@@ -185,32 +185,68 @@ def add_document_registration_finding(add, registration):
     """Compare checkout details with registry evidence for the document subject."""
     from .entity_verification_models import EntityVerificationReport as R
 
+    from .jurisdiction import US_STATES
+    from .registry_links import REGISTRY_LOOKUP_URLS
+
     name = registration['legal_name']
     state = registration['jurisdiction']
-    file_number = registration['state_file_number']
+    file_number = (registration.get('state_file_number') or '').strip()
+    state_name = US_STATES.get(state, state)
     claim = f'{name} · {state}'
     if file_number:
         claim += f' · State file number supplied: {file_number}'
+    lookup_url = REGISTRY_LOOKUP_URLS.get(state, '')
+
+    def finding(evidence_source, evidence, result, reason=''):
+        # The official lookup travels with every outcome, including the ones
+        # Zelda could not verify: it is where the buyer checks for themselves.
+        add('business_registration', claim, evidence_source, evidence, result, reason=reason,
+            lookup_url=lookup_url)
+
+    def compare_file_number(detail, evidence, unverified):
+        """(evidence, result): a match or mismatch only from an explicit file-number field."""
+        if not file_number:
+            return evidence, R.PUBLIC_RECORD
+        recorded = filed.state_file_number(detail, state)
+        if not recorded:
+            return evidence + ' ' + unverified, R.PUBLIC_RECORD
+        if filed.same_file_number(file_number, recorded):
+            return evidence + ' The state file number supplied matches the registry record.', R.PUBLIC_RECORD
+        return ('The registry record for this name lists a different state file number from the '
+                'number supplied, so Zelda did not attribute that record to the selected business.',
+                R.DOESNT_MATCH)
+
     outcome, detail = filed.company_record(name, state=state)
     source = (detail.get('meta') or {}).get('source') if detail else None
-    if outcome == filed.FOUND and filed.matches_state_registration(detail, name, state):
-        evidence = filed.describe_record(detail)
-        if file_number:
-            recorded_number = filed.state_entity_id(detail)
-            if recorded_number and file_number.casefold() != recorded_number.casefold():
-                add('business_registration', claim, source,
-                    'A name match was found, but its state file number differs from the number supplied. '
-                    'Zelda could not attribute this record to the selected business.', R.COULDNT_CHECK)
-                return
-            evidence += (
-                ' The state file number matches the registry record.' if recorded_number else
-                ' The registry response did not include a state file number to compare.'
-            )
-        add('business_registration', claim, source, evidence, R.PUBLIC_RECORD)
+    if outcome == filed.FOUND:
+        support = filed_authority.field_source(state, source)
+        if not filed.names_the_subject(detail, name, state):
+            finding(source or 'Business registration record',
+                    'The returned record did not match the legal name and jurisdiction exactly, '
+                    'so it was not attributed to this business.', R.COULDNT_CHECK)
+        elif source and source == filed_authority.authority_for(state):
+            evidence, result = compare_file_number(
+                detail, filed.describe_record(detail),
+                'The state file number could not be verified from this source.')
+            finding(source, evidence, result)
+        elif support:
+            evidence = filed.describe_republished_fields(detail, support)
+            taxpayer = filed.state_entity_id(detail)
+            unverified = 'SOS file number could not be verified from this source.'
+            if taxpayer and support.get('state_entity_id_is'):
+                unverified += (' The %s it lists (%s) is a different identifier and was not compared.'
+                               % (support['state_entity_id_is'], taxpayer))
+            evidence, result = compare_file_number(detail, evidence, unverified)
+            finding('%s (%s)' % (support.get('agency') or source, support.get('describes') or 'registration information'),
+                    evidence, result)
+        else:
+            finding(source or 'Business registration record',
+                    'A record was returned from %s, which Zelda does not accept as evidence of %s '
+                    'state registration, so none of its details were used.'
+                    % (source or 'an unnamed source', state_name), R.COULDNT_CHECK)
         return
 
     messages = {
-        filed.FOUND: 'The returned record did not confirm the legal name and jurisdiction through the expected state registry.',
         filed.AMBIGUOUS: 'Multiple records matched the legal name. Zelda could not attribute one to this business.',
         filed.UNRESOLVED: 'The registry results did not include an exact legal-name match.',
         filed.NO_RECORD: 'No matching record was found in the available registry data.',
@@ -219,7 +255,7 @@ def add_document_registration_finding(add, registration):
     }
     reason = R.SOURCE_UNAVAILABLE if outcome in (filed.UNAVAILABLE, filed.UNCONFIGURED) else ''
     evidence = messages.get(outcome, 'The state registration check could not be completed.')
-    add('business_registration', claim, 'Business registration record', evidence, R.COULDNT_CHECK, reason=reason)
+    finding('Business registration record', evidence, R.COULDNT_CHECK, reason=reason)
 
 
 def build_document_identity_report(document, *, registration=None):
@@ -227,10 +263,11 @@ def build_document_identity_report(document, *, registration=None):
     from .entity_verification_models import EntityVerificationReport as R
     report = R.objects.create(document=document, status=R.PENDING)
     rows = []
-    def add(check, claim, evidence_source, evidence, result, source_url='', reason=''):
+    def add(check, claim, evidence_source, evidence, result, source_url='', reason='', lookup_url=''):
         rows.append(dict(check=check, claim=claim, interlink_source='Selected company / uploaded document',
                          evidence_source=evidence_source, evidence=evidence, result=result,
-                         source_url=source_url, checked_at=timezone.now().isoformat(), **_reason(reason)))
+                         source_url=source_url, checked_at=timezone.now().isoformat(), **_reason(reason),
+                         **({'lookup_url': lookup_url} if lookup_url else {})))
     try:
         registration = registration or {}
         company_name = registration.get('legal_name') or document.source_entity

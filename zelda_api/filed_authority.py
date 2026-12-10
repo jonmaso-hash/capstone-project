@@ -142,6 +142,28 @@ def is_state_registration_source(source):
     return bool(source) and source in accepted_sources()
 
 
+def field_source(state, source):
+    """
+    Measured per-field support for a source that is NOT the registrar but
+    republishes some of its fields, or None.
+
+    Scoped to one jurisdiction and one exact source string, and never added to
+    `accepted_sources()`: the Texas Comptroller carries Texas SOS registration
+    fields, which says nothing about any other state and does not make the
+    Comptroller a registrar. Only the fields listed under `fields` may be
+    attributed; everything else in the record is left unused.
+    """
+    if not source:
+        return None
+    try:
+        entry = _entry(state)
+    except KeyError:
+        return None
+    if entry.get('classification') != STATE_REGISTRY:
+        return None
+    return (entry.get('field_sources') or {}).get(source)
+
+
 def publishes_officers(state):
     """Whether this registrar was measured to publish officer records."""
     try:

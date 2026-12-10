@@ -200,7 +200,8 @@ def report_sections(order, key, principal):
         # Purchased reports describe the selected evidence's company, so rows
         # saved before the wording fix are reworded on display as well.
         sections = [{'title': row['check_label'], 'text':
-                     f"{row.get('claim', '')}\n{row.get('evidence', '')}\nResult: {row['result_label']}\nSource: {row.get('source_url') or row.get('evidence_source', '')}"}
+                     f"{row.get('claim', '')}\n{row.get('evidence', '')}\nResult: {row['result_label']}\nSource: {row.get('source_url') or row.get('evidence_source', '')}"
+                     + (f"\nOfficial lookup: {row['lookup_url']}" if row.get('lookup_url') else '')}
                     for row in display_rows(order.entity_report, evidence_subject=True)]
         unreachable = unreachable_sources(order.entity_report.findings or [])
         if unreachable:

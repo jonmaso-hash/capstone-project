@@ -320,6 +320,21 @@
       "authority_source": "Texas SOS",
       "classification": "state_registry",
       "coverage": "unmeasured",
+      "field_sources": {
+        "Texas Comptroller of Public Accounts (Socrata)": {
+          "agency": "Texas Comptroller of Public Accounts",
+          "describes": "Texas SOS registration information",
+          "fields": {
+            "formedDate": "SOS registration date",
+            "registeredAgent": "SOS registered agent"
+          },
+          "observed_at": "2026-12-10",
+          "observed_case": "DAVIS CHEMICAL SERVICES, L.L.C. (Comptroller account status page lists the same SOS registration date and registered agent)",
+          "sos_file_number_field": null,
+          "state_entity_id_is": "Comptroller taxpayer number",
+          "status_note": "The source does not say whether its status is the SOS registration status or the franchise-tax right to transact business."
+        }
+      },
       "observed_agent_rate": "10/10",
       "observed_at": "2026-10-02",
       "observed_last_updated": "2026-05-01",
