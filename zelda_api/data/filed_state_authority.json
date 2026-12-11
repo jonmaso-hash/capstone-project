@@ -31,7 +31,31 @@
       "observed_source": "IRS Exempt Organizations Business Master File"
     },
     "CA": {
+      "alias_observations": {
+        "California SOS BE Master Unload (bulk, Oct 2026) + weekly delta": {
+          "basis": "The California Secretary of State sells its business-entity bulk data (BE bulk orders through bizfile Online) and says bulk files carry its entity numbers; Filed labels this source sourceType secretary_of_state. The 2026-10-02 sweep recorded the same registrar as \"California SOS\".",
+          "fields_present": [
+            "stateEntityId (SOS entity number, leading zero kept)",
+            "name",
+            "type",
+            "status",
+            "formedDate",
+            "registeredAgent",
+            "principalAddress",
+            "officers"
+          ],
+          "label_drift": "The label names a monthly bulk release. A later release label is a different string and is refused until it is measured and added here.",
+          "not_confirmed": "The entity number was not confirmed in BizFile: its search page is behind a CAPTCHA.",
+          "observed_at": "2026-12-10",
+          "observed_case": "MARZOLA CONSTRUCTION CO. (stateEntityId 0863264, Stock Corporation - CA - General, Active, formedDate 1978-04-03)",
+          "officer_note": "Detail listed 2 officers while the search row reported officerCount 4; officers are not used for absence.",
+          "search_meta_source_type": "secretary_of_state"
+        }
+      },
       "authority_source": "California SOS",
+      "authority_source_aliases": [
+        "California SOS BE Master Unload (bulk, Oct 2026) + weekly delta"
+      ],
       "classification": "state_registry",
       "coverage": "unmeasured",
       "observed_agent_rate": "0/10",

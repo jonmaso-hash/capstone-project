@@ -123,12 +123,35 @@ def coverage_note(state):
     return _entry(state).get('coverage_note') or ''
 
 
+def _registrar_labels(entry):
+    """
+    The registrar's measured labels: `authority_source`, plus any
+    `authority_source_aliases` -- exact strings, each measured, for the same
+    registrar under a label the provider changed. California's moved from
+    "California SOS" to "California SOS BE Master Unload (bulk, Oct 2026) +
+    weekly delta" (2026-12-10); the month in it means the next release is a
+    new string, refused until it too is measured. Still membership, never a
+    pattern.
+    """
+    if entry['classification'] != STATE_REGISTRY:
+        return frozenset()
+    labels = [entry.get('authority_source')] + list(entry.get('authority_source_aliases') or ())
+    return frozenset(label for label in labels if label)
+
+
 @functools.lru_cache(maxsize=1)
 def accepted_sources():
     """Every source string measured to be a genuine state registrar."""
-    return {entry['authority_source']
-            for entry in _document()['jurisdictions'].values()
-            if entry['classification'] == STATE_REGISTRY and entry.get('authority_source')}
+    return {label for entry in _document()['jurisdictions'].values() for label in _registrar_labels(entry)}
+
+
+def is_authority_for(state, source):
+    """
+    Whether `source` is THIS jurisdiction's measured registrar. Raises, like
+    authority_for, for a jurisdiction nobody measured. A registrar accepted
+    for one state is never the authority for another.
+    """
+    return bool(source) and source in _registrar_labels(_entry(state))
 
 
 def is_state_registration_source(source):

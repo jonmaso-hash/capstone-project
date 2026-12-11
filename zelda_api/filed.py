@@ -154,7 +154,7 @@ def matches_state_registration(detail, name, state):
     source = _meta(detail).get('source')
     return (
         bool(source)
-        and source == filed_authority.authority_for(state)
+        and filed_authority.is_authority_for(state, source)
         and record.get('state') == state
         and _normalise_name(record.get('name')) == _normalise_name(name)
     )
@@ -190,7 +190,7 @@ def state_file_number(detail, state):
     number, and int() would turn 0801497128 into a different one.
     """
     source = _meta(detail).get('source')
-    if source and source == filed_authority.authority_for(state):
+    if source and filed_authority.is_authority_for(state, source):
         return state_entity_id(detail)
     support = filed_authority.field_source(state, source) or {}
     field = support.get('sos_file_number_field')

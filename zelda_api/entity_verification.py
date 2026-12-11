@@ -224,7 +224,7 @@ def add_document_registration_finding(add, registration):
             finding(source or 'Business registration record',
                     'The returned record did not match the legal name and jurisdiction exactly, '
                     'so it was not attributed to this business.', R.COULDNT_CHECK)
-        elif source and source == filed_authority.authority_for(state):
+        elif source and filed_authority.is_authority_for(state, source):
             evidence, result = compare_file_number(
                 detail, filed.describe_record(detail),
                 'The state file number could not be verified from this source.')
