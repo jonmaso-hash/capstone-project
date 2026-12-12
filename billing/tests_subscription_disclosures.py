@@ -79,6 +79,11 @@ class ConsentIsRequiredAndRecordedTests(TestCase):
             description='d', sector='SaaS', stage='Seed',
         )
         self.client.force_login(self.user)
+        # The configured price is confirmed in Stripe before checkout
+        # (billing.membership_prices); tests_membership_price_guard covers it.
+        verify = mock.patch('billing.views.verify_membership_price', side_effect=lambda plan, price_id: price_id)
+        verify.start()
+        self.addCleanup(verify.stop)
 
     @mock.patch('billing.views.stripe.checkout.Session.create')
     def test_checkout_is_refused_without_consent(self, create):
@@ -206,7 +211,7 @@ class StartingASubscriptionIsAcknowledgedTests(TestCase):
         send_subscription_started_email(subscription)
         self.assertEqual(len(mail.outbox), 1)
         body = mail.outbox[0].body
-        self.assertIn('250', body)          # the recurring amount
+        self.assertIn('$50', body)          # the recurring amount
         self.assertRegex(body, r'month')    # the interval
         self.assertRegex(body, r'[Cc]ancel')  # how to get out
 
@@ -258,7 +263,7 @@ class TheWebhookRecordsJurisdictionAndAcknowledgesTests(TestCase):
         self._completed_event()
         self.assertEqual(len(mail.outbox), 1)
         body = mail.outbox[0].body
-        self.assertIn('99', body)
+        self.assertIn('$25', body)
         self.assertRegex(body, r'renews automatically')
         self.assertRegex(body, r'[Cc]ancel')
 

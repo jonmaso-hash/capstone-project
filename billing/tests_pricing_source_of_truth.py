@@ -49,6 +49,11 @@ class PricingConstantsTests(TestCase):
             'buyer_price': BUYER_PRICE_USD,
             'firm_open': False,
             'firm_price': None,
+            'promo_percent_off': 50,
+            'founder_promo_price': '12.50',
+            'investor_promo_price': '25',
+            'seller_promo_price': '12.50',
+            'buyer_promo_price': '25',
         })
 
     @mock.patch('billing.pricing.FIRM_OPEN_FOR_NEW_SUBSCRIPTIONS', True)
@@ -66,7 +71,7 @@ class PricingConstantsTests(TestCase):
         self.assertEqual(
             (FOUNDER_PRICE_USD, INVESTOR_PRICE_USD, SELLER_PRICE_USD,
              BUYER_PRICE_USD, FIRM_PRICE_USD),
-            (99, 250, 99, 250, 5000))
+            (25, 50, 25, 50, 5000))
 
 
 class TemplatesHaveNoBarePricesTests(TestCase):

@@ -7,6 +7,12 @@ GOOGLE_SIGNIN_ORIGIN = 'https://accounts.google.com'
 # Same for LinkedIn's OpenID Connect sign-in, whose authorization endpoint is
 # https://www.linkedin.com/oauth/v2/authorization.
 LINKEDIN_SIGNIN_ORIGIN = 'https://www.linkedin.com'
+# The membership page's Subscribe and Manage-billing forms POST to our own URLs,
+# which answer with a redirect to Stripe Checkout or the Stripe customer portal.
+# With form-action 'self' the browser blocks that redirect and the button looks
+# dead (found 2026-12-12: no membership checkout could reach Stripe).
+STRIPE_CHECKOUT_ORIGIN = 'https://checkout.stripe.com'
+STRIPE_BILLING_PORTAL_ORIGIN = 'https://billing.stripe.com'
 
 
 def policies(bucket='', region='us-east-1'):

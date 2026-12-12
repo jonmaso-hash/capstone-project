@@ -41,6 +41,7 @@
                         <div class="card-body p-4">
                             <h3 class="h6 fw-bold mb-1">Founder Premium</h3>
                             <p class="h4 fw-bold mb-2">${{ founder_price }}/mo</p>
+                            {% if founder_promo_price %}<p class="small text-success fw-semibold mb-2" data-launch-offer="founder">Launch offer: {{ promo_percent_off }}% off your first month with a promo code (${{ founder_promo_price }}, then ${{ founder_price }}/mo)</p>{% endif %}
                             <p class="small text-muted mb-0">Greater marketplace visibility, Founder Insights, Premium Match Alerts, and unlimited new Fundraising CRM leads.</p>
                             <ul class="small mt-3 mb-0">{% for benefit in plan_benefits.founder %}<li>{{ benefit }}</li>{% endfor %}</ul>
                         </div>
@@ -51,6 +52,7 @@
                         <div class="card-body p-4">
                             <h3 class="h6 fw-bold mb-1">Investor Premium</h3>
                             <p class="h4 fw-bold mb-2">${{ investor_price }}/mo</p>
+                            {% if investor_promo_price %}<p class="small text-success fw-semibold mb-2" data-launch-offer="investor">Launch offer: {{ promo_percent_off }}% off your first month with a promo code (${{ investor_promo_price }}, then ${{ investor_price }}/mo)</p>{% endif %}
                             <p class="small text-muted mb-0">Expand introduction workflows, export your deal flow, and receive Premium compatibility alerts based on saved criteria.</p>
                             <ul class="small mt-3 mb-0">{% for benefit in plan_benefits.investor %}<li>{{ benefit }}</li>{% endfor %}</ul>
                         </div>
@@ -61,6 +63,7 @@
                         <div class="card-body p-4">
                             <h3 class="h6 fw-bold mb-1">Seller Premium</h3>
                             <p class="h4 fw-bold mb-2">${{ seller_price }}/mo</p>
+                            {% if seller_promo_price %}<p class="small text-success fw-semibold mb-2" data-launch-offer="seller">Launch offer: {{ promo_percent_off }}% off your first month with a promo code (${{ seller_promo_price }}, then ${{ seller_price }}/mo)</p>{% endif %}
                             <p class="small text-muted mb-0">Gain Premium marketplace visibility, buyer-interest tools, and compatibility alerts.</p>
                             <ul class="small mt-3 mb-0">{% for benefit in plan_benefits.seller %}<li>{{ benefit }}</li>{% endfor %}</ul>
                         </div>
@@ -71,6 +74,7 @@
                         <div class="card-body p-4">
                             <h3 class="h6 fw-bold mb-1">Buyer Premium</h3>
                             <p class="h4 fw-bold mb-2">${{ buyer_price }}/mo</p>
+                            {% if buyer_promo_price %}<p class="small text-success fw-semibold mb-2" data-launch-offer="buyer">Launch offer: {{ promo_percent_off }}% off your first month with a promo code (${{ buyer_promo_price }}, then ${{ buyer_price }}/mo)</p>{% endif %}
                             <p class="small text-muted mb-0">Expand introduction workflows, export tools, and Premium compatibility alerts for saved acquisition criteria.</p>
                             <ul class="small mt-3 mb-0">{% for benefit in plan_benefits.buyer %}<li>{{ benefit }}</li>{% endfor %}</ul>
                         </div>

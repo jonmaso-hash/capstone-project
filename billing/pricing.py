@@ -19,21 +19,30 @@ STRIPE_*_PRICE_ID settings point at, which is the one link no amount of Python
 can enforce from inside this codebase.
 """
 
-# Individual subscriptions, monthly, in whole US dollars.
-FOUNDER_PRICE_USD = 99
-SELLER_PRICE_USD = 99
+# Individual subscriptions, monthly, in whole US dollars (launch prices,
+# 2026-12). Checkout refuses unless the Stripe price behind each
+# STRIPE_*_PRICE_ID is an active, recurring, monthly USD price of exactly this
+# amount (billing.membership_prices), so a stale price id fails closed instead
+# of charging a number the page does not show.
+FOUNDER_PRICE_USD = 25
+SELLER_PRICE_USD = 25
 
 # Investor and Buyer carry the same premium entitlement set -- uncapped intro
 # requests, CRM export, priority match alerts, and included monthly business
 # valuations -- and are priced together.
-INVESTOR_PRICE_USD = 250
-BUYER_PRICE_USD = 250
+INVESTOR_PRICE_USD = 50
+BUYER_PRICE_USD = 50
+
+# Launch promotion: a promotion code entered at Stripe Checkout takes this
+# percentage off the first monthly invoice only (a Stripe coupon with
+# duration=once); every renewal is at the full monthly price above. The code is
+# never printed on the site. None removes the offer line from every page.
+FIRST_MONTH_PROMO_PERCENT_OFF = 50
 
 # One flat subscription covering up to Firm.MAX_SEATS verified teammates, each
-# with Investor Premium access. At 100 seats that is 100 x $250 = $25,000 of
-# individual access, so the firm price is a volume discount rather than an
-# independent number: moving it far below this makes a firm cheaper per seat
-# than it is worth offering, and cannibalises the individual investor tier.
+# with Investor Premium access. It was set as a volume discount on the old $250
+# investor price; at the $50 launch price 100 seats are worth exactly $5,000, so
+# this number has to be re-derived before Firm reopens (it stays closed below).
 FIRM_PRICE_USD = 5000
 
 # Investor Firm is closed to new subscriptions until its live Stripe price is
@@ -65,6 +74,18 @@ def advertised_plan_price(plan):
     return plan_price_usd(plan) or None
 
 
+def promo_price_usd(price_usd):
+    """
+    The first invoice with the launch promotion, before tax, as a display
+    string ("12.50"), or None when there is no promotion. Integer cents, so it
+    rounds the way Stripe does for a percent-off coupon on a whole-dollar price.
+    """
+    if not FIRST_MONTH_PROMO_PERCENT_OFF:
+        return None
+    cents = price_usd * 100 - (price_usd * 100 * FIRST_MONTH_PROMO_PERCENT_OFF + 50) // 100
+    return str(cents // 100) if cents % 100 == 0 else f"{cents // 100}.{cents % 100:02d}"
+
+
 def subscription_prices():
     """
     Template context for every page that quotes a subscription price.
@@ -81,4 +102,9 @@ def subscription_prices():
         'buyer_price': BUYER_PRICE_USD,
         'firm_open': firm_open,
         'firm_price': FIRM_PRICE_USD if firm_open else None,
+        'promo_percent_off': FIRST_MONTH_PROMO_PERCENT_OFF,
+        'founder_promo_price': promo_price_usd(FOUNDER_PRICE_USD),
+        'investor_promo_price': promo_price_usd(INVESTOR_PRICE_USD),
+        'seller_promo_price': promo_price_usd(SELLER_PRICE_USD),
+        'buyer_promo_price': promo_price_usd(BUYER_PRICE_USD),
     }
