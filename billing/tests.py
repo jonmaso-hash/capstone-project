@@ -57,6 +57,11 @@ class CheckoutSessionTests(TestCase):
             user=self.buyer_user, full_name='B', email='b@t.com',
             company_name='BCo', acquisition_thesis='test thesis',
         )
+        # The configured price is confirmed in Stripe before checkout
+        # (billing.membership_prices); tests_membership_price_guard covers it.
+        verify = mock.patch('billing.views.verify_membership_price', side_effect=lambda plan, price_id: price_id)
+        verify.start()
+        self.addCleanup(verify.stop)
 
     @mock.patch('billing.views.stripe.checkout.Session.create')
     def test_founder_checkout_uses_founder_price(self, mock_create):
@@ -225,7 +230,7 @@ class BillingPageCopyTests(TestCase):
         response = self.client.get(reverse('billing:billing_page'))
 
         self.assertContains(response, "Founder Premium")
-        self.assertContains(response, "$99/mo")
+        self.assertContains(response, "$25/mo")
         self.assertContains(response, "Make your founder profile work harder for you.")
         self.assertContains(response, "Get timely Premium Match Alerts")
         self.assertContains(response, "Monthly Highlight")
@@ -241,7 +246,7 @@ class BillingPageCopyTests(TestCase):
         self.client.force_login(investor_user)
         response = self.client.get(reverse('billing:billing_page'))
 
-        self.assertContains(response, "Investor Premium — $250/mo")
+        self.assertContains(response, "Investor Premium — $50/mo")
         self.assertContains(response, "See the founder's full identity")
 
     def test_seller_premium_shows_new_price_and_highlight_perk(self):
@@ -252,7 +257,7 @@ class BillingPageCopyTests(TestCase):
         self.client.force_login(seller_user)
         response = self.client.get(reverse('billing:billing_page'))
 
-        self.assertContains(response, "Seller Premium — $99/mo")
+        self.assertContains(response, "Seller Premium — $25/mo")
         self.assertContains(response, "Monthly Highlight")
 
     def test_buyer_premium_shows_new_price(self):
@@ -263,7 +268,7 @@ class BillingPageCopyTests(TestCase):
         self.client.force_login(buyer_user)
         response = self.client.get(reverse('billing:billing_page'))
 
-        self.assertContains(response, "Buyer Premium — $250/mo")
+        self.assertContains(response, "Buyer Premium — $50/mo")
 
     def test_founder_premium_shows_pay_per_use_valuation_price(self):
         self.client.force_login(self.founder_user)

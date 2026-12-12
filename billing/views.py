@@ -9,13 +9,16 @@ from django.contrib.auth.decorators import login_required
 from django.http import HttpResponse, HttpResponseBadRequest
 from django.shortcuts import redirect, render
 from django.urls import reverse
+from django.views.decorators.csp import csp_override, csp_report_only_override
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_POST, require_safe
 
 from accounts import rate_limits
+from config.browser_policy import STRIPE_BILLING_PORTAL_ORIGIN, STRIPE_CHECKOUT_ORIGIN, with_form_action
 
 from notifications.models import Notification
 from .disclosures import plan_price_usd, renewal_terms
+from .membership_prices import MembershipPriceMismatch, verify_membership_price
 from .emails import send_subscription_cancelled_email, send_subscription_started_email
 from .models import Subscription, SubscriptionConsent
 
@@ -83,6 +86,14 @@ def pricing_page(request):
     })
 
 
+# Only the membership page may submit to flows that end on Stripe's Checkout or
+# customer-portal origin (see config.browser_policy); every other page keeps the
+# site-wide form-action 'self'.
+_STRIPE_FORM_ORIGINS = (STRIPE_CHECKOUT_ORIGIN, STRIPE_BILLING_PORTAL_ORIGIN)
+
+
+@csp_override(with_form_action(settings.SECURE_CSP, *_STRIPE_FORM_ORIGINS))
+@csp_report_only_override(with_form_action(settings.SECURE_CSP_REPORT_ONLY, *_STRIPE_FORM_ORIGINS))
 @login_required
 def billing_page(request):
     from .benefits import current_membership
@@ -153,6 +164,16 @@ def create_checkout_session(request):
         messages.error(request, "Please confirm you understand the subscription renews automatically.")
         return redirect('billing:billing_page')
 
+    # Charge only the price the page quoted: the configured Stripe price must be
+    # an active monthly USD price of exactly this plan's amount. Checked before
+    # the consent row, so a refused checkout leaves nothing behind.
+    try:
+        price_id = verify_membership_price(plan, price_id)
+    except (MembershipPriceMismatch, stripe.error.StripeError) as e:
+        logger.error("Membership checkout refused for %s: %s", plan, e)
+        messages.error(request, "Checkout for this plan isn't available right now. Nothing was charged. Please contact support.")
+        return redirect('billing:billing_page')
+
     terms = renewal_terms(plan)
     consent = SubscriptionConsent.objects.create(
         user=request.user, plan=plan, price_usd=plan_price_usd(plan),
@@ -166,6 +187,11 @@ def create_checkout_session(request):
             allow_promotion_codes=True,
             payment_method_types=['card'],
             line_items=[{'price': price_id, 'quantity': 1}],
+            # Charge the USD amount the page quotes. With Adaptive Pricing on,
+            # Checkout re-prices into the visitor's local currency (a Mexican IP
+            # saw MX$515.57 for the $25 plan), so the quoted $25 / $12.50 would
+            # not be what the customer is shown or charged.
+            adaptive_pricing={'enabled': False},
             customer_email=request.user.email or None,
             client_reference_id=str(request.user.id),
             # The authoritative jurisdiction for the consumer rules, recorded on

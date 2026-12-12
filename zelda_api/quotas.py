@@ -45,9 +45,10 @@ here is a single-shot, small-context Sonnet call (see intelligence_pipeline
 _call_claude_for_verification — max_tokens 1536-4000, insight-summary
 input, not full documents), so PREMIUM_CREDITS=100/month costs on the
 order of $7-20/month even at the worst-case per-credit price (a memo,
-with Celery's 3x task retry) — comfortably under even the cheapest
-subscription ($99/mo Founder/Seller), so the monthly number itself didn't
-need to shrink. WEEKLY_CREDIT_FRACTION exists for a different reason:
+with Celery's 3x task retry). That was comfortably under the old $99/mo
+Founder/Seller price; at the $25/mo launch price (and $12.50 in a promotional
+first month) the worst case can approach or exceed the subscription, so revisit
+PREMIUM_CREDITS if real usage trends toward the cap. WEEKLY_CREDIT_FRACTION exists for a different reason:
 spreading usage across the month rather than letting it burst entirely
 into one week, the same spirit as the weekly caps LLM providers put on
 their own consumer plans.
@@ -239,7 +240,7 @@ VALUATION_INVESTOR_BUYER_MONTHLY_LIMIT = 30
 # in heavier, multi-analyst usage across up to 100 seats.
 VALUATION_FIRM_MONTHLY_LIMIT = 250
 
-# Founder/Seller: valuation is never bundled into their $99/mo subscription
+# Founder/Seller: valuation is never bundled into their monthly subscription
 # — pay-per-use only, priced low enough that a merely-curious founder buys
 # one on impulse rather than deciding it's not worth the money.
 VALUATION_REPORT_PRICE_USD = 9.99
