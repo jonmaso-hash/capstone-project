@@ -122,9 +122,19 @@ if MODE == 'forward':
     ac.rollback(); ac.close()
 
     # 1. Forward with the planned 5 s lock timeout.
+    C.result('table is partitioned', True, 'relkind/partkey=' + str(C.q(
+        "select relkind, pg_get_partkeydef(oid) from pg_class where relname=%s", [C.TABLE])))
     lt = set_timeout()
-    dt = migrate_to(C.NAME)
-    C.result('forward 0096', lt == '5s', f'lock_timeout={lt} duration={dt:.3f}s')
+    try:
+        dt = migrate_to(C.NAME)
+        C.result('forward 0096', lt == '5s', f'lock_timeout={lt} duration={dt:.3f}s')
+    except Exception as e:  # noqa: BLE001
+        code, msg = C.pg_error(e)
+        detail = str(e.__cause__ or e).strip().replace(chr(10), ' ')
+        C.result('forward 0096', False, f'lock_timeout={lt}; {type(e.__cause__ or e).__name__} {code}: {detail}')
+        check_absent('failed forward leaves nothing recorded and no index')
+        open(os.environ.get('GITHUB_ENV', os.devnull), 'a').write('FORWARD_FAILED=1\n')
+        C.finish()
     check_applied('recorded + index valid after forward')
 
     # 2. Constraint behaviour.
@@ -208,6 +218,9 @@ if MODE == 'forward':
     privileges('app role privileges unchanged by 0096')
 
 elif MODE == 'reverse':
+    if os.environ.get('FORWARD_FAILED'):
+        check_absent('0096 never applied: nothing to reverse')
+        C.finish()
     check_applied('0096 still applied after old-code check')
     lt = set_timeout()
     dt = migrate_to(C.PREV)

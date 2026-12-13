@@ -27,8 +27,9 @@ tag = f'{MODE} code'
 
 knows = ('matchmaking', C.NAME) in MigrationLoader(connection, ignore_no_migrations=True).disk_migrations
 rec, present, idx = C.state()
-C.result(f'{tag}: setup', connection.settings_dict['USER'] == os.environ['APP_ROLE'] and rec == 1 and bool(idx and idx[0])
-         and knows == (MODE == 'new'),
+want = 0 if os.environ.get('FORWARD_FAILED') else 1   # 0096 cannot be applied on a partitioned table
+C.result(f'{tag}: setup', connection.settings_dict['USER'] == os.environ['APP_ROLE'] and rec == want
+         and bool(idx and idx[0]) == bool(want) and knows == (MODE == 'new'),
          f"connected as {connection.settings_dict['USER']}; 0096 recorded={rec}, index valid={idx[0] if idx else None}; "
          f"this code has 0096 on disk={knows}")
 
