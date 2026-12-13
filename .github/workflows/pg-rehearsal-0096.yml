@@ -10,7 +10,7 @@ name: PG rehearsal 0096
 
 env:
   PR_HEAD: 4f7ec489d655ab460dfa6f4d882da8dd221618ad
-  OLD_WEB: 2c02b66
+  OLD_WEB: 2c02b66cda11e9480d230a02f459cdca2e68d4f7
   SECRET_KEY: ci-only-placeholder-key-not-for-production-use
   DEBUG: "True"
   ALLOWED_HOSTS: localhost,127.0.0.1,testserver
@@ -44,7 +44,7 @@ jobs:
         with: {ref: "${{ env.PR_HEAD }}", path: new}
       - name: Current production web code
         uses: actions/checkout@v4
-        with: {ref: "${{ env.OLD_WEB }}", path: old, fetch-depth: 0}
+        with: {ref: "${{ env.OLD_WEB }}", path: old}
       - name: Show exact commits
         run: |
           echo "kit $(git -C kit rev-parse HEAD)"; echo "new $(git -C new rev-parse HEAD)"; echo "old $(git -C old rev-parse HEAD)"
