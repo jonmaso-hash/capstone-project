@@ -502,11 +502,27 @@ def get_acquisition_metrics():
     registrations_sorted = sorted(registrations_by_day.items())
 
     # Cold-traffic source, captured first-touch on PageEvent.utm_source.
-    referral_source_breakdown = list(
-        PageEvent.objects.exclude(utm_source='')
-        .values('utm_source')
-        .annotate(count=Count('session_key', distinct=True))
-        .order_by('-count')[:10]
+    # Visitors = distinct pre-signup sessions (the signup_completed row lives on
+    # the post-login session, so it would count the same visitor twice).
+    # Signups = distinct accounts whose signup_completed carries that source.
+    visitors_by_source = dict(
+        PageEvent.objects.exclude(utm_source='').exclude(event_type='signup_completed')
+        .values('utm_source').annotate(n=Count('session_key', distinct=True))
+        .values_list('utm_source', 'n')
+    )
+    signups_by_source = dict(
+        PageEvent.objects.filter(event_type='signup_completed').exclude(utm_source='')
+        .values('utm_source').annotate(n=Count('user', distinct=True))
+        .values_list('utm_source', 'n')
+    )
+    referral_source_breakdown = sorted(
+        ({'utm_source': s, 'count': visitors_by_source.get(s, 0), 'signups': signups_by_source.get(s, 0)}
+         for s in set(visitors_by_source) | set(signups_by_source)),
+        key=lambda row: (-row['signups'], -row['count'], row['utm_source']),
+    )[:10]
+    untagged_signups = (
+        PageEvent.objects.filter(event_type='signup_completed', utm_source='')
+        .values('user').distinct().count()
     )
 
     # Organic user-to-user referrals (Fundraising CRM / Deal Pulse invites).
@@ -525,6 +541,7 @@ def get_acquisition_metrics():
         'registration_counts': [c for _, c in registrations_sorted],
         'total_new_registrations_30d': sum(registrations_by_day.values()),
         'referral_source_breakdown': referral_source_breakdown,
+        'untagged_signups': untagged_signups,
         'organic_referral_breakdown': organic_referral_breakdown,
         'landing_views': landing,
         'signup_started': started,

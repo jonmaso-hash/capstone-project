@@ -235,18 +235,20 @@
                 <div class="col-md-6">
                     <div class="card shadow-sm border-0 p-4 h-100">
                         <h6 class="fw-bold text-uppercase small text-muted mb-3">Referral Source (cold traffic)</h6>
-                        <p class="text-muted small">Captured first-touch from <code>?utm_source=</code> or <code>?ref=</code> on a visitor's very first page view.</p>
+                        <p class="text-muted small">First-touch: the first valid <code>?utm_source=</code> (or <code>?ref=</code>) a visitor arrives with, kept through signup and login.</p>
                         {% if acquisition_metrics.referral_source_breakdown %}
-                        <ul class="list-unstyled mb-0">
-                            {% for row in acquisition_metrics.referral_source_breakdown %}
-                            <li class="d-flex justify-content-between border-bottom py-2">
-                                <span>{{ row.utm_source }}</span><strong>{{ row.count }}</strong>
-                            </li>
-                            {% endfor %}
-                        </ul>
+                        <table class="table table-sm mb-0">
+                            <thead><tr class="text-muted small text-uppercase"><th>Source</th><th class="text-end">Visitors</th><th class="text-end">Signups</th></tr></thead>
+                            <tbody>
+                                {% for row in acquisition_metrics.referral_source_breakdown %}
+                                <tr><td>{{ row.utm_source }}</td><td class="text-end">{{ row.count }}</td><td class="text-end fw-bold">{{ row.signups }}</td></tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
                         {% else %}
                         <p class="text-muted small mb-0">No tagged traffic yet.</p>
                         {% endif %}
+                        <p class="text-muted small mt-2 mb-0">Signups with no source: {{ acquisition_metrics.untagged_signups }}</p>
                     </div>
                 </div>
                 <div class="col-md-6">

@@ -2789,9 +2789,46 @@ class PageEvent(models.Model):
             models.Index(fields=['event_type', '-created_at']),
             models.Index(fields=['session_key']),
         ]
+        constraints = [
+            # An account is created once, so it completes signup once — whichever
+            # path created it (password form or a social provider's first login).
+            models.UniqueConstraint(
+                fields=['user'], condition=Q(event_type='signup_completed', user__isnull=False),
+                name='page_event_one_signup_completed_per_user',
+            ),
+        ]
 
     def __str__(self):
         return f"{self.get_event_type_display()} ({self.session_key[:8]})"
+
+
+# First-touch campaign source, kept in the session so it outlives the session-key
+# change at login (Django's login() cycles the key but keeps the data) and the
+# round trip to a social provider. Only the first VALID source is kept: a later
+# untagged visit, a callback or a second tagged link never replaces it.
+CAMPAIGN_SOURCE_SESSION_KEY = 'first_touch_source'
+_CAMPAIGN_SOURCE_RE = re.compile(r'[a-z0-9][a-z0-9_.\-]{0,99}')
+
+
+def campaign_source_from(request):
+    """The request's ?utm_source= (or legacy ?ref=), normalised, or '' if absent/invalid."""
+    raw = request.GET.get('utm_source') or request.GET.get('ref') or ''
+    source = raw.strip().lower()
+    return source if _CAMPAIGN_SOURCE_RE.fullmatch(source) else ''
+
+
+def remember_campaign_source(request):
+    """Store the first valid source on the session; return the stored source ('' if none)."""
+    session = getattr(request, 'session', None)
+    if session is None:
+        return ''
+    stored = session.get(CAMPAIGN_SOURCE_SESSION_KEY, '')
+    if stored:
+        return stored
+    source = campaign_source_from(request)
+    if source:
+        session[CAMPAIGN_SOURCE_SESSION_KEY] = source
+    return source
 
 
 def log_page_event(request, event_type, role='', user=None):
@@ -2801,18 +2838,37 @@ def log_page_event(request, event_type, role='', user=None):
     contract. Dedupes per session+event_type+day so a page refresh doesn't
     spam rows.
 
-    utm_source is captured for first-touch attribution only: read from
-    ?utm_source= or ?ref= and stored only if this session has no PageEvent
-    at all yet, so a later visit (with or without the param) never
-    overwrites how the visitor actually first arrived.
+    Attribution is first-touch: the first valid ?utm_source= (or ?ref=) is
+    remembered on the session (remember_campaign_source) and written on the
+    first row of this session that can carry it, so a later visit — with or
+    without the param — never overwrites how the visitor actually arrived.
+
+    signup_completed is different: it is keyed to the new account, not the
+    day. It is written once per user (see the constraint on PageEvent) and
+    always carries the remembered source, because login has already given
+    the visitor a new session key by the time the account exists.
     """
     from ops.impersonation import is_impersonating
     if is_impersonating():  # staff viewing as this user aren't the user
         return
     try:
+        source = remember_campaign_source(request)
         if not request.session.session_key:
             request.session.create()
         session_key = request.session.session_key
+
+        if event_type == 'signup_completed':
+            if user is None or PageEvent.objects.filter(user=user, event_type=event_type).exists():
+                return
+            from django.db import IntegrityError, transaction
+            try:
+                with transaction.atomic():
+                    PageEvent.objects.create(
+                        session_key=session_key, event_type=event_type, role=role, user=user, utm_source=source,
+                    )
+            except IntegrityError:
+                pass  # a concurrent request already recorded this account's signup
+            return
 
         today_start = timezone.now().replace(hour=0, minute=0, second=0, microsecond=0)
         already_logged = PageEvent.objects.filter(
@@ -2820,8 +2876,8 @@ def log_page_event(request, event_type, role='', user=None):
         ).exists()
         if not already_logged:
             utm_source = ''
-            if not PageEvent.objects.filter(session_key=session_key).exists():
-                utm_source = (request.GET.get('utm_source') or request.GET.get('ref') or '')[:100]
+            if source and not PageEvent.objects.filter(session_key=session_key).exclude(utm_source='').exists():
+                utm_source = source
             PageEvent.objects.create(
                 session_key=session_key, event_type=event_type, role=role, user=user, utm_source=utm_source,
             )
