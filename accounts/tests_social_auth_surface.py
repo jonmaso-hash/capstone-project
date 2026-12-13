@@ -1,30 +1,78 @@
+import copy
+from urllib.parse import parse_qs, urlsplit
+
 from allauth.socialaccount import app_settings
-from django.test import Client, TestCase
+from django.conf import settings
+from django.test import Client, TestCase, override_settings
 from django.urls import reverse
 
 
 class SocialAuthSurfaceTests(TestCase):
+    """Login and signup offer password, Google and LinkedIn sign-in.
+
+    Facebook sign-in is hidden for launch: its production app id is not
+    configured, so the button led to Facebook's "Invalid App ID" page. Only the
+    buttons are gone; the allauth route and callback stay registered.
+    """
     PROVIDER_PATHS = (
         '/accounts/google/login/',
-        '/accounts/facebook/login/',
         '/accounts/oidc/linkedin/login/',
     )
+    HIDDEN_PATH = '/accounts/facebook/login/'
 
-    def test_login_page_exposes_all_social_sign_in_providers(self):
+    def assert_social_options(self, body):
+        for path in self.PROVIDER_PATHS:
+            with self.subTest(path=path):
+                self.assertIn(f'href="{path}', body)
+        self.assertNotIn(self.HIDDEN_PATH, body)
+        self.assertNotIn('Continue with Facebook', body)
+        self.assertNotIn('bi-facebook', body)
+
+    def test_login_page_offers_password_google_and_linkedin_but_not_facebook(self):
         response = self.client.get(reverse('accounts:login'))
         self.assertEqual(response.status_code, 200)
         body = response.content.decode()
-        for path in self.PROVIDER_PATHS:
-            with self.subTest(path=path):
-                self.assertIn(f'href="{path}', body)
+        self.assertIn('name="username"', body)
+        self.assertIn('name="password"', body)
+        self.assert_social_options(body)
 
-    def test_signup_page_exposes_all_social_sign_in_providers(self):
+    def test_signup_page_offers_password_google_and_linkedin_but_not_facebook(self):
         response = self.client.get(reverse('accounts:signup'))
         self.assertEqual(response.status_code, 200)
         body = response.content.decode()
-        for path in self.PROVIDER_PATHS:
-            with self.subTest(path=path):
-                self.assertIn(f'href="{path}', body)
+        self.assertIn('name="password1"', body)
+        self.assertIn('name="password2"', body)
+        self.assert_social_options(body)
+
+    def test_facebook_route_and_callback_stay_registered(self):
+        self.assertEqual(reverse('facebook_login'), self.HIDDEN_PATH)
+        self.assertEqual(reverse('facebook_callback'), '/accounts/facebook/login/callback/')
+
+
+@override_settings(ALLOWED_HOSTS=['interlinkfoundry.com', 'testserver'])
+class GoogleProductionCallbackTests(TestCase):
+    """Google sign-in starts with the production callback (test client id; Google is never contacted)."""
+    HOST = 'interlinkfoundry.com'
+    LOGIN = '/accounts/google/login/'
+
+    def test_post_redirects_to_google_with_the_production_callback(self):
+        providers = copy.deepcopy(settings.SOCIALACCOUNT_PROVIDERS)
+        providers['google']['APP'] = {**providers['google']['APP'], 'client_id': 'test-google-client-id', 'secret': 'test'}
+        client = Client(enforce_csrf_checks=True)
+        with override_settings(SOCIALACCOUNT_PROVIDERS=providers):
+            page = client.get(self.LOGIN, HTTP_HOST=self.HOST, secure=True)
+            self.assertEqual(page.status_code, 200)
+            response = client.post(self.LOGIN, {'csrfmiddlewaretoken': str(page.context['csrf_token'])},
+                                   HTTP_HOST=self.HOST, HTTP_REFERER=f'https://{self.HOST}{self.LOGIN}', secure=True)
+        self.assertEqual(response.status_code, 302)
+        target = urlsplit(response['Location'])
+        query = parse_qs(target.query)
+        self.assertEqual(f'{target.scheme}://{target.netloc}{target.path}', 'https://accounts.google.com/o/oauth2/v2/auth')
+        self.assertEqual(query['client_id'], ['test-google-client-id'])
+        self.assertEqual(query['redirect_uri'], [f'https://{self.HOST}/accounts/google/login/callback/'])
+        self.assertEqual(query['response_type'], ['code'])
+        self.assertEqual(sorted(query['scope'][0].split()), ['email', 'profile'])
+        self.assertTrue(query['state'][0])
 
 
 def _directives(header):
