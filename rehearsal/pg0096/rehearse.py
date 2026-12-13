@@ -78,6 +78,9 @@ if MODE == 'forward':
     ex = MigrationExecutor(connection)
     targets = [n for n in ex.loader.graph.leaf_nodes() if n[0] != 'matchmaking'] + [('matchmaking', C.PREV)]
     ex.migrate(targets)
+    # What `manage.py migrate` does afterwards: content types, permissions, the default Site row.
+    from django.core.management.sql import emit_post_migrate_signal
+    emit_post_migrate_signal(verbosity=0, interactive=False, db='default')
     ex = MigrationExecutor(connection)
     plan = [(m.app_label, m.name) for m, _ in ex.migration_plan(ex.loader.graph.leaf_nodes())]
     C.result('baseline at 0095', plan == [('matchmaking', C.NAME)], f'pending plan={plan}')
