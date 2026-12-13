@@ -82,8 +82,10 @@ class LastUsedBadgeTests(TestCase):
         self.assertIn('name="username"', html)
         self.assertIn('name="password"', html)
         self.assertIn('>Log in', html)
-        for path in ('/accounts/google/login/', '/accounts/facebook/login/', '/accounts/oidc/linkedin/login/'):
+        for path in ('/accounts/google/login/', '/accounts/oidc/linkedin/login/'):
             self.assertIn(f'href="{path}', html)
+        # Facebook sign-in is hidden for launch (accounts/tests_social_auth_surface.py).
+        self.assertNotIn('/accounts/facebook/login/', html)
 
     # -- no cookie -----------------------------------------------------------
 
@@ -172,15 +174,24 @@ class LastUsedBadgeTests(TestCase):
 
     def test_each_available_method_is_badged_beside_its_own_option(self):
         for method in last_signin.METHODS:
+            if method == 'facebook':
+                continue  # no button to badge while Facebook sign-in is hidden
             with self.subTest(method=method):
                 self.client.cookies[COOKIE] = method
                 page = self.client.get(self.login)
                 self.assertEqual(badges(page), [method])
                 self.assert_every_option(page)
 
+    def test_a_facebook_cookie_shows_no_badge_while_facebook_is_hidden(self):
+        self.client.cookies[COOKIE] = 'facebook'
+        page = self.client.get(self.login)
+        self.assertEqual(badges(page), [])
+        self.assertNotIn('Last used', page.content.decode())
+        self.assert_every_option(page)
+
     def test_an_unavailable_provider_gets_no_badge_but_keeps_its_button(self):
-        with override_settings(SOCIALACCOUNT_PROVIDERS=_without(_all_providers_configured(), 'facebook')):
-            self.client.cookies[COOKIE] = 'facebook'
+        with override_settings(SOCIALACCOUNT_PROVIDERS=_without(_all_providers_configured(), 'google')):
+            self.client.cookies[COOKIE] = 'google'
             page = self.client.get(self.login)
         self.assertEqual(badges(page), [])
         self.assert_every_option(page)
