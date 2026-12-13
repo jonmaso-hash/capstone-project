@@ -29,7 +29,7 @@ from matchmaking.services.ai_engine import calculate_zelda_advantage
 from matchmaking.utils import clean_financial_input
 from matchmaking.models import (
     Application, InvestorApplication, SellerApplication, BuyerApplication, Connection, Follow,
-    log_page_event, BusinessEmailVerification, CompanyRepresentationAttestation,
+    log_page_event, record_signup_completed, BusinessEmailVerification, CompanyRepresentationAttestation,
     business_email_verified, company_matches_email_domain, current_company_representation,
     _resolve_company_name, ProfileVideo,
 )
@@ -135,7 +135,7 @@ def signup_view(request):
             Notification.objects.create(
                 recipient=user, notification_type='SYSTEM', message=PLATFORM_DISCLAIMER_MESSAGE,
             )
-            log_page_event(request, 'signup_completed', role=role, user=user)
+            record_signup_completed(request, user, role=role)
             from matchmaking.product_analytics import track
             track('signup_completed', user.pk, f'user:{user.pk}', occurred_at=user.date_joined,
                   role=role, method='password')
