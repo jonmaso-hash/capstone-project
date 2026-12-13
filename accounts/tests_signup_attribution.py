@@ -10,12 +10,13 @@ from urllib.parse import parse_qs, urlparse
 
 from allauth.socialaccount.adapter import DefaultSocialAccountAdapter
 from django.contrib.auth import get_user_model
-from django.db import IntegrityError, transaction
-from django.test import TestCase, override_settings
+from django.contrib.sessions.backends.db import SessionStore
+from django.db import connection
+from django.test import RequestFactory, TestCase, TransactionTestCase, override_settings, skipUnlessDBFeature
 from django.urls import reverse
 
 from matchmaking.growth_metrics import get_acquisition_metrics
-from matchmaking.models import CAMPAIGN_SOURCE_SESSION_KEY, PageEvent
+from matchmaking.models import CAMPAIGN_SOURCE_SESSION_KEY, PageEvent, log_page_event, record_signup_completed
 
 User = get_user_model()
 PASSWORD = 'Attr-Test-Only-7c2e!'
@@ -161,14 +162,20 @@ class PasswordSignupAttributionTests(TestCase):
 
     def test_exactly_one_signup_completed_per_account(self):
         user, _ = self.password_signup('attr_once', '/?utm_source=investor_video')
-        from matchmaking.models import log_page_event
-        from django.test import RequestFactory
-        request = RequestFactory().get('/')
-        request.session = self.client.session
-        log_page_event(request, 'signup_completed', user=user)          # a second attempt is ignored
-        self.assertEqual(signups().filter(user=user).count(), 1)
-        with self.assertRaises(IntegrityError), transaction.atomic():   # and the database refuses one too
-            PageEvent.objects.create(session_key='x' * 32, event_type='signup_completed', user=user)
+        for writer in (lambda r: record_signup_completed(r, user),
+                       lambda r: log_page_event(r, 'signup_completed', user=user)):   # delegates to the same writer
+            request = RequestFactory().get('/?utm_source=paid_ads')
+            request.session = SessionStore()                    # another session, another source
+            self.assertFalse(writer(request))
+        self.assertEqual(list(signups().filter(user=user).values_list('utm_source', flat=True)), ['investor_video'])
+
+    def test_writer_never_raises_into_the_view(self):
+        request = RequestFactory().get('/'); request.session = SessionStore()
+        self.assertFalse(record_signup_completed(request, None))
+        self.assertFalse(record_signup_completed(request, User(username='unsaved')))
+        with mock.patch.object(PageEvent.objects, 'create', side_effect=RuntimeError('db down')):
+            self.assertFalse(record_signup_completed(request, User.objects.create_user('attr_err', password=PASSWORD)))
+        self.assertEqual(signups().count(), 0)
 
 
 @override_settings(SOCIALACCOUNT_PROVIDERS=TEST_PROVIDERS)
@@ -273,3 +280,43 @@ class GrowthReportSignupsBySourceTests(TestCase):
         html = self.client.get(reverse('matchmaking:platform_metrics')).content.decode()
         self.assertIn('No tagged traffic yet.', html)
         self.assertIn('Signups with no source: 1', html)
+
+
+@skipUnlessDBFeature('has_select_for_update')      # PostgreSQL; SQLite has no row locks to exercise
+class ConcurrentSignupWriterTests(TransactionTestCase):
+    """Two attempts at once for the same account: the row lock lets exactly one write."""
+
+    def race(self, user, sources):
+        import threading
+        import time
+        from django.db import connections
+        original = PageEvent.objects.create
+        barrier, results = threading.Barrier(len(sources)), []
+
+        def slow_create(**kw):                    # widen the check-then-create window
+            time.sleep(0.5)
+            return original(**kw)
+
+        def attempt(source):
+            try:
+                request = RequestFactory().get(f'/?utm_source={source}')
+                request.session = SessionStore()
+                barrier.wait()
+                t = time.monotonic()
+                results.append((record_signup_completed(request, user), time.monotonic() - t))
+            finally:
+                connections.close_all()
+
+        with mock.patch.object(PageEvent.objects, 'create', side_effect=slow_create):
+            threads = [threading.Thread(target=attempt, args=(s,)) for s in sources]
+            [t.start() for t in threads]; [t.join(30) for t in threads]
+        return sorted(results)
+
+    def test_two_concurrent_attempts_store_exactly_one_event(self):
+        for n in range(3):
+            user = User.objects.create_user(f'attr_race_{n}', password=PASSWORD)
+            results = self.race(user, ['paid_ads', 'paid_ads'])
+            self.assertEqual([wrote for wrote, _ in results], [False, True])
+            self.assertEqual(list(signups().filter(user=user).values_list('utm_source', flat=True)), ['paid_ads'])
+            self.assertGreater(results[0][1], 0.4, 'the losing attempt should have waited on the row lock')
+        self.assertEqual(connection.vendor, 'postgresql')

@@ -2789,14 +2789,6 @@ class PageEvent(models.Model):
             models.Index(fields=['event_type', '-created_at']),
             models.Index(fields=['session_key']),
         ]
-        constraints = [
-            # An account is created once, so it completes signup once — whichever
-            # path created it (password form or a social provider's first login).
-            models.UniqueConstraint(
-                fields=['user'], condition=Q(event_type='signup_completed', user__isnull=False),
-                name='page_event_one_signup_completed_per_user',
-            ),
-        ]
 
     def __str__(self):
         return f"{self.get_event_type_display()} ({self.session_key[:8]})"
@@ -2844,10 +2836,12 @@ def log_page_event(request, event_type, role='', user=None):
     without the param — never overwrites how the visitor actually arrived.
 
     signup_completed is different: it is keyed to the new account, not the
-    day. It is written once per user (see the constraint on PageEvent) and
-    always carries the remembered source, because login has already given
-    the visitor a new session key by the time the account exists.
+    day, and always goes through record_signup_completed (one row per user,
+    carrying the remembered source).
     """
+    if event_type == 'signup_completed':
+        record_signup_completed(request, user, role=role)
+        return
     from ops.impersonation import is_impersonating
     if is_impersonating():  # staff viewing as this user aren't the user
         return
@@ -2856,19 +2850,6 @@ def log_page_event(request, event_type, role='', user=None):
         if not request.session.session_key:
             request.session.create()
         session_key = request.session.session_key
-
-        if event_type == 'signup_completed':
-            if user is None or PageEvent.objects.filter(user=user, event_type=event_type).exists():
-                return
-            from django.db import IntegrityError, transaction
-            try:
-                with transaction.atomic():
-                    PageEvent.objects.create(
-                        session_key=session_key, event_type=event_type, role=role, user=user, utm_source=source,
-                    )
-            except IntegrityError:
-                pass  # a concurrent request already recorded this account's signup
-            return
 
         today_start = timezone.now().replace(hour=0, minute=0, second=0, microsecond=0)
         already_logged = PageEvent.objects.filter(
@@ -2884,6 +2865,46 @@ def log_page_event(request, event_type, role='', user=None):
     except Exception as e:
         import logging
         logging.getLogger(__name__).warning(f"Failed to log page event: {str(e)}")
+
+
+def record_signup_completed(request, user, role=''):
+    """The one writer of signup_completed: at most one row per account, carrying the first-touch source.
+
+    Used by the password signup view and by allauth's user_signed_up signal (social signups);
+    log_page_event delegates here too. PageEvent is range-partitioned on created_at in
+    PostgreSQL (migration 0050), which rules out a unique index on user alone, so the rule is
+    kept by serialising on the account: a short transaction locks the user's auth row
+    (SELECT ... FOR UPDATE, which needs only the app role's existing UPDATE privilege on
+    auth_user), then checks for and creates the event. A concurrent attempt for the same
+    account waits on that lock and then finds the row. Fire-and-forget: returns True if it
+    wrote the row, False otherwise, and never raises into the calling view.
+    """
+    from ops.impersonation import is_impersonating
+    if user is None or getattr(user, 'pk', None) is None or is_impersonating():
+        return False
+    try:
+        source = remember_campaign_source(request)
+        if not request.session.session_key:
+            request.session.create()
+        session_key = request.session.session_key
+        from django.contrib.auth import get_user_model
+        from django.db import transaction
+        with transaction.atomic():
+            # Lock the account row only (no joins), so FOR UPDATE never touches a nullable relation.
+            locked = get_user_model().objects.select_for_update().filter(pk=user.pk).values_list('pk', flat=True)
+            if not list(locked):
+                return False
+            if PageEvent.objects.filter(user_id=user.pk, event_type='signup_completed').exists():
+                return False
+            PageEvent.objects.create(
+                session_key=session_key, event_type='signup_completed', role=role, user_id=user.pk,
+                utm_source=source,
+            )
+        return True
+    except Exception as e:
+        import logging
+        logging.getLogger(__name__).warning(f"Failed to record signup_completed: {str(e)}")
+        return False
 
 
 class SearchEvent(models.Model):
