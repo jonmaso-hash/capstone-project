@@ -80,8 +80,9 @@ jobs:
             matchmaking.tests.LogPageEventTests matchmaking.tests.FunnelAnalyticsTests matchmaking.tests.UtmSourceCaptureTests \
             matchmaking.tests.DashboardViewTrackingTests matchmaking.tests.GrowthMetricsTests 2>&1 | tee ../tests.log && rc=0 || rc=$?
           # Annotations are capped per step: name the concurrency test, every non-ok test, and the totals.
-          grep -E "^test_two_concurrent.* \.\.\. " ../tests.log | sed 's/ (.*) / /' | while read l; do echo "::notice title=PG race test::$l"; done
-          grep -E " \.\.\. (FAIL|ERROR|skipped)" ../tests.log | sed 's/ (.*) / /' | while read l; do echo "::warning title=PG test not ok::$l"; done
-          echo "::notice title=PG tests per class::$(grep -E ' \.\.\. ok$' ../tests.log | sed -E 's/.*\.([A-Za-z]+)\.test_[a-z0-9_]+\).*/\1/' | sort | uniq -c | tr -s ' ' | tr '\n' ';')"
-          echo "::notice title=PG tests summary::$(grep -E '^(Ran|OK|FAILED)' ../tests.log | tr '\n' ' ')"
+          # grep exits 1 when nothing matches; under bash -e + pipefail that must not fail the step.
+          { grep -E "^test_two_concurrent.* \.\.\. " ../tests.log || true; } | sed 's/ (.*) / /' | while read l; do echo "::notice title=PG race test::$l"; done
+          { grep -E " \.\.\. (FAIL|ERROR|skipped)" ../tests.log || true; } | sed 's/ (.*) / /' | while read l; do echo "::warning title=PG test not ok::$l"; done
+          echo "::notice title=PG tests per class::$({ grep -E ' \.\.\. ok$' ../tests.log || true; } | sed -E 's/.*\.([A-Za-z]+)\.test_[a-z0-9_]+\).*/\1/' | sort | uniq -c | tr -s ' ' | tr '\n' ';')"
+          echo "::notice title=PG tests summary::$({ grep -E '^(Ran|OK|FAILED)' ../tests.log || true; } | tr '\n' ' ')"
           exit $rc
