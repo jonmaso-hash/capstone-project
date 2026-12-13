@@ -1,4 +1,4 @@
-name: PG rehearsal 0096
+name: PG rehearsal PR 325
 
 # Disposable PostgreSQL 18 rehearsal of matchmaking migration 0096 (PR #325).
 # Runs only on pushes to this rehearsal branch. GitHub-hosted runner + service
@@ -9,7 +9,7 @@ name: PG rehearsal 0096
     branches: ["rehearsal/pg-0096-*"]
 
 env:
-  PR_HEAD: 4f7ec489d655ab460dfa6f4d882da8dd221618ad
+  PR_HEAD: d496239291e4b7520c4a63e8b9e037ce1c25279f
   OLD_WEB: 2c02b66cda11e9480d230a02f459cdca2e68d4f7
   SECRET_KEY: ci-only-placeholder-key-not-for-production-use
   DEBUG: "True"
@@ -58,16 +58,30 @@ jobs:
         run: |
           PW=$(openssl rand -hex 16); echo "::add-mask::$PW"
           echo "APP_PW=$PW" >> "$GITHUB_ENV"; echo "APP_ROLE=rehearsal_app" >> "$GITHUB_ENV"
-      - name: "1-2. Owner: baseline 0095, seed, 0096 forward, constraint, failure paths"
+      - name: "1. Owner: full migrate, nothing pending, app role, synthetic seed"
         env: {DATABASE_URL: "postgres://postgres:rehearsal-owner-disposable@localhost:5432/rehearsal"}
-        run: python kit/rehearsal/pg0096/rehearse.py "$GITHUB_WORKSPACE/new" forward
-      - name: "3a. App role: 2c02b66 web code with 0096 applied"
+        run: python kit/rehearsal/pg0096/rehearse.py "$GITHUB_WORKSPACE/new"
+      - name: "2. App role: two concurrent signup attempts per account (+ no-lock control)"
         if: always()
-        run: DATABASE_URL="postgres://$APP_ROLE:$APP_PW@localhost:5432/rehearsal" python kit/rehearsal/pg0096/app_smoke.py "$GITHUB_WORKSPACE/old" old
-      - name: "3b. App role: PR-head web code with 0096 applied"
+        run: DATABASE_URL="postgres://$APP_ROLE:$APP_PW@localhost:5432/rehearsal" python kit/rehearsal/pg0096/race.py "$GITHUB_WORKSPACE/new"
+      - name: "3a. App role: PR-head web code (password signup, attribution, duplicate)"
         if: always()
         run: DATABASE_URL="postgres://$APP_ROLE:$APP_PW@localhost:5432/rehearsal" python kit/rehearsal/pg0096/app_smoke.py "$GITHUB_WORKSPACE/new" new
-      - name: "3c. Owner: reverse to 0095, then reapply 0096"
+      - name: "3b. App role: 2c02b66 web code (rollback image) on the same database"
+        if: always()
+        run: DATABASE_URL="postgres://$APP_ROLE:$APP_PW@localhost:5432/rehearsal" python kit/rehearsal/pg0096/app_smoke.py "$GITHUB_WORKSPACE/old" old
+      - name: "4. Django tests on PostgreSQL 18 (attribution, simulated social, returning sign-in, growth report, race)"
         if: always()
         env: {DATABASE_URL: "postgres://postgres:rehearsal-owner-disposable@localhost:5432/rehearsal"}
-        run: python kit/rehearsal/pg0096/rehearse.py "$GITHUB_WORKSPACE/new" reverse
+        working-directory: new
+        run: |
+          set -o pipefail
+          python manage.py test --noinput --verbosity=2 accounts.tests_signup_attribution \
+            matchmaking.tests.LogPageEventTests matchmaking.tests.FunnelAnalyticsTests matchmaking.tests.UtmSourceCaptureTests \
+            matchmaking.tests.DashboardViewTrackingTests matchmaking.tests.GrowthMetricsTests 2>&1 | tee ../tests.log && rc=0 || rc=$?
+          # Annotations are capped per step: name the concurrency test, every non-ok test, and the totals.
+          grep -E "^test_two_concurrent.* \.\.\. " ../tests.log | sed 's/ (.*) / /' | while read l; do echo "::notice title=PG race test::$l"; done
+          grep -E " \.\.\. (FAIL|ERROR|skipped)" ../tests.log | sed 's/ (.*) / /' | while read l; do echo "::warning title=PG test not ok::$l"; done
+          echo "::notice title=PG tests per class::$(grep -E ' \.\.\. ok$' ../tests.log | sed -E 's/.*\.([A-Za-z]+)\.test_[a-z0-9_]+\).*/\1/' | sort | uniq -c | tr -s ' ' | tr '\n' ';')"
+          echo "::notice title=PG tests summary::$(grep -E '^(Ran|OK|FAILED)' ../tests.log | tr '\n' ' ')"
+          exit $rc

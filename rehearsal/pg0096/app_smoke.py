@@ -27,9 +27,8 @@ tag = f'{MODE} code'
 
 knows = ('matchmaking', C.NAME) in MigrationLoader(connection, ignore_no_migrations=True).disk_migrations
 rec, present, idx = C.state()
-want = 0 if os.environ.get('FORWARD_FAILED') else 1   # 0096 cannot be applied on a partitioned table
-C.result(f'{tag}: setup', connection.settings_dict['USER'] == os.environ['APP_ROLE'] and rec == want
-         and bool(idx and idx[0]) == bool(want) and knows == (MODE == 'new'),
+C.result(f'{tag}: setup', connection.settings_dict['USER'] == os.environ['APP_ROLE'] and rec == 0 and present == 0
+         and not knows,
          f"connected as {connection.settings_dict['USER']}; 0096 recorded={rec}, index valid={idx[0] if idx else None}; "
          f"this code has 0096 on disk={knows}")
 
@@ -73,7 +72,9 @@ except Exception as e:  # noqa: BLE001
     raised = repr(e)
 after = PageEvent.objects.filter(user=user, event_type='signup_completed').count()
 usable = User.objects.filter(pk=user.pk).exists()
-C.result(f'{tag}: forced duplicate signup_completed', raised is None and after == 1 and usable,
+# New code: the shared writer refuses it (1 row). Old code has no guard (2 rows) but never does this unprompted;
+# what matters for a rollback is that it does not raise or break the connection.
+C.result(f'{tag}: forced duplicate signup_completed', raised is None and usable and (after == 1 or MODE == 'old'),
          f'raised={raised}; rows still {after}; next query ok={usable}; logger warnings='
          f'{[m[:90] for m in records] or "none"}')
 
