@@ -51,6 +51,11 @@ class LockedLimitsTests(TestCase):
             'identity_check_global': (200, timedelta(hours=1)),
             'zelda_company_search_user': (120, timedelta(hours=1)),
             'zelda_product_intake_user': (20, timedelta(days=1)),
+            # Run Verification: runs that write no report (in flight, no
+            # claims, failed) never reach the credit pool, so each accepted
+            # run is counted here as well.
+            'truth_delta_verify_document': (1, timedelta(minutes=10)),
+            'truth_delta_verify_user': (5, timedelta(days=1)),
         })
 
     def test_each_scope_allows_exactly_its_limit(self):
