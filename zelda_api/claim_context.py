@@ -120,7 +120,18 @@ def claim_narrator(sentence, names=()):
     return ''
 
 
-_ANY_DATE = re.compile(rf'(?i:{_MONTH})[\s\-\'.]*(?:\d{{4}}|\d{{2}})\b|\b(?:FY\s?)?(?:19|20)\d{{2}}\b')
+# "August 31, 2026" is one date: read as "August 31" plus "2026" it became two unrelated
+# dates and the memo wrote "August 31 and 2026 appearing ... as contextual dates" (QA 8728873d).
+_ANY_DATE = re.compile(rf'(?i:{_MONTH})\s+\d{{1,2}},?\s+(?:19|20)\d{{2}}\b|'
+                       rf'(?i:{_MONTH})[\s\-\'.]*(?:\d{{4}}|\d{{2}})\b|\b(?:FY\s?)?(?:19|20)\d{{2}}\b')
+# The date a figure's own sentence gives it: "MRR: $95,000 as of August 31, 2026".
+_STATED_DATE = re.compile(rf'\bas\s+(?:of|at)\s+((?i:{_MONTH})\s+(?:\d{{1,2}},?\s+)?(?:19|20)\d{{2}})\b', re.I)
+
+
+def stated_date(sentence):
+    """The "as of <date>" the sentence gives its own figure, or ''."""
+    m = _STATED_DATE.search(_norm(sentence or ''))
+    return m.group(1) if m else ''
 
 
 def unbound_dates(sentence, period_phrase=''):

@@ -73,6 +73,7 @@ from dataclasses import dataclass
 from typing import FrozenSet, Optional, Tuple
 
 from .claim_context import _ANY_DATE, _REF, _asks, _sentences, claim_narrator
+from .deck_lines import USE_OF_FUNDS
 
 # A raise taken as given: "this raise", "the stated raise", "its current round".
 _PREMISE = re.compile(
@@ -110,7 +111,10 @@ _SELF_REPORTED = re.compile(r'\bself[-\s]reported\b', re.I)
 # Reported funding treated as money still in hand (memo 95: "...the $23.1M funding figure [S3]
 # against remaining runway"). Runway needs a dated cash balance and a burn basis.
 _CASH_PREMISE = re.compile(r"\b(?P<now>current|present|today's)\s+(?:(?:remaining|existing|available)\s+)?"
-                           r"(?P<c>runway|cash)\b(?!(?:\s+on\s+hand)?\s*\(which\s+needs)|"
+                           r"(?P<c>runway|cash)\b(?!(?:\s+on\s+hand)?\s*\(which\s+needs)"
+                           # the noun's own "on hand" goes with it, so the note does not leave "... on hand"
+                           # behind (fixture order d53507d0)
+                           r"(?:\s+(?:on\s+hand|balance|position)\b)?|"
                            r'\b(?:remaining|existing|available)\s+(?P<a>runway|cash)\b|'
                            r'\b(?P<b>runway|cash)\s+(?:remaining|left)\b', re.I)
 # Current wording elsewhere in the premise's clause: "... against remaining runway today".
@@ -316,10 +320,15 @@ def funding_facts(items, company=''):
                 amount = re.search(r':\s*([\d,]*\.?\d+)', item.statement or '')
                 supported = supported or bool(amount and float(amount.group(1).replace(',', '') or 0) > 0)
             continue
-        if not getattr(item, 'narrator', '') and current_raise(item.statement, company):
+        raise_now = not getattr(item, 'narrator', '') and current_raise(item.statement, company)
+        if raise_now:
             supported = True
         pattern = figure_pattern(item.statement)
-        is_funding = item.category in ('funding_raised', 'Funding')
+        # The raise in progress and what it is for are not capital already raised: a runway question
+        # about them is not "historical funding" (Interlink, QA document 17 wrote "since the stated
+        # raise is historical funding" about "Raising $100,000 ...").
+        is_funding = (item.category in ('funding_raised', 'Funding')
+                      and not raise_now and not USE_OF_FUNDS.search(item.statement or ''))
         if is_funding:
             funding_refs.add(item.ref)
         if is_funding and pattern:
@@ -678,6 +687,14 @@ def _no_cash_premise(sentence, facts, changes):
     lead = _LEAD_NOW.match(sentence)
 
     def basis(match):
+        # A stated absence assumes no cash: "The deck discloses no current cash on hand balance"
+        # read as a premise and gained a note mid-phrase (QA order 49050205).
+        if re.search(r'\b(?:no|neither|nor|without)\b(?:\s+[\w-]+){0,3}\s*$',
+                      sentence[_clause_start(sentence, match.start()):match.start()], re.I):
+            return match.group(0)
+        # A scenario's "Missing:" line already lists it as absent (fixture order d53507d0).
+        if re.match(r'\s*Missing\s*:', sentence):
+            return match.group(0)
         clause = sentence[_clause_start(sentence, match.start()):_clause_end(sentence, match.end())]
         word = (match.group('a') or match.group('b') or match.group('c')).lower()
         note = cash_basis_note(word, facts, current=bool(match.group('now') or _NOW.search(clause) or lead))
@@ -1118,15 +1135,49 @@ def _funding_not_runway(sentence, facts, changes):
     if not (_cited(sentence) & facts.funding_refs or any(p.search(sentence) for p in facts.funding_figures)):
         return sentence
 
-    def rewrite(match):
+    out, pos = [], 0
+    for match in _FUNDING_DENOMINATOR.finditer(sentence):
+        if match.start() < pos:
+            continue
         phrase = match.group('phrase').strip()
         if not (any(p.search(phrase) for p in facts.funding_figures) or _DENOMINATOR_WORDS.search(phrase)):
-            return match.group(0)
+            continue
         changes.append('funding_not_runway')
-        return (f"{match.group('verb')}{match.group('mid')} — from the dated cash and burn alone, since "
-                f"{phrase} {NOT_CASH}")
+        head = f"{match.group('verb')}{match.group('mid')}"
+        # The clause can go on past the denominator's citations. Spliced in
+        # mid-clause, the note read "the implied runway — from the dated cash and
+        # burn alone, since the stated pre-seed funding is historical funding,
+        # not cash on hand [S8] and revenue figures cannot be calculated, and
+        # ..." (QA order 76e92d96). The rest of the clause is read first.
+        refs = _trailing_refs(sentence, match.end())
+        after = match.end() + len(refs)
+        boundary = _CLAUSE_BOUNDARY.search(sentence, after)
+        stop = boundary.start() if boundary else len(sentence)
+        tail = sentence[after:stop]
+        refs = refs.strip()
+        cited = f" {refs}" if refs else ''
+        negated = _CANNOT_BE.search(tail)
+        if not tail.strip():
+            note = f"{head} — from the dated cash and burn alone, since {phrase} {NOT_CASH}{cited}"
+        elif negated:
+            # "runway from <funding> [S8] and revenue figures cannot be calculated":
+            # the sentence already says it cannot be done; say from what, and why.
+            note = f"{head} {negated.group(0).strip()} from {phrase}{cited}, which {NOT_CASH}"
+        else:
+            # A runway asserted on funding: the assertion is not supported and is dropped.
+            note = f"{head} — from the dated cash and burn alone, since {phrase} {NOT_CASH}{cited}"
+        out.append(sentence[pos:match.start()] + note)
+        pos = stop
+    if not out:
+        return sentence
+    return ''.join(out) + sentence[pos:]
 
-    return _FUNDING_DENOMINATOR.sub(rewrite, sentence)
+
+# Where a clause of a memo sentence ends, after a runway denominator.
+_CLAUSE_BOUNDARY = re.compile(r',\s+(?:and|but|so|while)\b|;|[.?!](?!\d)')
+# "... cannot be calculated / determined / assessed"
+_CANNOT_BE = re.compile(r'\b(?:cannot|can\s*not|can[’\']t|could\s+not|is\s+not\s+possible\s+to)\s+be\s+'
+                        r'(?:calculated|determined|assessed|estimated|computed|derived)\b', re.I)
 
 
 def guard_funding_fidelity(text, facts):

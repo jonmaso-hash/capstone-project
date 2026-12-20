@@ -103,6 +103,9 @@ class DocumentSource(FoundryStandardMixin, models.Model):
     # this field existed, is unaffected.
     VALUATION_TIER_CHOICES = [('preview', 'Preview'), ('full', 'Full')]
     valuation_tier = models.CharField(max_length=10, choices=VALUATION_TIER_CHOICES, default='full')
+    # Deck sentences no extracted record holds, counted at analysis (zelda_api/deck_coverage.py). None: not
+    # measured. The memo may call something "not disclosed in the deck" only when this is 0 or the deck says so.
+    extraction_uncovered_sentences = models.PositiveIntegerField(null=True, blank=True)
 
     # Timestamps
     created_at = models.DateTimeField(auto_now_add=True)
@@ -267,6 +270,9 @@ class IntelligenceInsight(FoundryStandardMixin, models.Model):
     # Confidence & validation
     confidence_score = models.FloatField(default=0.7, help_text="0.0-1.0 confidence in this insight")
     source_attribution = models.CharField(max_length=255, blank=True, help_text="e.g., 'Slide 5', 'Page 3, paragraph 2'")
+    # The source the deck itself gives for this statement ("Source: Pallet Ledger survey of 40 warehouse operators, May
+    # 2026" under the figure), read at extraction from the line under it (deck_lines.stated_source).
+    stated_source = models.CharField(max_length=255, blank=True, default='')
     
     # Quantified metrics (if applicable)
     metric_value = models.CharField(max_length=100, blank=True, help_text="e.g., '$5M', '50 employees'")

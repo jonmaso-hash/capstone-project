@@ -121,6 +121,12 @@ class MemoPersistsThroughTheRealWriterTests(TestCase):
         self.assertNotIn('error', result, result.get('error'))
         memo = IntelligenceMemo.objects.get(document=self.doc)
         for key in SECTIONS_IN_DEFAULTS:
+            if key == 'information_readiness':
+                # Calculated from the evidence; the model's text is the next-evidence line.
+                self.assertTrue(memo.information_readiness.startswith('Score: '), key)
+                self.assertTrue(memo.information_readiness.endswith(
+                    'Next evidence to supply: information_readiness text'), key)
+                continue
             self.assertEqual(getattr(memo, key), f'{key} text', key)
         self.assertEqual(memo.evidence_level, 'PARTLY_EVIDENCED')
 
@@ -135,6 +141,10 @@ class MemoPersistsThroughTheRealWriterTests(TestCase):
         self.assertNotIn('error', result, result.get('error'))
         memo = IntelligenceMemo.objects.get(document=self.doc)
         for legacy, field in LEGACY_KEYS.items():
+            if field == 'information_readiness':
+                self.assertTrue(memo.information_readiness.endswith(
+                    f'Next evidence to supply: {legacy} text'), f'{legacy} -> {field}')
+                continue
             self.assertEqual(getattr(memo, field), f'{legacy} text', f'{legacy} -> {field}')
 
     def test_a_claude_error_is_still_reported_rather_than_saved(self):
@@ -157,6 +167,7 @@ class MemoPersistsThroughTheRealWriterTests(TestCase):
         sections['evidence_level'] = 'PARTLY_EVIDENCED'
         sections['questions_for_management'] = ['What is retention? [1]', 'Who owns café IP? [2]']
         sections['supported_points'] = ['A cited point [1]']
+        sections['risk_assessment'] = ['A cited risk [1]']
         sections['open_concerns'] = {'gap': 'Revenue period not disclosed [2]'}
 
         result = self.generate(sections)
@@ -166,7 +177,10 @@ class MemoPersistsThroughTheRealWriterTests(TestCase):
         # Lists are stored as "- item" lines and other structures as JSON,
         # never as a Python repr (RA-107).
         self.assertEqual(memo.questions_for_management, '- What is retention? [1]\n- Who owns café IP? [2]')
-        self.assertEqual(memo.supported_points, '- A cited point [1]')
+        self.assertEqual(memo.risk_assessment, '- A cited risk [1]')
+        # Supported Points is rebuilt from the evidence records a point cites; "[1]" names none of this context's
+        # items, so nothing is carried over -- and no Python repr either.
+        self.assertEqual(memo.supported_points, 'No point is supported by a cited evidence item.')
         self.assertEqual(memo.open_concerns, '{"gap": "Revenue period not disclosed [2]"}')
         link = DataRoomReportLink.objects.get(founder=founder, report_key='memo')
         expected = sum(len(getattr(memo, field.name).encode('utf-8'))

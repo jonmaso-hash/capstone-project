@@ -12,7 +12,7 @@ exposes a platform's user counts to the claim layer (see claim_attribution).
 
 Kinds:
 
-    annual      a reported year: "FY2024", "fiscal 2025", "year ended May 31, 2026"
+    annual      a reported year: "FY2024", "fiscal 2025", "year ended May 31, 2026", "calendar 2025"
     quarterly   "Q3 2024", "quarterly"
     monthly     "per month", "/month", "MRR"
     ttm         trailing twelve months
@@ -63,6 +63,9 @@ _KIND_MARKERS = {
 }
 _FISCAL_YEAR = re.compile(r"\bFY\s?'?(\d{4}|\d{2})\b|(?i:\bfiscal\s+(?:year\s+)?(\d{4})\b)")
 _YEAR_ENDED = re.compile(r'(?i:\b(?:fiscal\s+)?year\s+ended\s+(' + _MONTH_WORD + r')\s+(\d{1,2}),?\s+(\d{4}))')
+# "Net revenue for calendar 2025 was $1.1 million": a calendar year is the year ended December 31
+# (QA deck Brindle Bay, slide 5). It is an end date, never a fiscal-year label.
+_CALENDAR_YEAR = re.compile(r'(?i:\bcalendar\s+(?:year\s+)?((?:19|20)\d{2})\b)')
 
 
 @dataclass(frozen=True)
@@ -103,6 +106,7 @@ def claim_period(sentence):
     fiscal = [(_fiscal_year(m), m.group(0)) for m in _FISCAL_YEAR.finditer(text)]
     ended = [(_end_date(m), m.group(0)) for m in _YEAR_ENDED.finditer(text)]
     ended = [(day, phrase) for day, phrase in ended if day]
+    ended += [(date(int(m.group(1)), 12, 31), m.group(0)) for m in _CALENDAR_YEAR.finditer(text)]
     markers = {('fy', year) for year, _ in fiscal} | {('end', day) for day, _ in ended}
     if len(found) > 1:
         return ClaimPeriod()

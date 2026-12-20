@@ -1,6 +1,8 @@
 """The seven one-time Zelda products sold in the hub. Amounts are USD cents."""
 import re
 
+from django.conf import settings
+
 REPORTS = {
     'intelligence_memo': (
         'Zelda Intelligence Memo',
@@ -74,7 +76,8 @@ ALL_STRIPE_PRODUCTS = {**PRODUCTS, **DILIGENCE_PRODUCTS}
 # listed as "Coming soon" with a Zelda 2.0 release opt-in; no new checkout can
 # start for them. Paid orders, fulfillment, retries, purchased reports and
 # already-purchased Truth Delta credits are unaffected. Entity Integrity stays
-# on sale wherever it was offered.
+# on sale wherever it was offered. Standalone IC Memo has a release switch
+# for environments that have verified the deck-to-print path.
 COMING_SOON_PRODUCTS = frozenset({
     'intelligence_memo', 'ic_memo', 'truth_delta', 'valuation', 'three_pack', 'complete_bundle',
     # The investor/buyer Truth Delta purchases are the same Truth Delta report.
@@ -85,6 +88,8 @@ COMING_SOON_MESSAGE = ('{name} is coming soon with Zelda 2.0. Nothing was charge
 
 
 def is_coming_soon(product_key):
+    if product_key == 'ic_memo' and settings.ZELDA_IC_MEMO_ENABLED:
+        return False
     return product_key in COMING_SOON_PRODUCTS
 
 

@@ -344,9 +344,11 @@ class ManyChatExtractionTests(TestCase):
             'The company has raised $23.1M (per Pitch Deck Hunt). [{0}] No revenue has been disclosed to date. '
             'The platform reports '
             '140,000+ bots and 500M messages [{1}, {2}].').format(*self.cited(memo.executive_summary)))
-        self.assertTrue(memo.supported_points.startswith('- Scale: 500M messages.[S'), memo.supported_points)
+        # Supported Points is rebuilt from the cited records (fixture orders d14670df, 10715b06): the model's
+        # "currently" cannot reach it, and the checked funding figure keeps its narrator and its check result.
+        self.assertTrue(memo.supported_points.startswith('- The company states “500M messages” [S'), memo.supported_points)
         self.assertNotIn('currently', memo.supported_points)
-        self.assertIn('Pitch Deck Hunt lists $23.1M raised [C', memo.supported_points)
+        self.assertRegex(memo.supported_points, r'funding raised of \$23\.1M \(per Pitch Deck Hunt\) \[C\d+\]')
 
     @staticmethod
     def cited(text):

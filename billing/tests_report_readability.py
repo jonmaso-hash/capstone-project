@@ -5,7 +5,7 @@ from unittest import mock
 
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
-from django.test import SimpleTestCase, TestCase
+from django.test import SimpleTestCase, TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
@@ -194,6 +194,7 @@ class PipelineStatusLabelTests(SimpleTestCase):
         self.assertIn('setPipelineBusy(-1)', wrapper)
 
 
+@override_settings(ZELDA_IC_MEMO_ENABLED=False)  # launch: only Entity is on sale
 class PanelTabStripTests(TestCase):
     """Walkthrough W07: at phone width the report tabs must be discoverable by touch and keyboard."""
     def test_rendered_strip_is_a_tablist_with_edge_controls_and_a_hint(self):

@@ -34,7 +34,7 @@ def fulfill_zelda_order(order_id):
     from .fulfillment import clone_source, notify, reconcile_order
     from zelda_api.principal import Principal, ORIGIN_TASK
     from zelda_api.authorization import authorize
-    from zelda_api.tasks import process_document_pipeline, process_valuation_document_task
+    from zelda_api.tasks import generate_intelligence_memo, process_document_pipeline, process_valuation_document_task
     from zelda_api.entity_verification import build_document_identity_report
     order = None
     try:
@@ -64,7 +64,13 @@ def fulfill_zelda_order(order_id):
         for doc, task in ((order.analysis_document, process_document_pipeline),
                           (order.valuation_document, process_valuation_document_task)):
             if doc and doc.status != 'analyzed':
-                task.delay(doc.id, doc.raw_text_full)
+                if doc == order.analysis_document and memo_stage_failed(doc):
+                    # Extraction and verification finished; only the memo stage failed. A retry runs that stage
+                    # again: a full re-run would extract every claim a second time beside the first set, and the
+                    # memo would read the check report against the wrong set.
+                    generate_intelligence_memo.delay(doc.id)
+                else:
+                    task.delay(doc.id, doc.raw_text_full)
         reconcile_order(order)
         if order.status == 'processing':
             monitor_zelda_order.delay(str(order.id))
@@ -74,6 +80,14 @@ def fulfill_zelda_order(order_id):
             ZeldaOrder.objects.filter(pk=order.pk, status__in=['paid', 'processing']).update(status='failed', finished_at=timezone.now())
             order.refresh_from_db()
             notify(order)
+
+
+def memo_stage_failed(document):
+    """The analysis reached a terminal verification outcome and has insights, but no memo: the memo stage failed."""
+    from zelda_api.vector_models import IntelligenceInsight, IntelligenceMemo
+    return (document.verification_state in (document.COMPLETE, document.NO_CLAIMS)
+            and IntelligenceInsight.objects.filter(document=document).exists()
+            and not IntelligenceMemo.objects.filter(document=document).exists())
 
 
 @shared_task(bind=True, max_retries=60)

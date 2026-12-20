@@ -185,4 +185,17 @@ jobs:
           zelda_api.tests_document_retrieval_ranking
           zelda_api.tests_financial_statements
           zelda_api.tests_valuation_range_disclosure
+          zelda_api.tests_evidence_memo
+          zelda_api.tests_interlink_deck_extraction
+          zelda_api.tests_interlink_memo_synthesis
+          zelda_api.tests_memo_claim_citations
+          zelda_api.tests_memo_deck_grounding
+          zelda_api.tests_memo_figure_labels
+          zelda_api.tests_memo_harborline
+          zelda_api.tests_memo_role_wording
+          zelda_api.tests_memo_scenario_text
+          zelda_api.tests_prose_deck_extraction
+          zelda_api.tests_slide_title_deck
+          zelda_api.tests_sparse_deck_extraction
+          zelda_api.tests_use_of_funds_allocations
 

@@ -17,12 +17,13 @@ from django.views.decorators.http import require_POST
 from .models import ZeldaOrder, TruthDeltaCreditPurchase, TruthDeltaCreditWallet, TruthDeltaCreditRedemption
 from .zelda_catalog import (
     PRODUCTS, REPORTS, ALL_STRIPE_PRODUCTS, DILIGENCE_PRODUCTS, role_catalog, selected_reports,
-    is_coming_soon, coming_soon_message, COMING_SOON_PRODUCTS,
+    is_coming_soon, coming_soon_message,
 )
 
 logger = logging.getLogger(__name__)
 
 SEC_SNAPSHOT_FILENAME = 'SEC registration snapshot.txt'
+PITCH_DECK_REQUIRED = 'Upload a readable pitch deck to include pitch-deck analysis.'
 VALUATION_EVIDENCE_REQUIRED = (
     'An SEC registration snapshot only identifies the company. '
     'Upload an annual report, financial statements, or a financial model before buying a valuation.'
@@ -217,6 +218,7 @@ def product_intake(request):
         # The accepted file's name as stored, so every product tab can show
         # which document it will use. Empty for an SEC registration snapshot.
         'filename': filename if file else '',
+        'pitch_deck_block_reason': PITCH_DECK_REQUIRED if not file else '',
         'valuation_block_reason': VALUATION_EVIDENCE_REQUIRED if _is_sec_registration_snapshot(doc) else '',
     }, status=201)
 
@@ -270,6 +272,9 @@ def product_checkout(request):
                 valuation_blocked = 'valuation' in reports and _is_sec_registration_snapshot(doc)
                 if valuation_blocked and (not order or not order.stripe_session_id):
                     return JsonResponse({'error': VALUATION_EVIDENCE_REQUIRED}, status=422)
+                # An IC Memo reads a pitch deck: an SEC registration snapshot has none to read.
+                if product == 'ic_memo' and _is_sec_registration_snapshot(doc) and (not order or not order.stripe_session_id):
+                    return JsonResponse({'error': PITCH_DECK_REQUIRED}, status=422)
                 if not order:
                     order = ZeldaOrder.objects.create(user=request.user, source_document=doc, product=product,
                                                      reports=reports, amount=ALL_STRIPE_PRODUCTS[product][1])
@@ -374,7 +379,7 @@ def release_opt_in(request):
             product = request.POST.get('product')
     except (ValueError, AttributeError):
         product = None
-    if product not in COMING_SOON_PRODUCTS:
+    if not is_coming_soon(product):
         return JsonResponse({'error': 'Choose a Zelda product that is coming soon.'}, status=400)
     _opt_in, created = ZeldaReleaseOptIn.objects.get_or_create(user=request.user, product=product)
     name = ALL_STRIPE_PRODUCTS[product][0]
@@ -660,17 +665,32 @@ def retry_order(request, order_id):
         order = get_object_or_404(ZeldaOrder.objects.select_for_update(), pk=order_id, user=request.user)
         if order.status != 'failed' or not order.paid_at:
             return JsonResponse({'error': 'This report is not available for retry.'}, status=409)
-        if order.valuation_document_id:
+        failed_documents = [pk for pk in (order.valuation_document_id, order.analysis_document_id) if pk]
+        if failed_documents:
             from zelda_api.vector_models import DocumentSource
 
-            # Reconciliation can run before the queued valuation starts.
-            DocumentSource.objects.filter(pk=order.valuation_document_id, status='error').update(
+            # Reconciliation can run before the queued valuation or analysis starts: a document left in error would
+            # flip the retried order straight back to failed (a failed IC Memo stage leaves the analysis in error).
+            DocumentSource.objects.filter(pk__in=failed_documents, status='error').update(
                 status='ingested', error_message=''
             )
         order.status = 'paid'
         order.save(update_fields=['status'])
         transaction.on_commit(lambda: fulfill_zelda_order.delay(str(order.id)))
     return JsonResponse({'status': 'paid'})
+
+
+def report_dates(order, report_key):
+    """
+    The order's completion date and the date its memo was generated are different facts: a memo regenerated later
+    must not be shown under the order's date, and the memo's "report date" is its own. Memo reports only; every
+    other report keeps its single "Generated" date.
+    """
+    from zelda_api.vector_models import IntelligenceMemo
+    if report_key not in ('ic_memo', 'intelligence_memo') or not order.analysis_document_id:
+        return {}
+    memo = IntelligenceMemo.objects.filter(document_id=order.analysis_document_id).only('created_at').first()
+    return {'analysis_generated_at': memo.created_at} if memo else {}
 
 
 @login_required
@@ -683,10 +703,10 @@ def purchased_report(request, order_id, report_key):
     printable_bundle_report = order.product == 'complete_bundle' and report_key == 'truth_delta'
     # Entity Integrity is on sale at launch, so it gets the same print-clean
     # page (Print / Save as PDF, no site chrome) as the bundle's Truth Delta.
-    printable_report = printable_bundle_report or report_key == 'entity'
+    printable_report = printable_bundle_report or report_key in ('entity', 'ic_memo')
     download = printable_bundle_report and request.GET.get('download') == '1'
     response = render(request, 'billing/zelda_report.html', {
-        'order': order, 'report_name': REPORTS[report_key][0],
+        'order': order, 'report_name': REPORTS[report_key][0], **report_dates(order, report_key),
         'sections': report_sections(order, report_key, Principal.from_request(request, 'purchased Zelda report')),
         'printable_bundle_report': printable_bundle_report, 'printable_report': printable_report, 'download': download,
     })

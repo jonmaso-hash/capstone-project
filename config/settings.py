@@ -299,6 +299,13 @@ AUTH_PASSWORD_VALIDATORS = [
     },
 ]
 
+# IC Memo release switches. ZELDA_IC_MEMO_ENABLED (web) lets standalone IC Memo checkout start;
+# ZELDA_IC_MEMO_EVIDENCE_RENDERER (worker) writes the memo's evidence sections from the extraction and check records
+# (zelda_api/evidence_memo) instead of the generated text. Both off by default; with the renderer off the generated
+# path runs.
+ZELDA_IC_MEMO_ENABLED = env.bool('ZELDA_IC_MEMO_ENABLED', default=False)
+ZELDA_IC_MEMO_EVIDENCE_RENDERER = env.bool('ZELDA_IC_MEMO_EVIDENCE_RENDERER', default=False)
+
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 
 

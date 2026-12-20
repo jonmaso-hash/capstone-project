@@ -290,7 +290,7 @@ class StructuralTests(_Grounded):
 
     def test_the_scan_can_fail(self):
         source = _strip(inspect.getsource(ZeldaIntelligencePipelineV2._generate_memo))
-        needle = '            memo_sections = self._call_claude_for_memo(context)\n'
+        needle = '            memo_sections = self._call_claude_for_memo(context, report_date=report_date)\n'
         self.assertIn(needle.strip(), source)
         for injected in ('doc = DocumentSource.objects.get(id=context.document_id); text = doc.raw_text_full',
                          'chunks = list(DocumentChunk.objects.filter(document_id=context.document_id))',

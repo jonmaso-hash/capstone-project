@@ -288,7 +288,7 @@ class MultilineItemSurfaceTests(TestCase):
         from .intelligence_pipeline import ZeldaIntelligencePipelineV2
         from zelda_api.tests import grounded_context_for
         owner = User.objects.create_user('ml_multi_writer', password='x')
-        doc = DocumentSource.objects.create(filename='deck.txt', source_entity='WriterCo', uploaded_by=owner,
+        doc = DocumentSource.objects.create(extraction_uncovered_sentences=0, filename='deck.txt', source_entity='WriterCo', uploaded_by=owner,
                                             document_type='pitch_deck', raw_text_full='Revenue of $1M.')
         pipeline = ZeldaIntelligencePipelineV2()
         with mock.patch.object(pipeline, '_call_claude_for_memo', return_value={

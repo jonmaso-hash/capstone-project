@@ -1,6 +1,7 @@
 """Compose existing Zelda engines and outputs for an owned, paid evidence set."""
 import json
 import logging
+import re
 from django.db import transaction
 from django.urls import reverse
 from django.utils import timezone
@@ -76,6 +77,84 @@ def clone_source(order, kind):
     )
 
 
+def deck_memo_sections(memo, fields):
+    from zelda_api.ic_memo import MEMO_SECTIONS
+    from zelda_api.memo_lists import memo_list_items, memo_text
+
+    sections = []
+    for field, label in MEMO_SECTIONS:
+        if field not in fields:
+            continue
+        value = getattr(memo, field)
+        bullets = memo_list_items(value)
+        content = '\n'.join(f'• {point}' for point in bullets) if bullets else memo_text(value)
+        if content.strip():
+            sections.append({'title': label, 'text': content})
+    return sections
+
+
+_CITATION_GROUP = re.compile(r'\[([^\[\]]+)\]')
+_REF = re.compile(r'^[SCP]\d+$')
+
+
+def cited_refs(sections):
+    """Every [S1]/[C2]/[P1] ref the sections cite, in first-cited order."""
+    refs = []
+    for section in sections:
+        for group in _CITATION_GROUP.findall(section.get('text') or ''):
+            for part in group.split(','):
+                ref = part.strip()
+                if _REF.match(ref) and ref not in refs:
+                    refs.append(ref)
+    return refs
+
+
+def evidence_cited_section(document, sections, principal):
+    """
+    What each cited ref is, and where in the deck it came from.
+
+    The memo cites [S3]; without this a reader cannot tell that S3 is the
+    "Raising $100,000 ..." line on page 1 under "1. Cover". Rebuilt from the
+    same GroundedContext the memo was generated from (its items are ordered by
+    stored insight confidence and id, which analysis does not change), and the
+    slide heading comes from the stored insight's attribution -- metadata, not
+    the chunk text. A ref the context no longer holds is shown as such, never
+    dropped, so a stale citation is visible.
+    """
+    from zelda_api.grounded_context import GroundedContext
+    from zelda_api.vector_models import IntelligenceInsight
+    refs = cited_refs(sections)
+    if not refs:
+        return None
+    items = {item.ref: item for item in GroundedContext.build(principal, document).items}
+    insight_ids = [item.insight_id for item in items.values() if item.insight_id]
+    headings = {
+        pk: (attribution or '').replace('Extracted from: ', '', 1).strip()
+        for pk, attribution in IntelligenceInsight.objects.filter(id__in=insight_ids)
+        .values_list('id', 'source_attribution')
+    }
+    lines = []
+    for ref in refs:
+        item = items.get(ref)
+        if item is None:
+            lines.append(f'[{ref}] is not in the current evidence set for this report.')
+            continue
+        if item.kind == 'profile':
+            lines.append(f'[{ref}] Profile · {item.statement}')
+            continue
+        where = []
+        pages = sorted({s.page_number for s in item.sources if s.page_number})
+        if pages:
+            where.append('page ' + ', '.join(map(str, pages)))
+        heading = headings.get(item.insight_id, '') if item.insight_id else ''
+        if heading and heading != 'document':
+            where.append(f'section "{heading}"')
+        lines.append(f'[{ref}] {item.category}' + (f' · {", ".join(where)}' if where else '')
+                     + f' · "{item.statement}"'
+                     + (f' · source stated in the deck: "{item.stated_source}"' if item.stated_source else ''))
+    return {'title': 'Evidence cited', 'text': '\n'.join(lines)}
+
+
 def report_sections(order, key, principal):
     """Stored engine outputs, never a new prompt or another evidence verdict."""
     if key == 'intelligence_memo':
@@ -106,8 +185,11 @@ def report_sections(order, key, principal):
         ]
     if key == 'ic_memo':
         from zelda_api.ic_memo import MEMO_SECTIONS
-        memo = order.analysis_document.memo
-        return [{'title': label, 'text': getattr(memo, field) or 'Insufficient disclosed evidence.'} for field, label in MEMO_SECTIONS]
+        sections = deck_memo_sections(order.analysis_document.memo, {field for field, _ in MEMO_SECTIONS})
+        if not sections:
+            return [{'title': 'Pitch-deck analysis', 'text': 'The uploaded deck did not provide enough readable evidence for an IC Memo.'}]
+        legend = evidence_cited_section(order.analysis_document, sections, principal)
+        return sections + ([legend] if legend else [])
     if key == 'valuation':
         report = order.valuation_document.valuation_report
         return [{'title': title, 'text': getattr(report, field) or 'Insufficient disclosed evidence.'} for field, title in (

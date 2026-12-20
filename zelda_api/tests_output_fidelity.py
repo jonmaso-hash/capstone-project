@@ -94,6 +94,35 @@ RUNWAY_AFTER = ('how does that translate to runway — from the dated cash and b
 CHANGED = {'risk_assessment', 'supported_points', 'what_would_change_the_picture', 'questions_for_management'}
 
 
+
+# Since the structural evidence rules (fixture orders d14670df, 10715b06), Supported Points is rebuilt from the
+# evidence records each point cites, so the model's wording of these points is no longer stored. What the earlier
+# repairs protected must hold in the rebuilt text: the narrator stays with its figure, the unstated interval is
+# named, and the measurement-basis clarification is kept (memos 98-104).
+POINT_RECORDS_500M = ('“500M messages” [S2] (no interval stated) under the heading “Traction by Apr-16”; '
+                      '“500M messages/month” [S3]. How the figure stated without an explicit interval relates to the '
+                      'monthly figure needs clarification before either is relied on.')
+NARRATED_RECORD = 'Pitch Deck Hunt lists “$23.1M raised” [S4]'
+
+
+def assert_points_from_records(test, memo, context):
+    """Every quoted statement is its item's own, and no point draws a conclusion of its own."""
+    by_ref = {i.ref: i for i in context.items}
+    quoted = re.findall(r'“([^”]*)” \[([A-Z]\d+)\]', memo.supported_points)
+    test.assertTrue(quoted, memo.supported_points)
+    for statement, ref in quoted:
+        test.assertEqual(statement, by_ref[ref].statement.strip().rstrip('.'), ref)
+        if by_ref[ref].narrator:
+            test.assertIn(f'{by_ref[ref].narrator} lists “{statement}” [{ref}]', memo.supported_points)
+    test.assertNotRegex(memo.supported_points, r'\b(?:suggesting|indicating|implying|showing|demonstrating)\b')
+
+
+def written(text):
+    """What the writer stores for a section: extraction commentary ("in the extracted evidence", "[gap]")
+    and status codes are reworded for the reader after every other rule (tests_memo_harborline.py)."""
+    from .memo_synthesis import strip_process_wording
+    return strip_process_wording(text)
+
 class Memo98ReplayTests(SimpleTestCase):
     """The actual memo-98 reply through the pipeline's guards, with the new rules."""
 
@@ -313,7 +342,7 @@ class PipelineAppliesTheRulesTests(TestCase):
         from .intelligence_pipeline import ZeldaIntelligencePipelineV2
         from .vector_models import DocumentSource, IntelligenceMemo
         user = get_user_model().objects.create_user('memo98_writer', password='x')
-        doc = DocumentSource.objects.create(filename='mc.pptx', source_entity='ManyChat', uploaded_by=user,
+        doc = DocumentSource.objects.create(extraction_uncovered_sentences=0, filename='mc.pptx', source_entity='ManyChat', uploaded_by=user,
                                             document_type='pitch_deck')
         payload = memo98_payload()
         context = GroundedContext(document_id=doc.id, company='ManyChat', built_for='test', items=tuple(items_from(payload)),
@@ -326,12 +355,12 @@ class PipelineAppliesTheRulesTests(TestCase):
         memo = IntelligenceMemo.objects.get(document_id=doc.id)
         self.assertIn(RISK_AFTER, memo.risk_assessment)
         self.assertNotIn(RISK_BEFORE, memo.risk_assessment)
-        self.assertIn(TOTAL_AFTER, memo.supported_points)
-        self.assertIn(NARRATIVE_AFTER, memo.supported_points)
+        self.assertIn(NARRATED_RECORD, memo.supported_points)
+        assert_points_from_records(self, memo, context)
         self.assertIn(OPERATE_AFTER, memo.what_would_change_the_picture)
         self.assertIn(RUNWAY_AFTER, memo.questions_for_management)
-        self.assertEqual(memo.upside_scenario, stored['upside_scenario'])
-        self.assertEqual(memo.zelda_advantage, stored['zelda_advantage'])
+        self.assertEqual(memo.upside_scenario, written(stored['upside_scenario']))
+        self.assertEqual(memo.zelda_advantage, written(stored['zelda_advantage']))
 
 
 # --- review of 2fb8530: containment ------------------------------------------------------------
@@ -477,7 +506,7 @@ class PipelineContainmentTests(TestCase):
         from .intelligence_pipeline import ZeldaIntelligencePipelineV2
         from .vector_models import DocumentSource, IntelligenceMemo
         user = get_user_model().objects.create_user('containment_writer', password='x')
-        doc = DocumentSource.objects.create(filename='c.pptx', source_entity='ManyChat', uploaded_by=user,
+        doc = DocumentSource.objects.create(extraction_uncovered_sentences=0, filename='c.pptx', source_entity='ManyChat', uploaded_by=user,
                                             document_type='pitch_deck')
         context = GroundedContext(document_id=doc.id, company='ManyChat', built_for='test', items=tuple(_pairs_items()),
                                   gaps=(), verification='complete', analysis_confidence=0.5,
@@ -637,7 +666,7 @@ class PipelineAssociationTests(TestCase):
         from .intelligence_pipeline import ZeldaIntelligencePipelineV2
         from .vector_models import DocumentSource, IntelligenceMemo
         user = get_user_model().objects.create_user('association_writer', password='x')
-        doc = DocumentSource.objects.create(filename='a.pptx', source_entity='ManyChat', uploaded_by=user,
+        doc = DocumentSource.objects.create(extraction_uncovered_sentences=0, filename='a.pptx', source_entity='ManyChat', uploaded_by=user,
                                             document_type='pitch_deck')
         context = GroundedContext(document_id=doc.id, company='ManyChat', built_for='test',
                                   items=tuple(_pairs_items() + _statement_aliases()), gaps=(), verification='complete',
@@ -734,7 +763,7 @@ class PipelineBridgeTests(TestCase):
         from .intelligence_pipeline import ZeldaIntelligencePipelineV2
         from .vector_models import DocumentSource, IntelligenceMemo
         user = get_user_model().objects.create_user('bridge_writer', password='x')
-        doc = DocumentSource.objects.create(filename='b.pptx', source_entity='ManyChat', uploaded_by=user,
+        doc = DocumentSource.objects.create(extraction_uncovered_sentences=0, filename='b.pptx', source_entity='ManyChat', uploaded_by=user,
                                             document_type='pitch_deck')
         context = GroundedContext(document_id=doc.id, company='ManyChat', built_for='test',
                                   items=tuple(_pairs_items() + _statement_aliases()), gaps=(), verification='complete',
@@ -1066,7 +1095,7 @@ class PipelineMemo99Tests(TestCase):
         from .intelligence_pipeline import ZeldaIntelligencePipelineV2
         from .vector_models import DocumentSource, IntelligenceMemo
         user = get_user_model().objects.create_user('memo99_writer', password='x')
-        doc = DocumentSource.objects.create(filename='mc.pptx', source_entity='ManyChat', uploaded_by=user,
+        doc = DocumentSource.objects.create(extraction_uncovered_sentences=0, filename='mc.pptx', source_entity='ManyChat', uploaded_by=user,
                                             document_type='pitch_deck')
         payload = memo99_payload()
         context = GroundedContext(document_id=doc.id, company='ManyChat', built_for='test', items=tuple(items_from(payload)),
@@ -1078,11 +1107,12 @@ class PipelineMemo99Tests(TestCase):
             pipeline._generate_memo(context)
         memo = IntelligenceMemo.objects.get(document_id=doc.id)
         self.assertTrue(memo.open_concerns.startswith(OPEN_AFTER), memo.open_concerns)
-        self.assertIn(POINT_AFTER, memo.supported_points)
+        self.assertIn(POINT_RECORDS_500M, memo.supported_points)
+        assert_points_from_records(self, memo, context)
         self.assertIn(MODEL_AFTER, memo.business_model_analysis)
         for key in ('executive_summary', 'risk_assessment', 'what_would_change_the_picture', 'zelda_advantage',
                     'questions_for_management', 'downside_scenario'):
-            self.assertEqual(getattr(memo, key), stored[key], key)
+            self.assertEqual(getattr(memo, key), written(stored[key]), key)
 
 
 class Of705MutationControlTests(SimpleTestCase):
@@ -1423,7 +1453,7 @@ class PipelineReviewB54d82bTests(TestCase):
         from .intelligence_pipeline import ZeldaIntelligencePipelineV2
         from .vector_models import DocumentSource, IntelligenceMemo
         user = get_user_model().objects.create_user('memo99_clause', password='x')
-        doc = DocumentSource.objects.create(filename='mc.pptx', source_entity='ManyChat', uploaded_by=user,
+        doc = DocumentSource.objects.create(extraction_uncovered_sentences=0, filename='mc.pptx', source_entity='ManyChat', uploaded_by=user,
                                             document_type='pitch_deck')
         payload = memo99_payload()
         context = GroundedContext(document_id=doc.id, company='ManyChat', built_for='test', items=tuple(items_from(payload)),
@@ -1436,7 +1466,8 @@ class PipelineReviewB54d82bTests(TestCase):
             pipeline._generate_memo(context)
         memo = IntelligenceMemo.objects.get(document_id=doc.id)
         self.assertEqual(memo.executive_summary, FUNDING_PROBE_AFTER)
-        self.assertIn(POINT_AFTER, memo.supported_points)
+        self.assertIn(POINT_RECORDS_500M, memo.supported_points)
+        assert_points_from_records(self, memo, context)
         self.assertIn(MODEL_AFTER, memo.business_model_analysis)
 
 
@@ -1590,7 +1621,7 @@ class PipelineMemo100Tests(TestCase):
         from .intelligence_pipeline import ZeldaIntelligencePipelineV2
         from .vector_models import DocumentSource, IntelligenceMemo
         user = get_user_model().objects.create_user('memo100_writer', password='x')
-        doc = DocumentSource.objects.create(filename='mc.pptx', source_entity='ManyChat', uploaded_by=user,
+        doc = DocumentSource.objects.create(extraction_uncovered_sentences=0, filename='mc.pptx', source_entity='ManyChat', uploaded_by=user,
                                             document_type='pitch_deck')
         payload = memo100_payload()
         context = GroundedContext(document_id=doc.id, company='ManyChat', built_for='test', items=tuple(items_from(payload)),
@@ -1606,7 +1637,7 @@ class PipelineMemo100Tests(TestCase):
         self.assertIn(UPSIDE_100_AFTER, memo.upside_scenario)
         for key in ('executive_summary', 'risk_assessment', 'what_would_change_the_picture', 'zelda_advantage',
                     'questions_for_management', 'downside_scenario', 'base_scenario', 'financial_analysis'):
-            self.assertEqual(getattr(memo, key), stored[key], key)
+            self.assertEqual(getattr(memo, key), written(stored[key]), key)
 
 
 class Of805SourceContextTests(SimpleTestCase):
@@ -1851,7 +1882,7 @@ class PipelineReview1801ec5Tests(TestCase):
         from .intelligence_pipeline import ZeldaIntelligencePipelineV2
         from .vector_models import DocumentSource, IntelligenceMemo
         user = get_user_model().objects.create_user(name, password='x')
-        doc = DocumentSource.objects.create(filename='mc.pptx', source_entity='ManyChat', uploaded_by=user,
+        doc = DocumentSource.objects.create(extraction_uncovered_sentences=0, filename='mc.pptx', source_entity='ManyChat', uploaded_by=user,
                                             document_type='pitch_deck')
         payload = memo100_payload()
         context = GroundedContext(document_id=doc.id, company='ManyChat', built_for='test', items=tuple(items),
@@ -2026,7 +2057,7 @@ class PipelineMemo101Tests(TestCase):
         from .intelligence_pipeline import ZeldaIntelligencePipelineV2
         from .vector_models import DocumentSource, IntelligenceMemo
         user = get_user_model().objects.create_user('memo101_writer', password='x')
-        doc = DocumentSource.objects.create(filename='mc.pptx', source_entity='ManyChat', uploaded_by=user,
+        doc = DocumentSource.objects.create(extraction_uncovered_sentences=0, filename='mc.pptx', source_entity='ManyChat', uploaded_by=user,
                                             document_type='pitch_deck')
         payload = memo101_payload()
         context = GroundedContext(document_id=doc.id, company='ManyChat', built_for='test', items=tuple(items_from(payload)),
@@ -2042,9 +2073,12 @@ class PipelineMemo101Tests(TestCase):
         self.assertIn(RISK_101_AFTER, memo.risk_assessment)
         self.assertIn(DOWN_101_AFTER, memo.downside_scenario)
         self.assertIn(UPSIDE_101, memo.upside_scenario)
-        for key in ('executive_summary', 'information_readiness', 'supported_points', 'open_concerns', 'zelda_advantage',
+        assert_points_from_records(self, memo, context)
+        for key in ('executive_summary', 'open_concerns', 'zelda_advantage',
                     'upside_scenario', 'financial_analysis'):
-            self.assertEqual(getattr(memo, key), stored[key], key)
+            self.assertEqual(getattr(memo, key), written(stored[key]), key)
+        self.assertRegex(memo.information_readiness, r'^Score: \d{1,3}/100\nWhat this measures: ')
+        self.assertIn('How it is calculated:', memo.information_readiness)
 
 
 class Of903SharedContextTests(SimpleTestCase):
@@ -2267,7 +2301,7 @@ class PipelineReview750de3fTests(TestCase):
         from .intelligence_pipeline import ZeldaIntelligencePipelineV2
         from .vector_models import DocumentSource, IntelligenceMemo
         user = get_user_model().objects.create_user('review750_writer', password='x')
-        doc = DocumentSource.objects.create(filename='mc.pptx', source_entity='ManyChat', uploaded_by=user,
+        doc = DocumentSource.objects.create(extraction_uncovered_sentences=0, filename='mc.pptx', source_entity='ManyChat', uploaded_by=user,
                                             document_type='pitch_deck')
         payload = memo101_payload()
         context = GroundedContext(document_id=doc.id, company='ManyChat', built_for='test', items=tuple(items_from(payload)),
@@ -2373,7 +2407,7 @@ class PipelineReview7fb484bTests(TestCase):
         from .intelligence_pipeline import ZeldaIntelligencePipelineV2
         from .vector_models import DocumentSource, IntelligenceMemo
         user = get_user_model().objects.create_user('review7fb_writer', password='x')
-        doc = DocumentSource.objects.create(filename='mc.pptx', source_entity='ManyChat', uploaded_by=user,
+        doc = DocumentSource.objects.create(extraction_uncovered_sentences=0, filename='mc.pptx', source_entity='ManyChat', uploaded_by=user,
                                             document_type='pitch_deck')
         payload = memo101_payload()
         context = GroundedContext(document_id=doc.id, company='ManyChat', built_for='test', items=tuple(items_from(payload)),
@@ -2460,7 +2494,7 @@ class PipelineReview377a142Tests(TestCase):
         from .intelligence_pipeline import ZeldaIntelligencePipelineV2
         from .vector_models import DocumentSource, IntelligenceMemo
         user = get_user_model().objects.create_user('review377_writer', password='x')
-        doc = DocumentSource.objects.create(filename='mc.pptx', source_entity='ManyChat', uploaded_by=user,
+        doc = DocumentSource.objects.create(extraction_uncovered_sentences=0, filename='mc.pptx', source_entity='ManyChat', uploaded_by=user,
                                             document_type='pitch_deck')
         payload = memo101_payload()
         context = GroundedContext(document_id=doc.id, company='ManyChat', built_for='test', items=tuple(items_from(payload)),
@@ -2566,7 +2600,7 @@ class PipelineReview9b28e14Tests(TestCase):
         from .intelligence_pipeline import ZeldaIntelligencePipelineV2
         from .vector_models import DocumentSource, IntelligenceMemo
         user = get_user_model().objects.create_user('review9b2_writer', password='x')
-        doc = DocumentSource.objects.create(filename='mc.pptx', source_entity='ManyChat', uploaded_by=user,
+        doc = DocumentSource.objects.create(extraction_uncovered_sentences=0, filename='mc.pptx', source_entity='ManyChat', uploaded_by=user,
                                             document_type='pitch_deck')
         payload = memo101_payload()
         context = GroundedContext(document_id=doc.id, company='ManyChat', built_for='test', items=tuple(items_from(payload)),
@@ -2711,7 +2745,7 @@ class PipelineReview8d7f8dcTests(TestCase):
         from .intelligence_pipeline import ZeldaIntelligencePipelineV2
         from .vector_models import DocumentSource, IntelligenceMemo
         user = get_user_model().objects.create_user('review8d7_writer', password='x')
-        doc = DocumentSource.objects.create(filename='mc.pptx', source_entity='ManyChat', uploaded_by=user,
+        doc = DocumentSource.objects.create(extraction_uncovered_sentences=0, filename='mc.pptx', source_entity='ManyChat', uploaded_by=user,
                                             document_type='pitch_deck')
         payload = memo101_payload()
         context = GroundedContext(document_id=doc.id, company='ManyChat', built_for='test', items=tuple(items_from(payload)),
@@ -2829,7 +2863,7 @@ class PipelineReviewA6dcddfTests(TestCase):
         from .intelligence_pipeline import ZeldaIntelligencePipelineV2
         from .vector_models import DocumentSource, IntelligenceMemo
         user = get_user_model().objects.create_user('reviewa6d_writer', password='x')
-        doc = DocumentSource.objects.create(filename='mc.pptx', source_entity='ManyChat', uploaded_by=user,
+        doc = DocumentSource.objects.create(extraction_uncovered_sentences=0, filename='mc.pptx', source_entity='ManyChat', uploaded_by=user,
                                             document_type='pitch_deck')
         payload = memo101_payload()
         context = GroundedContext(document_id=doc.id, company='ManyChat', built_for='test', items=tuple(items_from(payload)),
@@ -2948,7 +2982,7 @@ class PipelineReview72418e2Tests(TestCase):
         from .intelligence_pipeline import ZeldaIntelligencePipelineV2
         from .vector_models import DocumentSource, IntelligenceMemo
         user = get_user_model().objects.create_user('review724_writer', password='x')
-        doc = DocumentSource.objects.create(filename='mc.pptx', source_entity='ManyChat', uploaded_by=user,
+        doc = DocumentSource.objects.create(extraction_uncovered_sentences=0, filename='mc.pptx', source_entity='ManyChat', uploaded_by=user,
                                             document_type='pitch_deck')
         payload = memo101_payload()
         context = GroundedContext(document_id=doc.id, company='ManyChat', built_for='test', items=tuple(items_from(payload)),
@@ -3091,7 +3125,7 @@ class PipelineReview71ece83Tests(TestCase):
         from .intelligence_pipeline import ZeldaIntelligencePipelineV2
         from .vector_models import DocumentSource, IntelligenceMemo
         user = get_user_model().objects.create_user('review71e_writer', password='x')
-        doc = DocumentSource.objects.create(filename='mc.pptx', source_entity='ManyChat', uploaded_by=user,
+        doc = DocumentSource.objects.create(extraction_uncovered_sentences=0, filename='mc.pptx', source_entity='ManyChat', uploaded_by=user,
                                             document_type='pitch_deck')
         payload = memo101_payload()
         context = GroundedContext(document_id=doc.id, company='ManyChat', built_for='test', items=tuple(items_from(payload)),
@@ -3254,7 +3288,7 @@ class PipelineReview8f11844Tests(TestCase):
         from .grounded_context import GroundedContext
         from .vector_models import DocumentSource
         user = get_user_model().objects.create_user(username, password='x')
-        doc = DocumentSource.objects.create(filename='mc.pptx', source_entity='ManyChat', uploaded_by=user,
+        doc = DocumentSource.objects.create(extraction_uncovered_sentences=0, filename='mc.pptx', source_entity='ManyChat', uploaded_by=user,
                                             document_type='pitch_deck')
         return doc, GroundedContext(document_id=doc.id, company='ManyChat', built_for='test', items=tuple(items),
                                     gaps=(), verification='complete', analysis_confidence=0.5,
@@ -3332,6 +3366,8 @@ OPEN_102_BEFORE = "while a separate page states '500M messages/month' [C3, S3]."
 OPEN_102_AFTER = "while a separate page states '500M messages/month' [C2, S3]."
 BMA_102_BEFORE = "see consistency note on [C3, S2] vs [C3, S3])"
 BMA_102_AFTER = "see consistency note on [C3, S2] vs [C2, S3])"
+# Not stated by S3 ("500M messages/month"): removed by the structural inference rule (fixture order 10715b06).
+BMA_102_INFERENCE = ', indicating platform-level usage'
 # OF-1005: the same sentence's own placing, unchanged.
 BMA_102_PLACES = ("in a slide headed 'Traction by Apr-16' [S1, S2], and 500M messages/month elsewhere [S3], indicating "
                   "platform-level usage")
@@ -3467,7 +3503,7 @@ class PipelineMemo102Tests(TestCase):
         from .intelligence_pipeline import ZeldaIntelligencePipelineV2
         from .vector_models import DocumentSource, IntelligenceMemo
         user = get_user_model().objects.create_user('memo102_writer', password='x')
-        doc = DocumentSource.objects.create(filename='mc.pptx', source_entity='ManyChat', uploaded_by=user,
+        doc = DocumentSource.objects.create(extraction_uncovered_sentences=0, filename='mc.pptx', source_entity='ManyChat', uploaded_by=user,
                                             document_type='pitch_deck')
         payload = memo102_payload()
         context = GroundedContext(document_id=doc.id, company='ManyChat', built_for='test', items=tuple(items_from(payload)),
@@ -3478,14 +3514,16 @@ class PipelineMemo102Tests(TestCase):
         with mock.patch.object(pipeline, '_call_claude_for_memo', return_value=dict(raw)):
             pipeline._generate_memo(context)
         memo = IntelligenceMemo.objects.get(document_id=doc.id)
-        self.assertEqual(memo.base_scenario, stored['base_scenario'].replace(BASE_102_BEFORE, BASE_102_AFTER))
-        self.assertEqual(memo.open_concerns, stored['open_concerns'].replace(OPEN_102_BEFORE, OPEN_102_AFTER))
+        self.assertEqual(memo.base_scenario, written(stored['base_scenario'].replace(BASE_102_BEFORE, BASE_102_AFTER)))
+        self.assertEqual(memo.open_concerns, written(stored['open_concerns'].replace(OPEN_102_BEFORE, OPEN_102_AFTER)))
         self.assertEqual(memo.business_model_analysis,
-                         stored['business_model_analysis'].replace(BMA_102_BEFORE, BMA_102_AFTER))
-        for key in ('executive_summary', 'information_readiness', 'supported_points', 'risk_assessment',
+                         written(stored['business_model_analysis'].replace(BMA_102_BEFORE, BMA_102_AFTER)
+                                 .replace(BMA_102_INFERENCE, '')))
+        assert_points_from_records(self, memo, context)
+        for key in ('executive_summary', 'risk_assessment',
                     'upside_scenario', 'downside_scenario', 'zelda_advantage', 'financial_analysis',
                     'questions_for_management'):
-            self.assertEqual(getattr(memo, key), stored[key], key)
+            self.assertEqual(getattr(memo, key), written(stored[key]), key)
 
 
 def _evidence(ref, kind, statement, page, context=''):
@@ -4028,6 +4066,8 @@ UPSIDE_103_BEFORE = "at the time of the 'Traction by Apr-16' slide — consisten
 UPSIDE_103_AFTER = ("at the time of the 'Traction by Apr-16' slide ('Traction by Apr-16' heads page 10, which states "
                     "140 000+ bots [S1]; the deck states 500M messages/month [S3] on page 12, with no date context) — "
                     "consistent with")
+PROBLEM_104_INFERENCE = ' — suggesting ManyChat provides a platform enabling users to build and deploy messaging bots'
+UPSIDE_103_INFERENCE = ' — consistent with a network-effect-driven software business approaching scale'
 UPSIDE_103_CONDITION = ("If the company's self-reported 140,000+ bots [S1] and 500M messages/month [S3] are accurate and "
                         "the per-month figure is the correct basis, ManyChat would represent a platform with significant "
                         "throughput")
@@ -4152,7 +4192,7 @@ class PipelineMemo103Tests(TestCase):
         from .intelligence_pipeline import ZeldaIntelligencePipelineV2
         from .vector_models import DocumentSource, IntelligenceMemo
         user = get_user_model().objects.create_user('memo103_writer', password='x')
-        doc = DocumentSource.objects.create(filename='mc.pptx', source_entity='ManyChat', uploaded_by=user,
+        doc = DocumentSource.objects.create(extraction_uncovered_sentences=0, filename='mc.pptx', source_entity='ManyChat', uploaded_by=user,
                                             document_type='pitch_deck')
         payload = memo103_payload()
         context = GroundedContext(document_id=doc.id, company='ManyChat', built_for='test', items=tuple(items_from(payload)),
@@ -4163,12 +4203,16 @@ class PipelineMemo103Tests(TestCase):
         with mock.patch.object(pipeline, '_call_claude_for_memo', return_value=dict(raw)):
             pipeline._generate_memo(context)
         memo = IntelligenceMemo.objects.get(document_id=doc.id)
-        self.assertEqual(memo.base_scenario, stored['base_scenario'].replace(BASE_103_BEFORE, BASE_103_AFTER))
-        self.assertEqual(memo.upside_scenario, stored['upside_scenario'].replace(UPSIDE_103_BEFORE, UPSIDE_103_AFTER))
-        for key in ('executive_summary', 'information_readiness', 'supported_points', 'risk_assessment',
+        self.assertEqual(memo.base_scenario, written(stored['base_scenario'].replace(BASE_103_BEFORE, BASE_103_AFTER)))
+        # The dash-led reading stays: the sentence is a conditional ("If the company's self-reported ... are
+        # accurate ..."), a scenario's hypothesis and not an asserted inference (fixture order 2779021f).
+        self.assertEqual(memo.upside_scenario, written(stored['upside_scenario'].replace(UPSIDE_103_BEFORE, UPSIDE_103_AFTER)))
+        self.assertIn(UPSIDE_103_INFERENCE.strip(' —'), memo.upside_scenario)
+        assert_points_from_records(self, memo, context)
+        for key in ('executive_summary', 'risk_assessment',
                     'open_concerns', 'downside_scenario', 'zelda_advantage', 'financial_analysis',
                     'business_model_analysis', 'questions_for_management', 'problem_solution'):
-            self.assertEqual(getattr(memo, key), stored[key], key)
+            self.assertEqual(getattr(memo, key), written(stored[key]), key)
 
 
 # OF-1102 and nearby variants: an affirmative clause dating page 12's figure by page 10's heading. The verification
@@ -4630,6 +4674,10 @@ class Memo104StoredSectionsTests(SimpleTestCase):
         self.assertEqual({k for k in stored if out[k] != stored[k]}, {'business_model_analysis'})
 
 
+WWCTP_104_ASSERTED = ' that is currently absent from the extracted evidence.'
+WWCTP_104_RENDERED = '. It does not state revenue, gross margin, burn, or runway.'
+
+
 class PipelineMemo104Tests(TestCase):
     """The memo writer itself (intelligence_pipeline._generate_memo) stores the repaired memo-104 reply."""
 
@@ -4640,7 +4688,7 @@ class PipelineMemo104Tests(TestCase):
         from .intelligence_pipeline import ZeldaIntelligencePipelineV2
         from .vector_models import DocumentSource, IntelligenceMemo
         user = get_user_model().objects.create_user('memo104_writer', password='x')
-        doc = DocumentSource.objects.create(filename='mc.pptx', source_entity='ManyChat', uploaded_by=user,
+        doc = DocumentSource.objects.create(extraction_uncovered_sentences=0, filename='mc.pptx', source_entity='ManyChat', uploaded_by=user,
                                             document_type='pitch_deck')
         payload = memo104_payload()
         context = GroundedContext(document_id=doc.id, company='ManyChat', built_for='test', items=tuple(items_from(payload)),
@@ -4652,13 +4700,19 @@ class PipelineMemo104Tests(TestCase):
             pipeline._generate_memo(context)
         memo = IntelligenceMemo.objects.get(document_id=doc.id)
         self.assertEqual(memo.questions_for_management,
-                         stored['questions_for_management'].replace(Q5_104_STORED, Q5_104_AFTER))
+                         written(stored['questions_for_management'].replace(Q5_104_STORED, Q5_104_AFTER)))
         self.assertEqual(memo.business_model_analysis,
-                         stored['business_model_analysis'].replace(BM_104_BEFORE, BM_104_AFTER))
-        for key in ('executive_summary', 'information_readiness', 'supported_points', 'risk_assessment',
+                         written(stored['business_model_analysis'].replace(BM_104_BEFORE, BM_104_AFTER)))
+        assert_points_from_records(self, memo, context)
+        for key in ('executive_summary', 'risk_assessment',
                     'open_concerns', 'upside_scenario', 'base_scenario', 'downside_scenario', 'zelda_advantage',
                     'financial_analysis', 'what_would_change_the_picture', 'problem_solution'):
-            self.assertEqual(getattr(memo, key), stored[key], key)
+            expected = stored[key].replace(PROBLEM_104_INFERENCE, '') if key == 'problem_solution' else stored[key]
+            if key == 'what_would_change_the_picture':
+                # What the deck omits is rendered from the records (fixture order 9d03c36d): it states the $23.1M
+                # raised, so the funding picture is not "absent"; revenue, margin, burn and runway are.
+                expected = expected.replace(WWCTP_104_ASSERTED, WWCTP_104_RENDERED)
+            self.assertEqual(getattr(memo, key), written(expected), key)
 
 
 # F-1: the figure's phrase is whole words. A tail word ends where the word ends; a longer word sharing its first letters

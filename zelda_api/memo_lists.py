@@ -84,6 +84,53 @@ def memo_list_items(value):
     return _bullet_items(text)
 
 
+# A scenario section (upside/base/downside) is three labelled lines. The model
+# sometimes answers one as an object -- {"disclosed": ..., "missing": ...,
+# "a_reviewer_could_ask": ...} -- and memo_text then stored and showed it as
+# raw JSON (IC Memo QA order 7482f0b1). Such an object, native or as JSON
+# text, reads as the same three lines a plain-text scenario uses. Only an
+# object whose every key is one of these labels and whose every value is text
+# qualifies; anything else is handled exactly as before.
+SCENARIO_LABELS = (
+    ('Disclosed', ('disclosed',)),
+    ('Missing', ('missing',)),
+    ('A reviewer could ask', ('a_reviewer_could_ask', 'reviewer_could_ask', 'a_reviewer_could_ask_',
+                              'reviewer_question', 'question')),
+)
+_SCENARIO_KEYS = {alias: label for label, aliases in SCENARIO_LABELS for alias in aliases}
+
+
+def _scenario_key(key):
+    return re.sub(r'[^a-z]+', '_', key.lower()).strip('_') if isinstance(key, str) else None
+
+
+def scenario_lines(value):
+    """The scenario object as "Disclosed: ..." lines, or None when it is not one."""
+    if isinstance(value, str):
+        text = value.strip()
+        if not (text.startswith('{') and text.endswith('}')) or len(text) > MAX_LITERAL_CHARS:
+            return None
+        try:
+            value = json.loads(text)
+        except _PARSE_ERRORS:
+            return None
+    if not isinstance(value, dict) or not value:
+        return None
+    found = {}
+    for key, part in value.items():
+        label = _SCENARIO_KEYS.get(_scenario_key(key))
+        if label is None or label in found:
+            return None
+        items = memo_list_items(part) if isinstance(part, (list, tuple)) else None
+        if items is not None:
+            part = '; '.join(items)
+        if not isinstance(part, str):
+            return None
+        found[label] = ' '.join(part.split())
+    return '\n'.join(f'{label}: {found[label]}' for label, _ in SCENARIO_LABELS
+                     if found.get(label))
+
+
 def memo_text(value):
     """
     The section as plain text: a list becomes one "- item" line per item, with
@@ -93,6 +140,9 @@ def memo_text(value):
     a value that is neither text nor a list of strings is serialised whole as
     JSON rather than repr'd or dropped.
     """
+    scenario = scenario_lines(value)
+    if scenario is not None:
+        return scenario
     items = memo_list_items(value)
     if items is not None:
         return '\n'.join('- ' + item.replace('\n', '\n' + _CONTINUATION) for item in items)

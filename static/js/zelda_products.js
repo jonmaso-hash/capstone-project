@@ -95,8 +95,11 @@
         return Array.from(panel.querySelectorAll('[name="pack-report"]:checked')).map(input => input.value);
     }
 
-    function valuationBlockReason(panel, reports) {
+    function checkoutEvidenceBlockReason(panel, reports) {
         const product = panel.dataset.product;
+        if (product === 'ic_memo') {
+            return evidence?.pitch_deck_block_reason || '';
+        }
         if (product === 'valuation' || product === 'complete_bundle'
             || (product === 'three_pack' && reports.includes('valuation'))) {
             return evidence?.valuation_block_reason || '';
@@ -171,7 +174,7 @@
             if (checkout) {
                 const reports = selectedReports(panel);
                 const packValid = panel.dataset.product !== 'three_pack' || reports.length === 3;
-                const blockReason = valuationBlockReason(panel, reports);
+                const blockReason = checkoutEvidenceBlockReason(panel, reports);
                 checkout.disabled = awaitingEvidence || !packValid || Boolean(blockReason);
                 const evidenceStatus = panel.querySelector('.zelda-valuation-evidence-status');
                 if (evidenceStatus) evidenceStatus.textContent = blockReason;
@@ -418,7 +421,7 @@
             checkout.addEventListener('click', async event => {
                 const button = event.currentTarget;
                 const reports = selectedReports(panel);
-                if (button.disabled || !evidence || pendingEvidence || valuationBlockReason(panel, reports)) return;
+                if (button.disabled || !evidence || pendingEvidence || checkoutEvidenceBlockReason(panel, reports)) return;
                 button.disabled = true;
                 status(panel, 'Opening Stripe Checkout…');
                 try {

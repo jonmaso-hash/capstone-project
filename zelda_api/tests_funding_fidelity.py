@@ -426,9 +426,15 @@ class MemoWriterTests(TestCase):
             self.assertNotIn('$23.1M raise ', text)
             self.assertIn('Pitch Deck Hunt', text)
 
+    def assert_calculated(self, text):
+        """Information Readiness is calculated (memo_readiness), so no model prose about $23.1M reaches it."""
+        self.assertRegex(text, r'^Score: \d{1,3}/100\n')
+        self.assertIn('Capital already raised: 5/5', text)
+        self.assertNotIn('self-reported, unverified): $23.1M', text)
+
     def test_stored_memo_is_faithful_and_structure_is_unchanged(self):
         memo, call, profile = self.generate()
-        self.assertIn('(reported by Pitch Deck Hunt, unverified): $23.1M', memo.information_readiness)
+        self.assert_calculated(memo.information_readiness)
         self.assertIn('$23.1M raised figure (per Pitch Deck Hunt) [S', memo.open_concerns)
         self.assertIn(f'operate on {NO_PREMISE}.', memo.open_concerns)
         self.assertIn('$23.1M funding raised (per Pitch Deck Hunt) would', memo.what_would_change_the_picture)
@@ -474,7 +480,7 @@ class MemoWriterTests(TestCase):
         api = surfaces['investor memo API (Lite)'].json()
         self.assertEqual((api['tier'], api['locked']), ('lite', True))     # tier permission unchanged
         self.assertNotIn('questions_for_management', api['lite_sections'])
-        self.assert_faithful(api['lite_sections']['information_readiness'], 'Lite API information_readiness')
+        self.assert_calculated(api['lite_sections']['information_readiness'])
         self.assert_faithful(api['lite_sections']['open_concerns'], 'Lite API open_concerns')
         self.assert_faithful(api['lite_sections']['what_would_change_the_picture'], 'Lite API what_would_change')
         for name in ('staff IC memo (full)', 'staff Markdown', 'owner IC memo (Lite)'):
@@ -533,7 +539,7 @@ class MemoWriterTests(TestCase):
                     'What is the current monthly cash burn, and what is the implied runway from existing funds?'],
             }
         memo, call, _ = self.generate(memo95)
-        self.assertIn('• Funding raised (reported by Pitch Deck Hunt): $23.1M [S', memo.information_readiness)
+        self.assert_calculated(memo.information_readiness)
         self.assertNotIn('reported by Pitch Deck Hunt funding raised', memo.information_readiness)
         self.assertIn('This would allow the traction figures', memo.what_would_change_the_picture)
         self.assertIn('against runway (which needs a dated cash balance and burn rate; neither is in the evidence).',
@@ -566,7 +572,7 @@ class MemoWriterTests(TestCase):
             with self.subTest(surface=name):
                 self.assertNotIn('reported by Pitch Deck Hunt funding raised', text)
                 self.assertNotIn('remaining runway', text)
-        self.assertIn('Funding raised (reported by Pitch Deck Hunt): $23.1M', lite['lite_sections']['information_readiness'])
+        self.assert_calculated(lite['lite_sections']['information_readiness'])
 
 
 def both_guards(text, items, company='ManyChat'):
