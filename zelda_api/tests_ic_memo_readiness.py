@@ -385,17 +385,34 @@ class QueueGuardTests(TestCase):
     def setUp(self):
         from celery.worker import control
         from celery.worker.consumer.consumer import Consumer
+        from celery.worker.consumer.tasks import Tasks
         super().setUp()
         readiness._worker_state.clear()
         self.addCleanup(readiness._worker_state.clear)
-        saved = (Consumer.add_task_queue, control.Panel.data['add_consumer'], control.Panel.meta['add_consumer'])
+        saved = (Consumer.add_task_queue, control.Panel.data['add_consumer'], control.Panel.meta['add_consumer'],
+                 Tasks.start)
 
         def restore():
             Consumer.add_task_queue = saved[0]
             control.Panel.data['add_consumer'], control.Panel.meta['add_consumer'] = saved[1], saved[2]
+            Tasks.start = saved[3]
         self.addCleanup(restore)
         worker_readiness.install_queue_guard()
-        self.Consumer, self.control = Consumer, control
+        self.Consumer, self.control, self.Tasks = Consumer, control, Tasks
+
+    def reconnect(self, app, renderer, failing=False):
+        """The consumer (re)start step, as after a broker reconnect, through the installed guard; returns the queues
+        the rebuilt task consumer is given (Celery builds it from the selection)."""
+        built = []
+        original = mock.Mock(side_effect=lambda step, c: built.append(tuple(c.app.amqp.queues.consume_from)))
+        self.Tasks.start = original
+        worker_readiness.install_queue_guard()  # wraps the stand-in for Celery's start
+        result = (False, 'broken') if failing else readiness.renderer_self_test()
+        with self.settings(ZELDA_IC_MEMO_EVIDENCE_RENDERER=renderer), \
+                mock.patch('zelda_api.ic_memo_readiness.renderer_self_test', return_value=result):
+            self.Tasks.start(object(), SimpleNamespace(app=app, hostname='celery@w'))
+        original.assert_called_once()
+        return built[0]
 
     def consumer(self):
         """The real Consumer.add_task_queue on a real queue selection; only the broker-side consumer is a stand-in."""
@@ -426,6 +443,29 @@ class QueueGuardTests(TestCase):
         self.assertEqual(self.join(False, 'reports'), (['reports'], ('celery', 'reports')))
         self.assertEqual(self.join(True, 'ic_memo'), (['ic_memo'], ('celery', 'ic_memo')))
 
+    def joined_app(self, *extra):
+        from celery import Celery
+        app = Celery('readiness-reconnect-test', set_as_current=False)
+        app.amqp.queues.select(['celery'])
+        for name in extra:
+            app.amqp.queues.select_add(name)  # what add_task_queue leaves in the selection
+        return app
+
+    def test_a_reconnect_after_the_self_test_fails_does_not_restore_the_queue(self):
+        app = self.joined_app('ic_memo', 'reports')
+        self.assertEqual(self.reconnect(app, renderer=True, failing=True), ('celery', 'reports'))
+        self.assertEqual(self.reconnect(app, renderer=True), ('celery', 'reports'))  # rejoins only on a restart
+
+    def test_a_reconnect_keeps_every_queue_of_a_ready_worker(self):
+        self.assertEqual(self.reconnect(self.joined_app('ic_memo', 'reports'), renderer=True),
+                         ('celery', 'ic_memo', 'reports'))
+        self.assertEqual(self.reconnect(self.joined_app('reports'), renderer=False), ('celery', 'reports'))
+
+    def test_a_failing_check_still_starts_the_consumer(self):
+        app = self.joined_app('ic_memo')
+        with mock.patch('zelda_api.worker_readiness.drop_ic_memo_unless_ready', side_effect=RuntimeError('db')):
+            self.assertEqual(self.reconnect(app, renderer=True), ('celery', 'ic_memo'))
+
     def test_the_add_consumer_command_reports_the_refusal(self):
         command = self.control.Panel.data['add_consumer']
         state = SimpleNamespace(consumer=SimpleNamespace(call_soon=mock.Mock(), add_task_queue=mock.Mock()))
@@ -451,6 +491,40 @@ class QueueGuardTests(TestCase):
         with self.settings(ZELDA_IC_MEMO_EVIDENCE_RENDERER=False):
             worker_readiness.on_after_setup(sender='celery@w', instance=SimpleNamespace(app=app, hostname='celery@w'))
         self.assertTrue(getattr(self.Consumer.add_task_queue, 'ic_memo_guard', False))
+
+
+@override_settings(**GATE)
+class ReconnectSequenceTests(WorkerHookMixin, TestCase):
+    """Joined while ready, self-test then fails, broker reconnect: the rebuilt consumer has no IC Memo queue."""
+
+    def test_join_then_failing_self_test_then_reconnect(self):
+        from celery import Celery
+        from celery.worker.consumer.tasks import Tasks
+        saved = Tasks.start
+        self.addCleanup(setattr, Tasks, 'start', saved)
+        app = Celery('readiness-sequence-test', set_as_current=False)
+        app.amqp.queues.select(['celery'])
+        flaky = FakeConsumer('celery@flaky')
+        flaky.add_task_queue.side_effect = lambda name: (flaky._add(name), app.amqp.queues.select_add(name))
+        self.start('celery@flaky', consumer=flaky)  # self-test passes: joins
+        self.assertEqual(tuple(app.amqp.queues.consume_from), ('celery', 'ic_memo'))
+        self.assertTrue(readiness.checkout_readiness()[0])
+        broken = mock.patch('zelda_api.ic_memo_readiness.renderer_self_test', return_value=(False, 'broken'))
+        with self.settings(ZELDA_IC_MEMO_EVIDENCE_RENDERER=True), broken:
+            worker_readiness.beat_once(flaky.app, 'celery@flaky')  # the heartbeat sees it: checkout closes
+            self.assertEqual(readiness.checkout_readiness(),
+                             (False, 'IC Memo worker(s) not renderer-ready: celery@flaky'))
+            # broker connection lost: Celery restarts the Tasks step, which builds a new task consumer
+            Tasks.start = mock.Mock(side_effect=lambda step, c: setattr(
+                flaky.task_consumer, 'queues', [SimpleNamespace(name=n) for n in c.app.amqp.queues.consume_from]))
+            worker_readiness.install_queue_guard()
+            Tasks.start(object(), SimpleNamespace(app=app, hostname='celery@flaky'))
+            self.assertEqual(flaky.queue_names(), {'celery'})
+            worker_readiness.beat_once(flaky.app, 'celery@flaky')
+        self.assertFalse(IcMemoWorkerReadiness.objects.get(hostname='celery@flaky').consumes_ic_memo_queue)
+        self.assertEqual(readiness.checkout_readiness(), (False, 'no live worker consumes the IC Memo queue'))
+        self.start('celery@ready')  # an eligible worker opens it again
+        self.assertTrue(readiness.checkout_readiness()[0])
 
 
 @override_settings(**GATE)

@@ -14,7 +14,10 @@ these hooks asked for: a worker started with -Q naming the queue, or re-subscrib
 consumer, so a consumer that is not renderer-ready closes checkout. Before the consumer starts, a worker that is not
 renderer-ready also drops the queue from its own selection, so it does not take IC Memo work in the first place.
 At runtime, joining the queue (a remote add_consumer, or anything else that calls Consumer.add_task_queue) re-runs
-the self-test and is refused unless it passes; the add_consumer reply then reports the refusal. Other queues and queue
+the self-test and is refused unless it passes; the add_consumer reply then reports the refusal. A broker reconnect
+rebuilds the task consumer from the worker's queue selection without add_task_queue, so every consumer (re)start
+re-runs the self-test first and drops the queue from the selection if it fails: a worker whose renderer broke after
+it joined does not get the queue back. It rejoins only when restarted renderer-ready. Other queues and queue
 inspection are unaffected. The heartbeat's report of the real subscription stays as the backstop.
 """
 import functools
@@ -69,18 +72,49 @@ def may_join_ic_memo():
     return worker_renderer_ready(refresh=True)
 
 
+def drop_ic_memo_unless_ready(app, hostname, when):
+    """Before a task consumer is built from the queue selection: keep the IC Memo queue in it only if the self-test
+    passes now. True when the queue was dropped."""
+    from .ic_memo_readiness import IC_MEMO_QUEUE
+    queues = app.amqp.queues
+    if IC_MEMO_QUEUE not in queues.consume_from or may_join_ic_memo():
+        return False
+    queues.deselect(IC_MEMO_QUEUE)
+    logger.warning('IC Memo readiness: %s is not renderer-ready at %s; it will not consume the IC Memo queue',
+                   hostname, when)
+    return True
+
+
 def install_queue_guard():
     """Worker processes only (celeryd_after_setup). Idempotent.
 
     Consumer.add_task_queue is the one way a running worker joins a queue (the add_consumer control command and
     _sync_queue both call it): a join that names the IC Memo queue is refused unless the self-test passes now. The
     add_consumer command is re-registered under the same name and arguments so a refused request replies with an
-    error instead of "ok"; every other queue goes through unchanged."""
+    error instead of "ok"; every other queue goes through unchanged. The Tasks bootstep's start, which builds the task
+    consumer from the queue selection on the first start and after every broker reconnect, first drops the IC Memo
+    queue from the selection unless the self-test passes."""
     from celery.worker import control
     from celery.worker.consumer.consumer import Consumer
+    from celery.worker.consumer.tasks import Tasks
+
+    original_start = Tasks.start
+    if getattr(original_start, 'ic_memo_guard', False) is not True:
+        @functools.wraps(original_start)
+        def start(self, c):
+            try:
+                drop_ic_memo_unless_ready(c.app, getattr(c, 'hostname', '?'), 'consumer start or reconnect')
+            except Exception:
+                # The consumer must still start for its other queues; the heartbeat reports the subscription and
+                # require_renderer refuses IC Memo work on a worker that is not ready.
+                logger.exception('IC Memo readiness: could not check the IC Memo queue before the consumer started')
+            return original_start(self, c)
+
+        start.ic_memo_guard = True
+        Tasks.start = start
 
     original_add = Consumer.add_task_queue
-    if not getattr(original_add, 'ic_memo_guard', False):
+    if getattr(original_add, 'ic_memo_guard', False) is not True:
         @functools.wraps(original_add)
         def add_task_queue(self, queue, exchange=None, exchange_type=None, routing_key=None, **options):
             if names_ic_memo(queue, exchange, routing_key) and not may_join_ic_memo():
@@ -93,7 +127,7 @@ def install_queue_guard():
         Consumer.add_task_queue = add_task_queue
 
     original_command = control.Panel.data.get('add_consumer')
-    if original_command is not None and not getattr(original_command, 'ic_memo_guard', False):
+    if original_command is not None and getattr(original_command, 'ic_memo_guard', False) is not True:
         meta = control.Panel.meta.get('add_consumer')
 
         def add_consumer(state, queue, exchange=None, exchange_type=None, routing_key=None, **options):
@@ -159,21 +193,16 @@ def on_after_setup(sender=None, instance=None, **kwargs):
     so it stays dropped. The row is rewritten at once (not consuming), so a fresh row left by an abruptly stopped
     worker of the same name stops speaking for this process before it takes any work."""
     from django.db import close_old_connections
-    from .ic_memo_readiness import IC_MEMO_QUEUE, record_heartbeat, worker_renderer_ready
+    from .ic_memo_readiness import record_heartbeat
     hostname = str(sender or getattr(instance, 'hostname', '') or f'celery@{socket.gethostname()}')
     try:
         install_queue_guard()
     except Exception:
         logger.exception('IC Memo readiness: could not install the IC Memo queue guard on %s', hostname)
-    ready = worker_renderer_ready(refresh=True)
     app = getattr(instance, 'app', None)
-    if not ready and app is not None:
+    if app is not None:
         try:
-            queues = app.amqp.queues
-            if IC_MEMO_QUEUE in queues.consume_from:
-                queues.deselect(IC_MEMO_QUEUE)
-                logger.warning('IC Memo readiness: %s is not renderer-ready; it will not consume the IC Memo queue '
-                               'named in its queue selection', hostname)
+            drop_ic_memo_unless_ready(app, hostname, 'startup (its -Q selection)')
         except Exception:
             logger.exception('IC Memo readiness: could not drop the IC Memo queue for %s', hostname)
     try:
