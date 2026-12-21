@@ -6,6 +6,7 @@ from datetime import datetime
 from .protocol import FoundryStandardMixin 
 from .truth_delta_models import ClaimedDatapoint, TruthDeltaReport
 from .entity_verification_models import EntityVerificationReport  # noqa: F401 - imported so Django registers the model at app load, not via admin.py
+from .readiness_models import IcMemoWorkerReadiness  # noqa: F401 - registered at app load
 
 
 class LibraryHiddenItem(models.Model):

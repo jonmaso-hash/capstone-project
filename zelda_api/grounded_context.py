@@ -124,7 +124,11 @@ class GroundedItem:
     source_context: str = ''                   # dated heading over it, e.g. "Traction by Apr-16"
     as_of: str = ''                            # the figure's own period end, or 'not stated'
     dates_not_as_of: Tuple[str, ...] = ()      # dates in its sentence that are not its as-of date
+    # "as of August 31, 2026" written in the figure's own sentence: how the deck dates it. Wording
+    # only -- never a structured as_of (funding_fidelity reads as_of alone).
+    stated_date: str = ''
     time_wording_allowed: Tuple[str, ...] = () # "to date" etc., only if its own source says so
+    stated_source: str = ''                    # the source the deck gives for the figure ("Source: ..." under it)
 
     def __post_init__(self):
         if self.status not in STATES:
@@ -148,6 +152,10 @@ class GroundedContext:
     # (kind, refs, note) built from claim values, units and pages -- never
     # source text -- and is not a verification state.
     consistency_notes: Tuple[Tuple[str, Tuple[str, ...], str], ...] = field(default=())
+    # The records the evidence renderer reads (QA flag ZELDA_IC_MEMO_EVIDENCE_RENDERER): claims, the latest Truth
+    # Delta report's check outcomes and the deck's text layer, read here, where the context is authorized. None
+    # unless build() was asked for them; never part of the prompt payload.
+    evidence: Optional[dict] = field(default=None, compare=False, hash=False, repr=False)
 
     @property
     def citations_count(self):
@@ -159,11 +167,13 @@ class GroundedContext:
     # -- construction -----------------------------------------------------------
 
     @classmethod
-    def build(cls, principal, document):
+    def build(cls, principal, document, evidence_records=False):
         """
         The context for generating from `document`, for `principal`. Refuses
         without a principal, and refuses a principal who may not read the
         document's text -- generation is not a route around retrieval.
+        With evidence_records, the context also carries the records the
+        evidence renderer reads (see `evidence`).
         """
         auth = authorize(require_principal(principal))
         if not auth.text_permitted(document):
@@ -204,6 +214,7 @@ class GroundedContext:
             analysis_confidence=compute_overall_confidence(insights),
             insight_ids=tuple(i.id for i in insights[:MAX_STATEMENTS]),
             consistency_notes=_consistency_notes(claims, items),
+            evidence=_evidence_records(document, claims, report) if evidence_records else None,
         )
 
     # -- what the model receives ------------------------------------------------
@@ -232,6 +243,8 @@ class GroundedContext:
                     **({'narrator': item.narrator} if item.narrator else {}),
                     **({'source_context': item.source_context} if item.source_context else {}),
                     **({'dates_not_as_of': list(item.dates_not_as_of)} if item.dates_not_as_of else {}),
+                    **({'stated_date': item.stated_date} if item.stated_date else {}),
+                    **({'stated_source': item.stated_source} if item.stated_source else {}),
                     **({'external': [
                         {k: v for k, v in (('role', e.role), ('value', e.value), ('source', e.source),
                                            ('origin', e.origin), ('period', e.period),
@@ -332,7 +345,7 @@ def claim_dating(claim):
     the claim's own structured period and nothing else: a deck's year or a
     slide heading is context, not the date a figure was counted.
     """
-    from .claim_context import time_wording_in, unbound_dates
+    from .claim_context import stated_date, time_wording_in, unbound_dates
 
     if claim.period_end:
         as_of = claim.period_end.isoformat()
@@ -341,9 +354,11 @@ def claim_dating(claim):
     else:
         as_of = 'not stated'
     sentence = claim.source_sentence or ''
+    stated = stated_date(sentence)
     return {
         'dated': True, 'narrator': claim.narrator or '', 'source_context': claim.source_context or '',
-        'as_of': as_of, 'dates_not_as_of': tuple(unbound_dates(sentence, claim.time_period)),
+        'as_of': as_of, 'stated_date': stated,
+        'dates_not_as_of': tuple(d for d in unbound_dates(sentence, claim.time_period) if d != stated),
         'time_wording_allowed': time_wording_in(sentence),
     }
 
@@ -362,9 +377,26 @@ def _statement_items(document, insights, claims=()):
             ref=f'S{n}', kind='statement', category=insight.category,
             statement=_excerpt(insight.insight_text), status=SELF_REPORTED,
             sources=sources, confidence=insight.confidence_score, insight_id=insight.id,
+            stated_source=getattr(insight, 'stated_source', '') or '',
             **_statement_dating(insight, locations, by_figure),
         ))
     return items
+
+
+def _evidence_records(document, claims, report):
+    """Claims, check outcomes and the deck's text layer, as the evidence renderer reads them (zelda_api/evidence_memo)."""
+    from .vector_models import DocumentSource
+
+    details = (report.details or {}) if report is not None else {}
+    checks = sorted((dict(claim_id=row.get('claim_id'), state=row.get('zelda_state'), reason=row.get('zelda_reason'))
+                     for row in details.get('comparison') or []),
+                    key=lambda c: (c['claim_id'] is None, c['claim_id'] or 0))
+    # Read from the row: the memo task defers the text field.
+    deck_text = DocumentSource.objects.filter(pk=document.pk).values_list('raw_text_full', flat=True).first()
+    return dict(
+        claims=[dict(id=c.id, category=c.category or '', value=c.claimed_value_numeric, period_kind=c.period_kind or '',
+                     page=c.page_number, sentence=c.source_sentence or '') for c in claims],
+        checks=checks, check_engine=report.engine_version if report is not None else None, deck_text=deck_text or '')
 
 
 def _statement_dating(insight, locations, by_figure):

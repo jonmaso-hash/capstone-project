@@ -299,6 +299,21 @@ AUTH_PASSWORD_VALIDATORS = [
     },
 ]
 
+# IC Memo release switches. ZELDA_IC_MEMO_ENABLED (web) lets standalone IC Memo checkout start;
+# ZELDA_IC_MEMO_EVIDENCE_RENDERER (worker) writes the memo's evidence sections from the extraction and check records
+# (zelda_api/evidence_memo) instead of the generated text. Both off by default; with the renderer off the generated
+# path runs.
+ZELDA_IC_MEMO_ENABLED = env.bool('ZELDA_IC_MEMO_ENABLED', default=False)
+ZELDA_IC_MEMO_EVIDENCE_RENDERER = env.bool('ZELDA_IC_MEMO_EVIDENCE_RENDERER', default=False)
+# The image's release (Dockerfile ARG RELEASE_SHA, full git SHA). Web and every worker must report the same one
+# before IC Memo checkout opens; empty keeps it closed.
+RELEASE_SHA = env('RELEASE_SHA', default='')
+# Worker readiness: each worker refreshes its row every REFRESH seconds; a row older than TTL no longer counts.
+# After an abrupt worker stop, checkout can stay open for at most TTL seconds; a clean stop closes it at once.
+# REFRESH must be at most half of TTL, or checkout stays closed.
+ZELDA_IC_MEMO_READINESS_TTL_SECONDS = env.int('ZELDA_IC_MEMO_READINESS_TTL_SECONDS', default=60)
+ZELDA_IC_MEMO_READINESS_REFRESH_SECONDS = env.int('ZELDA_IC_MEMO_READINESS_REFRESH_SECONDS', default=20)
+
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 
 
@@ -426,6 +441,9 @@ MIXPANEL_TRACK_URL = env('MIXPANEL_TRACK_URL', default='https://api.mixpanel.com
 # rather than a new exception in the caller.
 CELERY_TASK_ALWAYS_EAGER = env.bool('CELERY_TASK_ALWAYS_EAGER', default=False)
 CELERY_TASK_EAGER_PROPAGATES = env.bool('CELERY_TASK_EAGER_PROPAGATES', default=False)
+# A paid IC Memo's memo stage goes to the IC Memo queue, which only renderer-ready workers consume
+# (zelda_api.ic_memo_readiness). Every other task keeps the default queue.
+CELERY_TASK_ROUTES = ('zelda_api.ic_memo_readiness.route_task',)
 
 from celery.schedules import crontab
 CELERY_BEAT_SCHEDULE = {

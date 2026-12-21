@@ -42,14 +42,37 @@ STATES_OTHER_METRIC = re.compile(
     r"\bSeries\s+[A-Z]\b|\bpre-seed\b|\bseed\s+round\b|"
     r"\bvaluation\b|\bpre-money\b|\bpost-money\b|"
     r"\butilized\b|\butilization\b|\bline\s+of\s+credit\b|\bbank\s+line\b|"
-    r"\bmarket\s+size\b|\bTAM\b|\bSAM\b|\bSOM\b",
+    r"\bmarket\s+size\b|\bTAM\b|\bSAM\b|\bSOM\b|"
+    # A take rate is a share of each transaction, not revenue: "We take an 18% commission on every
+    # booked session" (QA deck Brindle Bay, slide 3). Only the percentage form: "commission revenue of
+    # $2 million" is still revenue.
+    r"\b\d+(?:\.\d+)?\s*%\s+(?:commission|take\s+rate)\b|\b(?:commission|take\s+rate)\s+(?:of|is)\s+\d+(?:\.\d+)?\s*%",
     re.IGNORECASE,
 )
 
 
 def states_other_metric(text):
     """True when the sentence is plainly about something other than revenue."""
-    return bool(STATES_OTHER_METRIC.search(text or ""))
+    return bool(STATES_OTHER_METRIC.search(text or "")) or unit_price(text)
+
+
+# A price is not revenue. "Annual subscription: $6,000 per warehouse site per
+# year" says what one site pays; read as revenue it became a $6,000 revenue
+# figure beside the company's $840,000 ARR. The amount is a unit price when
+# "per", "/" or "each" ties it to something other than a period of time --
+# "$300K / month" stays revenue with a period (see revenue_field_for).
+# A fee's kind may sit between the amount and its unit: "$2,000 one-time per
+# practice" (QA deck Harborline Dental, slide 5).
+_UNIT_PRICE = re.compile(
+    r"\s*(?:(?:one-?\s?time|upfront|up-front|flat|annual|monthly)\s+)?(?:/\s*|\bper\s+|\beach\s+)"
+    r"(?!(?:month|year|annum|quarter|week|day|hour|mo|yr|qtr)s?\b)[A-Za-z]",
+    re.IGNORECASE)
+
+
+def unit_price(text):
+    """True when the text's first money figure is a price per unit, not a total."""
+    figure = MONEY_FIGURE.search(text or "")
+    return bool(figure and _UNIT_PRICE.match(text, figure.end()))
 
 
 def revenue_field_for(text):
@@ -346,3 +369,8 @@ def currency_value(text):
     the same sentence.
     """
     return currency_amount(text)[0]
+
+
+# Words that say a figure is what a customer pays.
+PRICING_TERMS = re.compile(
+    r"\b(?:subscriptions?|pricing|priced|prices?|fees?|licen[cs]es?|commissions?|memberships?)\b", re.IGNORECASE)

@@ -20,6 +20,7 @@ import json
 from django.conf import settings
 from .financial_metrics import MONEY_FIGURE, currency_amount, usage_basis, usage_unit
 from .usage_basis import join_split_usage_lines
+from .deck_lines import USE_OF_FUNDS, deck_sentences, founder_line, repeated_lines, role_unnamed, without_repeated, stated_source
 
 logger = logging.getLogger(__name__)
 
@@ -46,6 +47,11 @@ def _log_anthropic_usage(response, document_source, call_type):
 
 
 
+# A statement that puts its date ahead of the deck: a goal, a target, a plan.
+_EVENT_AHEAD = re.compile(r'\b(?:goal|target|plan(?:s|ned)?|expect(?:s|ed)?|by\s+(?:end\s+of|the\s+end)|will|launch)\b',
+                          re.IGNORECASE)
+
+
 # The memo's JSON contract with Claude. Stated once here so the prompt, the
 # model and the tests can't drift apart — and so the guard test in
 # tests_no_investment_advice.py has something to read.
@@ -57,25 +63,74 @@ MEMO_JSON_KEYS = (
     'questions_for_management', 'evidence_level',
 )
 
+
+def _section_instructions(keys):
+    """MEMO_SECTION_INSTRUCTIONS for the requested keys only: a paragraph that opens with another section's name is
+    left out; every other paragraph (the general rules) is kept."""
+    others = [k for k in MEMO_JSON_KEYS if k not in keys]
+    return '\n\n'.join(p for p in MEMO_SECTION_INSTRUCTIONS.split('\n\n')
+                       if not any(p.startswith(f'    {k}:') for k in others))
+
 MEMO_SECTION_INSTRUCTIONS = """    ### Instructions per section:
 
-    executive_summary: 2-3 sentences. Company name, what they do, stage, raise amount.
-    Cite specific numbers. No editorializing.
+    executive_summary: 2-3 sentences. Company name, what they do (in the words of the
+    Product evidence item, cited), stage, raise amount.
+    Cite specific numbers. No editorializing. Give any date as the date the document
+    states (rule 12).
 
     problem_solution: What problem do they solve? Who is the customer?
     If not clear from deck, say so explicitly.
+    Describe the product only in the words of its Product evidence item, citing it;
+    if there is no Product item, write that the product is not described.
 
     market_analysis: What market? What size did they claim?
     If no market size stated: "Market size not disclosed in pitch deck."
 
     team_assessment: Name founders if mentioned. State only credentials cited in deck.
     Do not invent experience. If thin on team detail, say so.
+    Give each person's role exactly as the item states it (CEO, CTO). Write Founder or
+    Co-founder only where an item says so; a CEO is not a founder unless stated.
+    Name a person only as a Team evidence item names them, with the role it states,
+    citing it. If an item gives a role with no name, or a name with no role, say
+    which is not stated; never supply one.
 
-    financial_analysis: Current revenue, burn, raise amount, use of proceeds.
-    Format as bullet points. For any missing item write "Not disclosed in pitch deck."
+    financial_analysis: Current revenue, burn, raise amount, use of proceeds, pricing,
+    gross margin and customer count, each as its own bullet point. For any missing item
+    write "Not disclosed in pitch deck."
+    Call each figure what its evidence item calls it: ARR stays ARR, a price stays a
+    price, a cost stays a cost. Never describe a figure as cumulative, total, savings or
+    a customer count unless its evidence item says so, and never fill one bullet with a
+    figure from another (a price is not revenue; a cost is not a customer count). A
+    recurring subscription and a one-time fee are separate prices. Never write that a
+    figure is not disclosed or not found when an evidence item states it.
+    Mark every figure as one of: deck-reported (a statement item), checked against
+    another source with that result (a claim item), or not disclosed. A net loss is the
+    result for its period: never revenue, burn or cash on hand. A target or goal is a
+    target, never an achieved figure or a selling price; give the selling price as not
+    disclosed unless an item states it. Keep a company's qualifiers: "patent pending"
+    is pending, not granted.
+    Never write that a figure is not disclosed when an item states it: customer counts,
+    churn, cash on hand, burn, fees and margins included. A role with no name is
+    reported as that role with the name not disclosed. Only a figure a claim item (C
+    ref) states was checked; in a sentence that says figures were checked, name only
+    those figures, and give deck-reported figures in a separate sentence.
+
+    For every section, scenarios included: cite each statement to the item that says
+    it, and to no other item. Write for a reader: never mention extraction, evidence
+    items, item fields (as_of), confidence scores, or status codes (INSUFFICIENT,
+    no_claims); say what the deck states or does not state. Refer to people by name
+    or role; never use he, she, his or her unless an item does.
+    Never conclude that unit economics are favourable, attractive or healthy unless an
+    item states customer acquisition cost, lifetime value, payback or contribution
+    margin; ask it as a question for management instead. A citation names only items
+    that state that part of the sentence: a shared word is not support. Never add a
+    characterisation an item does not make ("widely used", "leading", "industry-standard"),
+    and never call one round a total raised to date: name the round as the item states it.
 
     risk_assessment: List 3-5 specific risks based on what the deck reveals AND omits.
-    Omissions are risk signals. Be specific to this company, not generic.
+    Omissions are risk signals. Be specific to this company, not generic. Name only
+    risks an evidence item or a gap shows; never add a topic the evidence does not
+    raise (rule 14).
 
     business_model_analysis: How the company makes money, who the customer is, what
     drives growth, and what the company states about expansion — each point tied to the
@@ -83,13 +138,11 @@ MEMO_SECTION_INSTRUCTIONS = """    ### Instructions per section:
     whether the opportunity is attractive. If insufficient data: "Insufficient disclosed
     data to describe the business model."
 
-    information_readiness: Score 0-100 for how complete and reviewable the information
-    is, and list what is present and missing, based only on
-    what IS and IS NOT in the deck. Format:
-    Score: XX/100
-    Present: [bullet list]
-    Needs Validation: [bullet list]
-    Next evidence to supply: [one sentence]
+    information_readiness: One line only, in this format:
+    Next evidence to supply: [one sentence naming the missing evidence that would add
+    most to what a reviewer knows]
+    Do not give a score or a list: Zelda calculates the readiness score itself from the
+    evidence items and shows how.
 
     supported_points: 2-4 bullet points, each citing one specific disclosed fact or
     insight (not a generic quality like "strong team") that the evidence actually
@@ -107,23 +160,30 @@ MEMO_SECTION_INSTRUCTIONS = """    ### Instructions per section:
     Be specific ("audited financials showing gross margin" not "more information"). If
     the deck is already comprehensive, say so explicitly.
 
-    upside_scenario: 2-3 sentences on what would have to be true for the most favourable
-    reasonable reading of the disclosed facts, and what evidence bears on it. State the
-    conditions and the evidence — not a case for acting. Never invent upside the deck
-    doesn't support.
+    upside_scenario: Factual notes on the most favourable reasonable reading of the
+    evidence: what would have to be true for it, as three lines:
+    Disclosed: [the cited facts that reading rests on]
+    Missing: [what that reading needs that the evidence does not show]
+    A reviewer could ask: [one question that would test it]
+    State conditions and evidence only: never predict an outcome (customers, revenue,
+    a launch, a later raise or round, running out of money), never say what is "likely",
+    and never judge the investment case. Do not assume a later raise: ask what
+    milestones the current raise is intended to fund. Never invent upside the deck doesn't support.
 
-    base_scenario: 2-3 sentences on what follows if the disclosed facts and current
-    trajectory hold — neither the most favourable nor the least.
+    base_scenario: The same three lines (Disclosed / Missing / A reviewer could ask) for
+    reading the disclosed facts exactly as stated — neither the most favourable reading
+    nor the least. No prediction of what happens next.
 
-    downside_scenario: 2-3 sentences on what would have to be true for the least
-    favourable reasonable reading, citing specific disclosed gaps or weaknesses — not
-    generic startup risk, and not a case against acting.
+    downside_scenario: The same three lines for the least favourable reasonable reading,
+    citing specific disclosed gaps or weaknesses — not generic startup risk, not a
+    prediction, and not a case against acting.
 
     zelda_advantage: 1-2 sentences on what this evidence-grounded pass specifically
     surfaced (a cross-checked claim, a contradiction, a notable omission) that a plain
     AI summary of the same deck would likely miss. This is NOT platform marketing — if
     nothing distinctive was found, say exactly: "No material discrepancies identified
-    beyond what is stated in the deck."
+    beyond what is stated in the deck." Describe what the evidence shows or lacks;
+    never describe an investment case, thesis or opportunity.
 
     questions_for_management: List every important question this deck does NOT answer.
     Make each question specific to THIS company, not generic.
@@ -144,7 +204,7 @@ EVIDENCE_LEVEL_INSTRUCTION = (
 # Which field a financial statement may populate lives in its own module,
 # so the semantics can be read and tested without this file. See
 # zelda_api/financial_metrics.py and tests_financial_fact_semantics.py.
-from .financial_metrics import revenue_field_for, states_other_metric
+from .financial_metrics import PRICING_TERMS, revenue_field_for, states_other_metric, unit_price
 from .financial_statements import names_deferred_revenue
 from .capital_events import describes_capital_return
 
@@ -157,6 +217,37 @@ class ZeldaIntelligencePipelineV2:
     # third-party-attribution check below, since "risk: competition from
     # larger incumbents" is legitimate content, not a misattributed number.
     NUMERIC_CATEGORIES = {'Revenue', 'Funding', 'Team', 'Traction', 'Market'}
+
+    # Lines a category keeps as a STATEMENT beside its figures, never as its
+    # figure: what the raise is for, what a customer pays, what the problem
+    # costs. Each is collected under its own provenance rule by _smart_extract
+    # and admitted by _select_insights. None of them becomes a claim.
+    # Team keeps each "Name, Role" line the same way: a founder named as the
+    # deck names them, never a headcount figure or a claim.
+    STATEMENT_RULES = {'Funding': ('use_of_funds',), 'Revenue': ('pricing', 'margin', 'net_loss', 'cash_burn', 'target'),
+                       'Problem': ('problem_cost',), 'Team': ('founder', 'role_unnamed'),
+                       'Product': ('product_detail',), 'Market': ('market_count',),
+                       'Traction': ('retention', 'bookings', 'served', 'supply', 'contracts', 'disclosure_gap',
+                                    'interest', 'on_request')}
+    # A statement collected while reading one category that belongs to another:
+    # "2025 net loss: $1.2 million" is read beside revenue so it can never be
+    # taken for revenue, and is filed as a financial result -- not Revenue, not
+    # burn and not cash on hand (QA deck Pallet Ledger, slide 8).
+    # Cash on hand and burn are read the same way (QA deck Harborline Dental, slide 7).
+    # Prose metrics a marketplace deck states in sentences (QA deck Brindle Bay): each keeps its own
+    # category, so gross bookings never reads as revenue, students served or tutors on the platform never
+    # as paying customers, and a signed-contract count never as a target. None maps to a claim category.
+    RULE_CATEGORY = {'net_loss': 'Financials', 'cash_burn': 'Financials', 'target': 'Targets',
+                     'bookings': 'Bookings', 'served': 'Reach', 'supply': 'Supply', 'contracts': 'Contracts',
+                     'disclosure_gap': 'Disclosure gaps',
+                     # A sparse deck's traction and financials slides (QA deck Fernway Soil Sensors, slides 4 and 7):
+                     # "Waitlist growing every month" is the company's own unquantified claim of interest, never a
+                     # customer count; "Financial projections available on request" says a document can be had, and
+                     # discloses none of its figures. Neither maps to a claim category.
+                     'interest': 'Interest', 'on_request': 'Available on request'}
+    PRODUCT_DETAIL_CONFIDENCE = 40.0
+    STATEMENT_RULE_NAMES = frozenset(rule for rules in STATEMENT_RULES.values() for rule in rules)
+    MAX_STATEMENT_LINES_PER_RULE = 3
 
     # A number attributed to a competitor/rival/peer isn't a claim about
     # THIS company, however well the sentence otherwise matches a
@@ -193,7 +284,7 @@ class ZeldaIntelligencePipelineV2:
         'Problem': 'problem challenge issue pain solution healthcare fragmented',
         'Market': 'market tam sam opportunity size addressable healthcare',
         'Revenue': 'revenue arr mrr pricing monetization income annual recurring subscription',
-        'Team': 'team founder ceo experience background skill leadership employs employees staff headcount',
+        'Team': 'team founder ceo experience background skill leadership employ employs employees staff headcount',
         'Product': 'product feature technology platform service offering',
         # 'revenue' deliberately excluded — Revenue already has its
         # own category, and including it here meant every revenue
@@ -206,8 +297,16 @@ class ZeldaIntelligencePipelineV2:
         # slide titled "Traction" says "140 000+ bots" and "500M messages"
         # and matched nothing. A Traction figure counting them becomes a
         # `usage` claim, never `customers` (see financial_metrics.usage_unit).
-        'Traction': 'customers users growth adopted retention metric bots messages',
-        'Funding': 'funding raise capital investment ask series round raised',
+        # 'traction': a slide headed "Traction" reaches this category through
+        # its heading (_deck_sentences), even when its body names no counted
+        # noun ("Working platform ... and August 2026 launch").
+        'Traction': 'customers users growth adopted retention metric bots messages traction',
+        # 'raising' and 'funds': "Raising $100,000 Friends & Family at a $2.4M
+        # pre-money valuation" and "Use of funds: ..." matched nothing, so the
+        # Interlink deck's raise and use of funds never reached the memo. A
+        # current raise stays a raise: claim_is_admissible never files a
+        # "raising" sentence as capital already raised.
+        'Funding': 'funding raise raising funds capital investment ask series round raised',
         'Risk': 'risks challenges competition threats barrier regulatory',
     }
 
@@ -458,6 +557,9 @@ class ZeldaIntelligencePipelineV2:
             # subject's own label may be joined; under any other label it may not.
             from .claim_attribution import company_names
             subject_names = company_names(document_source)
+            # A footer every slide repeats is never evidence (deck_lines.repeated_lines).
+            repeated = repeated_lines(chunk.raw_text for chunk in chunks)
+            chunk_texts = {chunk.id: without_repeated(chunk.raw_text, repeated) for chunk in chunks}
 
             for category, keywords in self.ANALYSIS_CATEGORIES.items():
                 # Every chunk's candidate, not just the winner. A deck states
@@ -481,10 +583,16 @@ class ZeldaIntelligencePipelineV2:
                 # used that qualitative sentence as the Revenue insight and
                 # the actual $4.5M figure never surfaced at all.
                 for chunk in chunks:
-                    sentences = [] if category in self.NUMERIC_CATEGORIES else None
+                    sentences = [] if category in self.NUMERIC_CATEGORIES or category in self.STATEMENT_RULES else None
                     result, confidence, provenance = self._smart_extract(
-                        category, chunk.raw_text, keywords, collect=sentences, subject_names=subject_names)
+                        category, chunk_texts[chunk.id], keywords, collect=sentences, subject_names=subject_names)
                     if not result:
+                        # A use of funds is collected but never a chunk's result,
+                        # so a slide that states only what the raise is for
+                        # ("14. Raise" / "Use of funds: ...") keeps it here.
+                        candidates.extend((value, sentence_confidence, chunk, sentence_provenance)
+                                          for value, sentence_confidence, sentence_provenance in sentences or ()
+                                          if sentence_provenance.get('rule') in self.STATEMENT_RULES.get(category, ()))
                         continue
                     is_better = confidence > best_confidence or (
                         confidence == best_confidence and best_insight is not None and
@@ -509,10 +617,17 @@ class ZeldaIntelligencePipelineV2:
                     insight = IntelligenceInsight.objects.create(
                         document=document_source,
                         insight_type='statement',
-                        category=category,
+                        category=self.RULE_CATEGORY.get((provenance or {}).get('rule'), category),
                         insight_text=insight_text,
                         confidence_score=confidence,
-                        source_attribution=f"Extracted from: {source_chunk.section_title or 'document'}",
+                        # The deck's own "Source:" line under this sentence (fixture order 52478ad9).
+                        stated_source=stated_source(chunk_texts[source_chunk.id], insight_text)[:255],
+                        # The numbered slide heading the sentence sits under
+                        # ("13. Founder") when the deck has one: a page of a
+                        # text-first deck holds many slides, so the chunk's
+                        # own title cannot say which one a statement came from.
+                        source_attribution=f"Extracted from: "
+                                           f"{(provenance or {}).get('heading') or source_chunk.section_title or 'document'}",
                     )
                     insight.source_chunks.set([source_chunk])
                     self.used_chunks.add(source_chunk.id)
@@ -521,6 +636,12 @@ class ZeldaIntelligencePipelineV2:
                     insight.extraction_provenance = provenance
                     insights.append(insight)
             
+            # How much of the deck the records hold: a count only, read by the memo's absence wording.
+            from .deck_coverage import uncovered_sentences
+            document_source.extraction_uncovered_sentences = len(uncovered_sentences(
+                [chunk.raw_text for chunk in chunks], [insight.insight_text for insight in insights]
+                + [f'Source: {insight.stated_source}' for insight in insights if insight.stated_source]))
+            document_source.save(update_fields=['extraction_uncovered_sentences'])
             logger.info(f"Extracted {len(insights)} insights with dynamic confidence")
             # Local import: confidence_breakdown imports this module at
             # load time, so importing it back at module scope here would
@@ -599,10 +720,30 @@ class ZeldaIntelligencePipelineV2:
         parsed number, so the same figure restated in two chunks does not
         become two claims.
         """
+        def statement_lines(chosen):
+            # Pricing and problem-cost lines, highest confidence first, then
+            # document order; at most two, and never a line already chosen.
+            rules = self.STATEMENT_RULES.get(category, ())
+            if category == 'Funding':
+                return []
+            texts = {c[0] for c in chosen}
+            found = []
+            for rule in rules:
+                kept = 0
+                for c in sorted(candidates, key=lambda c: -c[1]):
+                    if (c[3] or {}).get('rule') == rule and c[0] not in texts and kept < self.MAX_STATEMENT_LINES_PER_RULE:
+                        texts.add(c[0])
+                        found.append(c)
+                        kept += 1
+            return found
+
         if not best_insight:
-            return []
+            # A deck may state what the raise is for and no figure at all.
+            use = next((c for c in sorted(candidates, key=lambda c: -c[1])
+                        if category == 'Funding' and USE_OF_FUNDS.search(c[0])), None)
+            return [use] if use is not None else statement_lines([])
         if category not in self.NUMERIC_CATEGORIES:
-            return [best_insight]
+            return [best_insight] + statement_lines([best_insight])
 
         from .truth_delta_tasks import _extract_numeric_value
 
@@ -647,6 +788,10 @@ class ZeldaIntelligencePipelineV2:
             # percentage parses as a number, but it is neither.
             if not self._has_figure(category, candidate[0]):
                 continue
+            if (candidate[3] or {}).get('rule') in self.STATEMENT_RULE_NAMES:
+                # A price or a cost is a statement beside the figures, never one
+                # of them: it takes no figure slot and seeds no claim.
+                continue
             if not eligible(candidate):
                 continue
             value = figure_key(candidate[0])
@@ -654,7 +799,16 @@ class ZeldaIntelligencePipelineV2:
                 continue
             seen.add(value)
             selected.append(candidate)
-        return selected
+        if category == 'Funding' and not any(USE_OF_FUNDS.search(s[0]) for s in selected):
+            # A use of funds carries no figure, so the rule above never admits
+            # it beside the raise it explains, and the memo then reported "Use
+            # of proceeds: not found" for a deck with a "Use of funds:" line.
+            # Kept as a statement only: it names no amount, so it never
+            # becomes a claim.
+            use = next((c for c in ranked if USE_OF_FUNDS.search(c[0])), None)
+            if use is not None:
+                selected.append(use)
+        return selected + statement_lines(selected)
 
     def _smart_extract(self, category: str, text: str, keywords: str,
                        collect: Optional[List] = None,
@@ -696,13 +850,15 @@ class ZeldaIntelligencePipelineV2:
             original = set(text.split('\n'))
             text = join_split_usage_lines(text, subject_names)
             joined = {line for line in text.split('\n') if line not in original}
-        sentences = re.split(r'(?<!\d)[.!?](?!\d)|\n', text)
+        # Soft wraps rejoined and numbered slide headings attached to their
+        # body, each sentence with the heading it cites (zelda_api/deck_lines.py).
+        sentences = deck_sentences(text)
 
         best_match = None
         best_confidence = 0
         best_provenance = None
 
-        for sentence in sentences:
+        for position, (sentence, heading) in enumerate(sentences):
             sentence_lower = sentence.lower()
 
             # Word-boundary match, not substring containment — the old
@@ -714,6 +870,165 @@ class ZeldaIntelligencePipelineV2:
             # evaluation corpus, where precision dropped once sector
             # diversity exposed how often this fired.
             matched_keywords = [kw for kw in keyword_list if re.search(rf'\b{re.escape(kw.lower())}\b', sentence_lower)]
+            if category != 'Team' and (founder_line(sentence) or role_unnamed(sentence)):
+                # A person and their role is Team evidence only: "Marcus Bell,
+                # Chief Operating Officer -- 12 years in healthcare SaaS
+                # operations" matched Problem's "healthcare" and was scored as
+                # the problem (QA deck Harborline Dental, slide 6).
+                continue
+            if collect is not None and category == 'Team' and role_unnamed(sentence):
+                collect.append((role_unnamed(sentence)[:500], 85.0, {
+                    'rule': 'role_unnamed', 'matched_keywords': matched_keywords,
+                    'matched_sentence': sentence.strip(), 'heading': heading,
+                }))
+                continue
+            prose = self._prose_metric(sentence)
+            if prose is not None:
+                # A prose metric is a statement of its own kind, read once (in the Traction pass) and never
+                # another category's figure: "1,340 tutors were active on the platform" was the Product
+                # statement and "About half of the round ..." was too (QA deck Brindle Bay, slides 4, 10).
+                if collect is not None and category == 'Traction':
+                    text = self._without_heading(sentence.strip(), heading)
+                    if prose == 'bookings':
+                        # "Net revenue for the same quarter was $410,000" names its quarter only through
+                        # the bookings sentence before it; the two are kept together, verbatim.
+                        following = next((s for s, _ in sentences[position + 1:] if s.strip()), '')
+                        if self._SAME_PERIOD.search(following):
+                            text = f'{text.rstrip(".")}. {following.strip()}'
+                    collect.append((text[:500], 85.0, {
+                        'rule': prose, 'matched_keywords': matched_keywords,
+                        'matched_sentence': sentence.strip(), 'heading': heading,
+                    }))
+                continue
+            if self._TAKE_RATE.search(sentence) and not self._TARGET.search(sentence):
+                # "We take an 18% commission on every booked session": how the company is paid, a pricing
+                # statement and never revenue, a margin or the product's description (Brindle Bay, slide 3).
+                if collect is not None and category == 'Revenue':
+                    collect.append((self._without_heading(sentence.strip(), heading)[:500], 90.0, {
+                        'rule': 'pricing', 'matched_keywords': matched_keywords,
+                        'matched_sentence': sentence.strip(), 'heading': heading,
+                    }))
+                continue
+            if category != 'Funding' and USE_OF_FUNDS.search(sentence):
+                # What a raise is for belongs to Funding only.
+                continue
+            if category == 'Market' and self._MARKET_COUNT.search(sentence) and not MONEY_FIGURE.search(sentence) \
+                    and not self._TARGET.search(sentence):
+                # A statement of the market the company can serve, never the market-size figure or a claim.
+                if collect is not None:
+                    collect.append((self._without_heading(sentence.strip(), heading)[:500], 85.0, {
+                        'rule': 'market_count', 'matched_keywords': matched_keywords,
+                        'matched_sentence': sentence.strip(), 'heading': heading,
+                    }))
+                continue
+            if category in self.TARGET_CATEGORIES and self._TARGET.search(sentence) and re.search(r'\d', sentence):
+                # Never this category's figure: 1,000 targeted practices read as
+                # 1,000 customers (QA deck Harborline Dental, slide 10). Kept as
+                # the company's stated target.
+                # Collected once, in the Revenue pass, and not from a product slide,
+                # where it is the product's own statement ("Target hardware cost
+                # under $40 per sensor", Fernway slide 3).
+                if collect is not None and category == 'Revenue' and not self._PRODUCT_HEADING.search(heading or ''):
+                    collect.append((re.sub(r'^\s*The Ask:\s*', '', sentence.strip())[:500], 60.0, {
+                        'rule': 'target', 'matched_keywords': matched_keywords,
+                        'matched_sentence': sentence.strip(), 'heading': heading,
+                    }))
+                continue
+            if collect is not None and category == 'Traction' and self._RETENTION.search(sentence):
+                # "Logo churn: 1.4% per month (trailing 6 months)", "Net revenue
+                # retention: 118%": a rate, never a count; a statement only.
+                at = self._RETENTION.search(sentence).start()
+                collect.append((sentence.strip()[max(0, self._line_label_start(sentence, at)):][:500].strip(), 85.0, {
+                    'rule': 'retention', 'matched_keywords': matched_keywords,
+                    'matched_sentence': sentence.strip(), 'heading': heading,
+                }))
+                continue
+            if (collect is not None and category == 'Revenue' and self._CASH_BURN.search(sentence)
+                    and (MONEY_FIGURE.search(sentence) or re.search(r'\b\d+(?:\.\d+)?\s+months?\b', sentence, re.I))
+                    and not self._RAISE_WORDS.search(sentence)):
+                # "Cash on hand: $1.8 million as of June 30, 2026", "Average
+                # monthly burn: $210,000 in H1 2026": the company's own figures,
+                # filed as financial results and never checked as claims.
+                at = self._CASH_BURN.search(sentence).start()
+                collect.append((sentence.strip()[max(0, self._line_label_start(sentence, at)):][:500].strip(), 85.0, {
+                    'rule': 'cash_burn', 'matched_keywords': matched_keywords,
+                    'matched_sentence': sentence.strip(), 'heading': heading,
+                }))
+                continue
+            if (not matched_keywords and category == 'Traction'
+                    and self.COUNT_FIGURE['Traction'].search(sentence)):
+                # "212 dental practices on paid plans" names no Traction keyword;
+                # its counted noun is one.
+                matched_keywords = ['count']
+            if collect is not None and category == 'Problem' and self._problem_cost(sentence, heading, keyword_list):
+                # What the problem costs, kept as the deck labels it: "Mis-picks
+                # cause chargebacks from retail customers averaging $180 per
+                # incident" is a chargeback cost. Read as a count it became 180
+                # customers in the IC Memo (QA order 18d3ff55). A statement
+                # only, never this chunk's problem sentence.
+                collect.append((sentence.strip()[:500], 70.0, {
+                    'rule': 'problem_cost', 'matched_keywords': [], 'matched_sentence': sentence.strip(),
+                    'heading': heading,
+                }))
+                continue
+            if collect is not None and category == 'Team' and founder_line(sentence):
+                # "Maya Okafor, CEO — 8 years as operations director at a
+                # regional 3PL", whole. The figure binding declined it (its 8
+                # counts years, not people), so the memo said no founder was
+                # named (QA order 76e92d96); and on Fernway the Team pattern cut
+                # "Priya Nandakumar, Founder & CEO" down to "Founder & CEO".
+                collect.append((founder_line(sentence)[:500], 85.0, {
+                    'rule': 'founder', 'matched_keywords': matched_keywords,
+                    'matched_sentence': sentence.strip(), 'heading': heading,
+                }))
+                continue
+            if collect is not None and category == 'Revenue' and self._NET_RESULT.search(sentence) \
+                    and MONEY_FIGURE.search(sentence):
+                result = self._NET_RESULT.search(sentence)
+                collect.append((sentence.strip()[max(0, self._line_label_start(sentence, result.start())):][:500].strip(),
+                                85.0, {'rule': 'net_loss', 'matched_keywords': matched_keywords,
+                                       'matched_sentence': sentence.strip(), 'heading': heading}))
+                continue
+            if collect is not None and category == 'Revenue' and self._GROSS_MARGIN.search(sentence):
+                # "Gross margin: 71% for January–September 2026" names no Revenue
+                # keyword and no money, so nothing read it and the memo said the
+                # margin was not disclosed. A statement: never revenue, never a claim.
+                margin = self._GROSS_MARGIN.search(sentence)
+                collect.append((sentence.strip()[margin.start():][:500].strip(), 85.0, {
+                    'rule': 'margin', 'matched_keywords': matched_keywords,
+                    'matched_sentence': sentence.strip(), 'heading': heading,
+                }))
+                continue
+            if (collect is not None and category == 'Revenue' and unit_price(sentence)
+                    and PRICING_TERMS.search(sentence)
+                    and (matched_keywords or self._BUSINESS_MODEL_HEADING.search(heading or ''))
+                    and not self.THIRD_PARTY_ATTRIBUTION_PATTERN.search(sentence)):
+                # What a customer pays: "Annual subscription: $6,000 per
+                # warehouse site per year", and on the same slide "One-time
+                # setup fee: $1,500 per site", which names no Revenue keyword
+                # and is reached through its "Business Model" heading. Each
+                # price is its own statement, never revenue -- the figure
+                # binding declines it, and financial_metrics.unit_price keeps it
+                # out of claims and facts.
+                price = self._BUSINESS_MODEL_LABEL.sub('', sentence.strip())
+                collect.append((price[:500], 90.0, {
+                    'rule': 'pricing', 'matched_keywords': matched_keywords,
+                    'matched_sentence': sentence.strip(), 'heading': heading,
+                }))
+                continue
+            if not matched_keywords and category == 'Problem' and self._PROBLEM_HEADING.search(heading or ''):
+                # "Why we exist: Families ... wait an average of 19 days for a vetted math tutor" names no
+                # Problem keyword; its slide title says what it is (QA deck Brindle Bay, slide 2).
+                matched_keywords = ['heading']
+            if not matched_keywords and category == 'Product' and self._PRODUCT_HEADING.search(heading or ''):
+                # A slide titled "Solution" or "Product" describes the product
+                # whatever words it uses ("Software that reads existing ceiling
+                # cameras ..."). With the repeated footer gone, no Product
+                # keyword was left on either QA deck.
+                matched_keywords = ['heading']
+            if not matched_keywords and category == 'Funding' and USE_OF_FUNDS.search(sentence):
+                # "Use of proceeds: ..." names no Funding keyword; its label is one.
+                matched_keywords = [USE_OF_FUNDS.search(sentence).group().lower()]
 
             if not matched_keywords:
                 continue
@@ -748,15 +1063,45 @@ class ZeldaIntelligencePipelineV2:
 
             confidence = self._calculate_confidence(category, clean_sentence, text)
 
+            use_of_funds = USE_OF_FUNDS.search(clean_sentence) if category == 'Funding' else None
+            if use_of_funds:
+                # What the raise is FOR, kept whole from its own label: "Use of
+                # funds: 45% engineering, 35% sales and marketing, 20% working
+                # capital". Its percentages are allocations, not an amount, so
+                # the figure binding below declined the line and the paid IC
+                # Memo said no use of funds was disclosed (QA order a43309e4).
+                # It is collected as a statement only -- never this chunk's
+                # funding figure -- and _select_insights keeps it beside the raise.
+                if collect is not None:
+                    start = use_of_funds.start() if use_of_funds.group('label') else 0
+                    collect.append((self._without_heading(clean_sentence[start:], heading)[:500], confidence, {
+                        'rule': 'use_of_funds', 'matched_keywords': matched_keywords,
+                        'matched_sentence': clean_sentence, 'heading': heading,
+                    }))
+                continue
+
+            if category == 'Revenue' and unit_price(clean_sentence) and PRICING_TERMS.search(clean_sentence):
+                # A price is never this chunk's revenue figure (kept as a
+                # pricing statement above when a collector is given).
+                continue
+
             if collect is not None:
                 # Every qualifying sentence, not only the winner: a slide that
                 # states two figures ("140 000+ bots", "500M messages") lost
                 # the second here. Choosing the winner below is unchanged.
-                value = self._extract_clean_value(category, clean_sentence)
+                value = self._extract_clean_value(category, clean_sentence,
+                                                  heading if matched_keywords == ['heading'] else None)
+                # Every line of a Solution/Product slide is the company's own
+                # statement about the product ("No new hardware: ...", "Patent
+                # pending"), kept beside the one chosen as its description.
+                rule = ('product_detail' if category == 'Product' and self._PRODUCT_HEADING.search(heading or '')
+                        else 'primary_match')
                 if value:
-                    collect.append((value[:500], confidence, {
-                        'rule': 'primary_match', 'matched_keywords': matched_keywords,
-                        'matched_sentence': clean_sentence,
+                    # A product detail ranks below every chosen statement, so the
+                    # evidence order (and every ref) of a deck read before is kept.
+                    collect.append((value[:500], confidence if rule == 'primary_match' else self.PRODUCT_DETAIL_CONFIDENCE, {
+                        'rule': rule, 'matched_keywords': matched_keywords,
+                        'matched_sentence': clean_sentence, 'heading': heading,
                         **({'joined_lines': True} if clean_sentence in joined else {}),
                     }))
 
@@ -765,7 +1110,8 @@ class ZeldaIntelligencePipelineV2:
                 MONEY_FIGURE.search(clean_sentence) and
                 not MONEY_FIGURE.search(best_match or '')
             ):
-                cleaned_value = self._extract_clean_value(category, clean_sentence)
+                cleaned_value = self._extract_clean_value(category, clean_sentence,
+                                                          heading if matched_keywords == ['heading'] else None)
                 if cleaned_value is None:
                     # The sentence carries figures, and none of them belongs to
                     # this category -- a headcount beside a customer count, a
@@ -777,6 +1123,7 @@ class ZeldaIntelligencePipelineV2:
                 best_match = cleaned_value[:500]
                 best_provenance = {
                     'rule': 'primary_match', 'matched_keywords': matched_keywords, 'matched_sentence': clean_sentence,
+                    'heading': heading,
                     **({'joined_lines': True} if clean_sentence in joined else {}),
                 }
 
@@ -790,6 +1137,9 @@ class ZeldaIntelligencePipelineV2:
                 if self._extract_clean_value(category, fallback) is None:
                     return None, 0.0, None
             if fallback is None:
+                return None, 0.0, None
+            if category in self.TARGET_CATEGORIES and self._TARGET.search(fallback):
+                # A target is never the category's figure by this route either.
                 return None, 0.0, None
             return fallback, 35.0, {'rule': 'fallback', 'matched_keywords': [], 'matched_sentence': fallback}
 
@@ -805,7 +1155,8 @@ class ZeldaIntelligencePipelineV2:
         'Revenue': r'\b(?:revenue|revenues|arr|mrr|recurring|sales|turnover)\b',
         'Funding': r'\b(?:raised|raise|raising|seeking|seed|series\s+[a-e]\b|round|rounds|funding|capital|investment|financing|pre-seed)\b',
         'Team': r'\b(?:employees|employee|people|staff|headcount|full-time|fte|team members|employs|employing)\b',
-        'Traction': r'\b(?:customers?|users?|clients?|accounts?|patients?|subscribers?|distributors?|hospitals?|clinics?)\b',
+        'Traction': r'\b(?:customers?|users?|clients?|accounts?|patients?|subscribers?|distributors?|hospitals?|clinics?|'
+                    r'practices)\b',
         'Market': r'\b(?:market|tam|sam|som|addressable|opportunity)\b',
         'other': r'\b(?:ebitda|profit|margin|valuation|pre-money|post-money|burn|runway|churn|retention|salary|payroll)\b',
     }
@@ -828,8 +1179,23 @@ class ZeldaIntelligencePipelineV2:
 
     def _figure_spans(self, category, sentence):
         """Every figure in the sentence, as match objects."""
-        pattern = self._MONEY_FIGURE if category in ('Revenue', 'Funding', 'Market') else self._COUNT_FIGURE
-        return list(re.finditer(pattern, sentence, re.IGNORECASE))
+        if category in ('Revenue', 'Funding', 'Market'):
+            return list(re.finditer(self._MONEY_FIGURE, sentence, re.IGNORECASE))
+        # A bare calendar year is a date, not a count: "dozens of user-facing
+        # capabilities and August 2026 launch" bound 2026 to "user" and
+        # became a count of 2026. A count of that size carries a separator
+        # ("2,026 customers") and is kept.
+        # A figure written as money is not a count either: "chargebacks from
+        # retail customers averaging $180 per incident" bound 180 to
+        # "customers" and the IC Memo reported 180 customers (QA order 18d3ff55).
+        return [m for m in re.finditer(self._COUNT_FIGURE, sentence, re.IGNORECASE)
+                if not re.fullmatch(r'(?:19|20)\d\d', m.group())
+                and not self._is_money_digits(sentence, m)]
+
+    @staticmethod
+    def _is_money_digits(sentence, match):
+        """True when these digits are the amount of a money figure."""
+        return any(money.start() <= match.start() < money.end() for money in MONEY_FIGURE.finditer(sentence))
 
     def _usage_figure(self, sentence, figures):
         """
@@ -842,7 +1208,8 @@ class ZeldaIntelligencePipelineV2:
             return None
         if figures and self._owned_figures('Traction', sentence, figures):
             return None
-        usage_figures = list(re.finditer(self._TRACTION_NUMBER, sentence, re.IGNORECASE))
+        usage_figures = [m for m in re.finditer(self._TRACTION_NUMBER, sentence, re.IGNORECASE)
+                         if not self._is_money_digits(sentence, m)]
         owned = sorted(self._owned_figures(
             'Traction', sentence, usage_figures,
             labels={**self.METRIC_LABELS, 'Traction': self.USAGE_LABEL}), key=lambda pair: pair[1])
@@ -884,7 +1251,143 @@ class ZeldaIntelligencePipelineV2:
                 owned.append((figure, best))
         return owned
 
-    def _extract_clean_value(self, category: str, sentence: str) -> str:
+    # A cost the problem imposes, stated as money.
+    _PROBLEM_COST = re.compile(r'\b(?:chargebacks?|costs?|costing|loss|losses|lose|penalt(?:y|ies)|fines?|'
+                               r'write-offs?|shrinkage)\b', re.IGNORECASE)
+
+    # Where a problem is named. Not "solution": a solution slide's "Target
+    # hardware cost under $40 per sensor" is the product's cost, not the
+    # problem's (QA deck Fernway, slide 3).
+    _RETENTION = re.compile(r'\b(?:(?:logo|revenue|customer|gross|net)\s+)?(?:churn|retention)\b(?=[^\n]*?\d\s*%)|'
+                            r'\bNRR\b(?=[^\n]*?\d\s*%)', re.IGNORECASE)
+    # A figure the company aims for, not one it has: "Target: 1,000 paying
+    # practices by end of 2027", "Goal: reach $2.5 million ARR by end of 2027".
+    # "We believe we can reach 1,000 sites by 2030" (QA deck Pallet Ledger, slide 5; fixture order 3648aabe).
+    _TARGET = re.compile(r'\b(?:targets?|goals?|aims?\s+to|plans?\s+to|projected|projections?|forecasts?|'
+                         r'by\s+(?:the\s+)?end\s+of|(?:can|could|will|expect\s+to)\s+reach\b(?=[^\n]*\bby\s+(?:19|20)\d{2}\b))\b',
+                         re.IGNORECASE)
+    # A market sized in units, not money: "Serviceable market: roughly 6,500 mid-size 3PL sites in the U.S." (QA deck
+    # Pallet Ledger, slide 5). The memo called it missing (fixture order 3648aabe): Market keeps only currency figures.
+    _MARKET_COUNT = re.compile(r'\b(?:serviceable|obtainable)\s+(?:addressable\s+)?market\b[^\n]*?\b\d[\d,]*\b|'
+                               r'\b(?:SAM|SOM)\b[^\n]*?\b\d[\d,]*\b', re.IGNORECASE)
+    TARGET_CATEGORIES = ('Revenue', 'Traction', 'Team')
+    _CASH_BURN = re.compile(r'\b(?:cash\s+(?:on\s+hand|balance|position|in\s+(?:the\s+)?bank)|'
+                            r'(?:(?:net|gross|monthly)\s+)?burn(?:\s+rate)?|runway)\b', re.IGNORECASE)
+    _RAISE_WORDS = re.compile(r'\b(?:raising|raise|seeking|round|use\s+of\s+(?:funds|proceeds)|extend)\b', re.IGNORECASE)
+
+    # A net result: "2025 net loss: $1.2 million", "net income of $3M".
+    _NET_RESULT = re.compile(r'\bnet\s+(?:loss|losses|income|profit)\b', re.IGNORECASE)
+
+    @staticmethod
+    def _line_label_start(sentence, position):
+        """Where the label holding `position` starts: a leading period ("2025 ") stays with it."""
+        label = re.search(r'(?:^|[.;]\s+)([^.;]*)$', sentence[:position])
+        return position - len(label.group(1)) if label else 0
+
+    _GROSS_MARGIN = re.compile(r'\bgross\s+margins?\b(?=[^.]*\d\s*%)', re.IGNORECASE)
+    _BUSINESS_MODEL_HEADING = re.compile(
+        r'\b(?:business\s+model|pricing|revenue\s+model|monetization|unit\s+economics)\b', re.IGNORECASE)
+    # The slide label deck_sentences puts on a body line ("Business Model: Annual subscription: ...").
+    _BUSINESS_MODEL_LABEL = re.compile(
+        r'^(?:business\s+model|pricing|revenue\s+model|monetization|unit\s+economics)\s*:\s*(?=.*:)', re.IGNORECASE)
+    _PRODUCT_HEADING = re.compile(r'\b(?:solution|product|how\s+it\s+works|platform|'
+                                  r'what\s+we\s+(?:built|build|do|make|offer|sell))\b', re.IGNORECASE)
+    _PROBLEM_HEADING = re.compile(r'\b(?:problem|pain(?:\s+points?)?|the\s+challenge|why\s+we\s+exist|'
+                                  r'why\s+now|what\s+is\s+broken)\b', re.IGNORECASE)
+
+    # --- prose metrics (QA deck Brindle Bay) ------------------------------------------------------
+    _SAME_PERIOD = re.compile(r'\b(?:the\s+same|that)\s+(?:quarter|period|month|year)\b', re.IGNORECASE)
+    _BOOKINGS = re.compile(r'\b(?:gross\s+)?bookings\b|\bgross\s+(?:merchandise|transaction)\s+value\b|'
+                           r'\bGMV\b|\bGTV\b', re.IGNORECASE)
+    _SERVED = re.compile(r'\b(?:served|taught|treated|tutored|trained)\s+(?:over\s+|more\s+than\s+|about\s+)?'
+                         r'\d[\d,]*\+?\s+[a-z]+', re.IGNORECASE)
+    _SUPPLY = re.compile(r'\b\d[\d,]*\+?\s+(?:[a-z-]+\s+)?(?:tutors?|drivers?|hosts?|sellers?|couriers?|'
+                         r'freelancers?|creators?|teachers?|coaches?|instructors?|therapists?|caregivers?)\b'
+                         r'(?=[^.]*\b(?:active|on\s+(?:the|our)\s+platform|in\s+our\s+network|onboarded|vetted)\b)',
+                         re.IGNORECASE)
+    _CONTRACTS = re.compile(r'\b(?:signed|closed|won|executed)\b[^.]{0,40}\b(?:contracts?|agreements?)\b',
+                            re.IGNORECASE)
+    _DISCLOSURE_GAP = re.compile(
+        r'\b(?:(?:does|do)\s+not|doesn\'t|don\'t)\s+(?:include|disclose|provide|show|contain)\b[^.]*'
+        r'|\b(?:is|are)\s+not\s+(?:included|disclosed|provided|shown)\s+in\s+(?:this|the)\s+'
+        r'(?:deck|presentation)\b', re.IGNORECASE)
+    _THIS_DECK = re.compile(r'\b(?:this|the)\s+(?:deck|presentation)\b', re.IGNORECASE)
+    # Unquantified interest: a waitlist, "strong interest", letters of intent. With a figure it is left to the
+    # figure rules; without one it stays the company's claim, worded as the deck words it.
+    _INTEREST = re.compile(r'\bwait(?:ing)?[\s-]?lists?\b|\b(?:strong|growing|high|significant|inbound|overwhelming)\s+'
+                           r'(?:\w+\s+)?(?:interest|demand)\b|\bletters?\s+of\s+intent\b|\bLOIs?\b', re.IGNORECASE)
+    # A document offered on request: an availability note, not a disclosure of what the document holds.
+    _ON_REQUEST = re.compile(r'\b(?:available|provided|shared|furnished)\s+(?:up)?on\s+request\b|\bupon\s+request\b',
+                             re.IGNORECASE)
+    _ON_REQUEST_DOCUMENT = re.compile(r'\b(?:projections?|forecasts?|financials?|financial\s+(?:model|statements?)|'
+                                      r'models?|data\s+room|statements?|references?|audits?|details)\b', re.IGNORECASE)
+    _TAKE_RATE = re.compile(r'\b\d+(?:\.\d+)?\s*%\s+(?:commission|take\s+rate|platform\s+fee|booking\s+fee)\b|'
+                            r'\b(?:commission|take\s+rate)\s+(?:of|is|:)\s*\d+(?:\.\d+)?\s*%', re.IGNORECASE)
+
+    def _prose_metric(self, sentence):
+        """The statement rule a prose metric sentence belongs to, or None. Never a target."""
+        if self._ON_REQUEST.search(sentence or '') and self._ON_REQUEST_DOCUMENT.search(sentence):
+            # Before the target check: "projections" names the document offered, not a goal.
+            return 'on_request'
+        if self._TARGET.search(sentence or ''):
+            return None
+        if self._INTEREST.search(sentence) and not re.search(r'\d', sentence):
+            return 'interest'
+        if self._DISCLOSURE_GAP.search(sentence) and self._THIS_DECK.search(sentence):
+            return 'disclosure_gap'
+        if self._BOOKINGS.search(sentence) and MONEY_FIGURE.search(sentence) \
+                and not re.search(r'\b(?:net\s+)?revenue\b', sentence, re.IGNORECASE):
+            return 'bookings'
+        if self._SUPPLY.search(sentence):
+            return 'supply'
+        if self._SERVED.search(sentence):
+            return 'served'
+        if self._CONTRACTS.search(sentence):
+            return 'contracts'
+        return None
+
+    @staticmethod
+    def _without_heading(sentence, heading):
+        """The sentence without the slide label deck_sentences put before it ("Where we are: ...")."""
+        label = re.sub(r'^\d{1,2}\.\s+', '', heading or '').strip()
+        if label and (sentence or '').startswith(f'{label}:'):
+            return sentence[len(label) + 1:].strip()
+        return sentence
+
+    # "Net revenue for the same quarter was " / "Net revenue for calendar 2025 was ": a revenue subject
+    # whose verb leads straight to the figure, with no other amount or clause before it.
+    _REVENUE_SUBJECT = re.compile(r"[^$€£;:]{0,80}\b(?:was|were|is|of|reached|totaled|totalled|came\s+to|hit)\s*",
+                                  re.IGNORECASE)
+
+    def _revenue_subject(self, prefix):
+        return bool(self._REVENUE_SUBJECT.fullmatch(prefix)
+                    and re.match(r'\s*(?:net\s+|total\s+|gross\s+)?revenues?\b', prefix, re.IGNORECASE)
+                    and not states_other_metric(prefix))
+
+    _PROBLEM_WORDS = re.compile(r'\b(?:problems?|pain(?:\s+points?)?|challenges?)\b', re.IGNORECASE)
+
+    def _problem_cost(self, sentence, heading, keyword_list):
+        """True for a money figure stating what the problem costs, on a problem slide or sentence."""
+        if not (MONEY_FIGURE.search(sentence) and self._PROBLEM_COST.search(sentence)):
+            return False
+        return bool(self._PROBLEM_WORDS.search(f"{heading or ''} {sentence}"))
+
+    def _label_follows(self, category, sentence, figure, distance):
+        """True when this category's label sits `distance` characters AFTER the figure."""
+        return any(match.start() - figure.end() == distance
+                   for match in re.finditer(self.METRIC_LABELS[category], sentence, re.IGNORECASE))
+
+    # A deck's label before its figure: "Annual recurring revenue (ARR): ",
+    # "2025 revenue: ". Short, ends in a colon, and holds no other amount.
+    _LABEL_BEFORE_FIGURE = re.compile(r"[^:$€£\n]{1,60}:\s*")
+
+    def _revenue_label(self, prefix):
+        """True when `prefix` is only a revenue label for the figure after it."""
+        return bool(self._LABEL_BEFORE_FIGURE.fullmatch(prefix)
+                    and re.search(self.METRIC_LABELS['Revenue'], prefix, re.IGNORECASE)
+                    and not states_other_metric(prefix))
+
+    def _extract_clean_value(self, category: str, sentence: str, heading=None) -> str:
         """
         Extract clean, focused value from noisy sentence. The sentence
         passed in has already matched this category's keywords in
@@ -898,7 +1401,7 @@ class ZeldaIntelligencePipelineV2:
         200-char sentence truncation regardless of whether a cleaner
         extraction was available.)
         """
-        cleaned = re.sub(r'^[A-Z][a-z]+\s*:\s*', '', sentence).strip()
+        cleaned = re.sub(r'^[A-Z][a-z]+\s*:\s*', '', self._without_heading(sentence, heading)).strip()
 
         # A repurchase authorization or a dividend is capital going out, even
         # when the sentence goes on to say the dividend was "raised". Binding
@@ -924,6 +1427,9 @@ class ZeldaIntelligencePipelineV2:
                 # through below, which is how "Recurring subscription revenue
                 # model." survives.
                 return None
+            if not figures and category == 'Traction' and MONEY_FIGURE.search(cleaned):
+                # Only an amount of money: a cost or a price, never a count.
+                return None
             if category == 'Traction':
                 usage = self._usage_figure(cleaned, figures)
                 if usage is not None:
@@ -940,11 +1446,57 @@ class ZeldaIntelligencePipelineV2:
                     # than declining. A figure bound LOOSELY elsewhere in the
                     # sentence is not a tie: "$6 million seed round" beats the
                     # investors' "$500 million in assets" sixty characters away.
-                    return None
+                    #
+                    # One exception: "11 paying customers across 23 warehouse
+                    # sites" puts the label after one figure and before the
+                    # other. A count is written before the noun it counts, so
+                    # when exactly one tied figure has its label after it, that
+                    # figure is the count (QA deck Pallet Ledger, slide 4).
+                    tied = [pair for pair in owned if pair[1] == owned[0][1]]
+                    counted = [pair for pair in tied if self._label_follows(category, cleaned, pair[0], pair[1])]
+                    if category not in ('Team', 'Traction') or len(counted) != 1:
+                        return None
+                    owned = counted
                 figure = owned[0][0]
                 # The context starts AT the figure, so the numeric parser
                 # downstream cannot pick up an earlier, unrelated number.
-                return cleaned[figure.start():figure.end() + 60].strip()
+                start = figure.start()
+                if category == 'Funding':
+                    # ...except that a CURRENT raise keeps its verb. Cut at the
+                    # figure, "Raising $100,000 Friends & Family" became
+                    # "$100,000 Friends & Family", which no longer says whether
+                    # the money is being sought or was already raised. Only a
+                    # verb with no figure between it and this one is taken.
+                    lead = re.search(r'\b(?:raising|seeking|to\s+raise)\b[^\d$]{0,30}$',
+                                     cleaned[:start], re.IGNORECASE)
+                    if lead:
+                        start = lead.start()
+                # A slide label before a prose subject ("Last year: Net revenue for calendar 2025 was ...").
+                label = re.match(r"[A-Z][A-Za-z'’ ]{0,40}:\s*(?=[A-Z])", cleaned[:start])
+                lead = label.end() if label else 0
+                if category == 'Team' and re.fullmatch(r"(?i:we|the\s+company|our\s+team)\s+(?:now\s+)?"
+                                                        r"(?:employs?|has|have)\s+", cleaned[lead:start]):
+                    # "We employ 31 people full time" keeps who employs them (QA deck Brindle Bay, slide 6).
+                    return cleaned[lead:figure.end() + 60].strip()
+                if category == 'Revenue' and not self._revenue_label(cleaned[:start]) \
+                        and self._revenue_subject(cleaned[lead:start]):
+                    # A prose sentence keeps its subject: "Net revenue for calendar 2025 was $1.1 million" became
+                    # "$1.1 million", and the memo said neither revenue figure carried a date (QA deck Brindle Bay).
+                    return cleaned[lead:figure.end() + 60].strip()
+                if category == 'Revenue' and self._revenue_label(cleaned[:start]):
+                    # ...and a deck's "Label: figure" line keeps its label. Cut
+                    # at the figure, "Annual recurring revenue (ARR): $840,000 as
+                    # of September 30, 2026" became "$840,000 as of September 30,
+                    # 2026", and the IC Memo called the ARR cumulative revenue
+                    # (QA order 18d3ff55).
+                    start = 0
+                if category == 'Market' and self._LABEL_BEFORE_FIGURE.fullmatch(cleaned[:start]) \
+                        and re.search(r'\b(?:market|tam|sam|som|opportunity)\b', cleaned[:start], re.IGNORECASE):
+                    # A market line keeps what market it sizes: "U.S. warehouse management software market: $4.1
+                    # billion" became "$4.1 billion", and the memo called it the addressable market (fixture order
+                    # 997863e9, slide 5).
+                    start = 0
+                return cleaned[start:figure.end() + 60].strip()
 
         # Shared numeric token: digits (with optional decimal) plus an
         # optional multiplier — either abbreviated (K/M/B) or spelled out
@@ -971,7 +1523,10 @@ class ZeldaIntelligencePipelineV2:
 
         if category == 'Traction':
             # Extract: "200 hospitals" or "5,000 customers"
-            match = re.search(r'([\d,]+)\s*(customers?|users?|clients?|hospitals?|clinics?)[^.]{0,80}', cleaned, re.IGNORECASE)
+            # A digit first: `[\d,]+` alone matched a bare comma, so
+            # "AI, customer acquisition" read as a customer count.
+            match = re.search(r'(\d[\d,]*)\s*(?:\w+\s+)?(customers?|users?|clients?|hospitals?|clinics?|practices)[^.]{0,80}',
+                              cleaned, re.IGNORECASE)
             if match:
                 return match.group().strip()
 
@@ -984,7 +1539,10 @@ class ZeldaIntelligencePipelineV2:
             if headcount:
                 return headcount.group().strip()
             # Extract: "200 employees" or "Founded by..."
-            match = re.search(r'(founder.{0,60}|ceo.{0,60}|founded by.{0,60})', cleaned, re.IGNORECASE)
+            # Read from the sentence, not `cleaned`: a slide heading joined as
+            # "Founder: Jonathan Mason -- ..." has its role label stripped
+            # above, and the statement must still say who the person is.
+            match = re.search(r'(founder.{0,160}|ceo.{0,160}|founded by.{0,160})', sentence, re.IGNORECASE)
             if match:
                 return match.group().strip()
 
@@ -1014,7 +1572,7 @@ class ZeldaIntelligencePipelineV2:
             r'|\b(employs|employing)\b[^.]{0,30}\b[\d,]+\b', re.IGNORECASE),
         'Traction': re.compile(
             r'\b[\d,]+\b[^.]{0,30}\b(customers?|users?|clients?|accounts?|patients?|distributors?|'
-            r'subscribers?|hospitals?|clinics?)\b', re.IGNORECASE),
+            r'subscribers?|hospitals?|clinics?|practices)\b', re.IGNORECASE),
     }
     # A usage count ("140 000+ bots", "500M messages") is a Traction figure
     # too. Its own pattern, so the customer pattern above is untouched.
@@ -1056,6 +1614,15 @@ class ZeldaIntelligencePipelineV2:
 
         pattern = category_number_patterns.get(category)
         if pattern and re.search(pattern, sentence_lower):
+            return 95.0
+        # The Team pattern above wants a capitalised name after the role, which
+        # the lowercased sentence can never have, so "Founder: Jonathan Mason"
+        # scored by length and lost to "powering founders, investors, buyers
+        # and sellers". Read the name from the sentence as written.
+        if category == 'Team' and re.search(
+                r'(?i:\b(?:co-founder|founder|ceo|chief executive|managing partner|founded by))'
+                r'\s*[:&—-]?\s*[A-Z][a-z]+',
+                sentence):
             return 95.0
 
         exact_phrases = {
@@ -1163,7 +1730,9 @@ class ZeldaIntelligencePipelineV2:
         return None
 
     def _extract_traction_fallback(self, text: str) -> Optional[str]:
-        match = re.search(r'([\d,]+)\s*(customers?|users?|companies?|clients?)', text, re.IGNORECASE)
+        # A digit first: `[\d,]+` alone matched the comma in "AI, customer
+        # acquisition" (a use of funds) and returned ", customer" as traction.
+        match = re.search(r'(\d[\d,]*)\s*(customers?|users?|companies?|clients?)', text, re.IGNORECASE)
         return match.group().strip() if match else None
 
     def _extract_funding_fallback(self, text: str) -> Optional[str]:
@@ -1174,7 +1743,7 @@ class ZeldaIntelligencePipelineV2:
     
     # --- Memo builders ---
     
-    def _generate_memo(self, context) -> Dict:
+    def _generate_memo(self, context, report_date=None) -> Dict:
         """
         Generate the Intelligence Memo from a GroundedContext -- and from
         nothing else (Phase 1 Task 5). No raw text, no chunks, no document
@@ -1189,7 +1758,9 @@ class ZeldaIntelligencePipelineV2:
         try:
             # The previous memo (a re-verification regenerates) is replaced
             # only once a new one exists, so a failed call never deletes it.
-            memo_sections = self._call_claude_for_memo(context)
+            from django.utils import timezone
+            report_date = report_date or timezone.localdate()
+            memo_sections = self._call_claude_for_memo(context, report_date=report_date)
 
             if 'error' in memo_sections:
                 # Without this check, the update_or_create below would use
@@ -1198,6 +1769,9 @@ class ZeldaIntelligencePipelineV2:
                 # (process_document) already checks for this key and marks
                 # the document status='error', but only if we raise here.
                 raise Exception(memo_sections['error'])
+            # QA flag ZELDA_IC_MEMO_EVIDENCE_RENDERER (records in the context): the model's record and topic selection
+            # for the structured sections is kept apart from the prose (zelda_api/evidence_memo/structured.py).
+            selection = memo_sections.pop('evidence_selection', None) if context.evidence is not None else None
 
             # A section the model answers with a list (or with JSON list text)
             # is stored as "- item" lines, and any other structure as JSON; a
@@ -1205,6 +1779,30 @@ class ZeldaIntelligencePipelineV2:
             from .memo_lists import memo_text
             memo_sections = {key: memo_text(value) if isinstance(value, (str, list, tuple, dict)) else value
                              for key, value in memo_sections.items()}
+            # Fixture QA only (memo_capture): the text at each stage, so a broken sentence can be traced.
+            from .memo_capture import capture
+            capture(context.document_id, 'initial', memo_sections)
+            memo_sections = self._checked_synthesis(context, memo_sections, report_date)
+            # QA flag ZELDA_IC_MEMO_EVIDENCE_RENDERER: a risk list written on one line is one item per line before the
+            # rules below read it sentence by sentence (P16 Harborline a4fe4959, Brindle 50ec7b62).
+            if context.evidence is not None and 'risk_assessment' in memo_sections:
+                from .memo_synthesis import split_inline_lists
+                memo_sections['risk_assessment'] = split_inline_lists(memo_sections['risk_assessment'])
+            # Structural evidence rules (fixture orders d14670df, 10715b06), before the fidelity guards below so
+            # their narrator and basis notes apply to the result: Supported Points rebuilt from the evidence
+            # records each point cites; no inference in Business Model or Product that the cited items do not state.
+            from .memo_synthesis import render_supported_points, strip_unsupported_inferences
+            # In every narrative section, not only Business Model and Product: a site count alone does not establish
+            # expansion, in a scenario's dash-led clause either (fixture order 4cc60a08).
+            # What Would Change the Picture is rendered from the records below; its recommendation describes what
+            # requested evidence would show ("— showing actual cash on hand —"), which is not an inference.
+            for key in memo_sections:
+                if key not in self._GENERATED_SECTIONS and key != 'what_would_change_the_picture':
+                    memo_sections[key] = strip_unsupported_inferences(memo_sections[key], context.items,
+                                                                      context.evidence is not None)
+            if 'supported_points' in memo_sections:
+                memo_sections['supported_points'] = render_supported_points(
+                    memo_sections['supported_points'], context.items, context.consistency_notes)
             # A figure whose own source does not say "to date" or "currently"
             # may not acquire it here: a 2016 listing is not a current total
             # (ManyChat RA-106). Only sentences that state something while
@@ -1239,6 +1837,131 @@ class ZeldaIntelligencePipelineV2:
                     logger.info('Memo %s: measurement-basis wording %s for document %s',
                                 key, changes, context.document_id)
                     memo_sections[key] = guarded
+
+            # "— that date has passed" adds nothing a reviewer can act on (memo_synthesis).
+            # Nor do extraction commentary ("in the extracted evidence", "[gap]") or a
+            # he/she the deck never states (QA orders 577e0194, 83dc3b10).
+            from .memo_synthesis import fix_pronouns, strip_passed_remarks, strip_process_wording
+            from .memo_synthesis import (check_summary, expand_ref_ranges, qualify_compliance_absence,
+                                         renumber_lists, strip_unsupported_wording)
+            memo_sections = {key: renumber_lists(qualify_compliance_absence(expand_ref_ranges(strip_unsupported_wording(
+                                 fix_pronouns(strip_process_wording(strip_passed_remarks(value)), context.items),
+                                 context.items)), context.items))
+                             for key, value in memo_sections.items()}
+            # A scenario reading its own cited items do not state becomes a question (fixture order 4621d121).
+            from .memo_synthesis import reframe_unsupported_readings
+            memo_sections = reframe_unsupported_readings(memo_sections, context.items)
+            from .memo_synthesis import ask_figure_relation, ask_unstated_drivers, ensure_mrr_reconciliation
+            if 'questions_for_management' in memo_sections:
+                memo_sections['questions_for_management'] = ensure_mrr_reconciliation(
+                    memo_sections['questions_for_management'], context.items)
+                # A retention figure whose driver the deck does not state is asked about (fixture order 2e86bcad).
+                memo_sections['questions_for_management'] = ask_unstated_drivers(
+                    memo_sections['questions_for_management'], memo_sections, context.items)
+                # Figures whose relation the deck does not state are asked about (fixture order 997863e9).
+                memo_sections['questions_for_management'] = ask_figure_relation(
+                    memo_sections['questions_for_management'], memo_sections, context.items)
+            # Every count of the checks from the recorded results (fixture order 10715b06).
+            from .memo_synthesis import fix_check_tallies
+            memo_sections = {key: value if key == 'zelda_advantage' else fix_check_tallies(value, context.items)
+                             for key, value in memo_sections.items()}
+            # Zelda Advantage counts the checks that ran, from their recorded results.
+            if 'zelda_advantage' in memo_sections:
+                memo_sections['zelda_advantage'] = check_summary(memo_sections['zelda_advantage'], context.items)
+            # Every dated deck figure for cash, burn and net loss appears in the financial summary.
+            from .memo_synthesis import add_missing_financials
+            if 'financial_analysis' in memo_sections:
+                memo_sections['financial_analysis'] = add_missing_financials(
+                    memo_sections['financial_analysis'], context.items)
+            # A deck that names no competitor says so (fixture order 55c34f77).
+            from .memo_synthesis import add_competitor_gap
+            if 'market_analysis' in memo_sections:
+                memo_sections['market_analysis'] = add_competitor_gap(memo_sections['market_analysis'], context.items)
+            # What the deck states, omits and had checked comes from the records (fixture orders 9d03c36d, 03593351).
+            # A cited figure no check covers is said to be unchecked (fixture order 33c39b90).
+            from .memo_synthesis import render_evidence_picture, state_unchecked_figures
+            if 'what_would_change_the_picture' in memo_sections:
+                memo_sections['what_would_change_the_picture'] = state_unchecked_figures(render_evidence_picture(
+                    memo_sections['what_would_change_the_picture'], context.items), context.items)
+
+            # A computed discrepancy between deck figures without comparable support is a reconciliation question
+            # (fixture order aee050d0).
+            from .memo_synthesis import reframe_unreconciled_comparisons, relabel_usage_counts
+            from .evidence_memo import reconciliations
+            try:
+                recs = reconciliations(context)
+            except Exception as exc:
+                # The renderer stage below fails the memo and reports it; here the note falls back to the records.
+                logger.warning('Memo reconciliations unavailable for document %s: %s', context.document_id, exc)
+                recs = []
+            memo_sections = reframe_unreconciled_comparisons(memo_sections, context.items,
+                                                             context.evidence is not None, recs)
+            # A cumulative usage count keeps its own label, apart from customers (fixture order 2b2d0e9a).
+            memo_sections = {key: relabel_usage_counts(value, context.items) for key, value in memo_sections.items()}
+
+            # A figure stated without a citation gets the one record that states it; "not disclosed" holds only where
+            # the deck says so or extraction read every sentence (fixture orders 4cc60a08, 0a7ffdfa).
+            # A round's close date is rendered from its record, not set against an as-of date (fixture order d01220fd).
+            from .memo_synthesis import attribute_stated_sources, cite_stated_figures, narrow_absences, render_close_dates
+            complete = DocumentSource.objects.filter(pk=context.document_id).values_list(
+                'extraction_uncovered_sentences', flat=True).first() == 0
+            for key in list(memo_sections):
+                if key not in self._GENERATED_SECTIONS:
+                    # A figure keeps the source the deck gives it (fixture order 52478ad9).
+                    memo_sections[key] = narrow_absences(cite_stated_figures(attribute_stated_sources(
+                        render_close_dates(memo_sections[key], context.items), context.items, context.company),
+                        context.items), context.items, complete)
+            # A question's premise keeps each figure's own source too (fixture order 997863e9: "[S17, S18] both derive
+            # from a Pallet Ledger survey"); a question about a missing source is left as asked.
+            if 'questions_for_management' in memo_sections:
+                memo_sections['questions_for_management'] = attribute_stated_sources(
+                    memo_sections['questions_for_management'], context.items, context.company)
+
+            # The score is calculated from the evidence and shown line by line;
+            # the model writes only the "next evidence" sentence.
+            memo_sections['information_readiness'] = self._readiness_text(context, memo_sections, report_date)
+            # QA flag ZELDA_IC_MEMO_EVIDENCE_RENDERER (default off): the evidence sections are written from the records
+            # the context carries (zelda_api/evidence_memo), in place of the generated text. Without records in the
+            # context this is skipped, so the flag-off memo is the generated one, unchanged.
+            if context.evidence is not None:
+                from .evidence_memo import (SECTION_FIELDS, check_fidelity, check_statuses, evidence_sections,
+                                            structured_sections)
+                from .memo_synthesis import cite_figures_to_their_records, cite_statements_that_support
+                try:
+                    rendered = evidence_sections(context)
+                    if set(rendered) != {field for _, field in SECTION_FIELDS} or not all(
+                            isinstance(v, str) for v in rendered.values()):
+                        raise ValueError('the evidence renderer did not write all nine sections')
+                    # Executive Summary and Business Model: rendered from the records the reply selected.
+                    structured, selected = structured_sections(context, selection, memo_sections)
+                    if set(structured) != {'executive_summary', 'business_model_analysis'} or not all(
+                            isinstance(v, str) and v for v in structured.values()):
+                        raise ValueError('the structured sections were not written')
+                    rendered.update(structured)
+                    for key, used in selected.items():
+                        logger.info('Memo %s: rendered from a %s selection for document %s: records %s, topics %s',
+                                    key, used['source'], context.document_id, used['records'], used['topics'])
+                except Exception as exc:
+                    # No memo is saved: the stage fails and the order takes the failure and retry path. The
+                    # model-written sections are never saved in the renderer's place.
+                    logger.exception(f'Evidence renderer failed for document {context.document_id}')
+                    raise RuntimeError(f'Evidence renderer failed: {exc}') from exc
+                memo_sections.update(rendered)
+                # The sections still written by the model: each figure is cited to a record that states it, each
+                # cited statement supports what it is cited for, and a status or relationship it asserts
+                # (completed, driven by, implies) is one a cited record states.
+                for key in self._MODEL_WRITTEN_WITH_RECORDS:
+                    if key in memo_sections:
+                        memo_sections[key], changes = cite_figures_to_their_records(memo_sections[key], context.items)
+                        # And each cited statement supports the passage it is cited for.
+                        memo_sections[key], more = cite_statements_that_support(memo_sections[key], context.items)
+                        # Qualifiers, check citations, check counts and date relations as the records state them.
+                        memo_sections[key], fidelity = check_fidelity(context, memo_sections[key])
+                        memo_sections[key], statuses = check_statuses(context, memo_sections[key])
+                        for change in changes + more + fidelity + statuses:
+                            logger.info('Memo %s: %s citation for document %s: %s', key, change[0],
+                                        context.document_id, change[2])
+            capture(context.document_id, 'final', memo_sections)
 
             memo, created = IntelligenceMemo.objects.update_or_create(
                 document_id=context.document_id,
@@ -1289,6 +2012,68 @@ class ZeldaIntelligencePipelineV2:
         except Exception as e:
             logger.error(f"Memo generation error: {str(e)}")
             return {'error': f'Memo error: {str(e)}'}
+
+    # Sections built from the records themselves, never edited as prose.
+    # Flag on: the sections the model still writes, and the ones rendered from records (a problem there needs no repair).
+    _MODEL_WRITTEN_WITH_RECORDS = ('problem_solution', 'market_analysis', 'team_assessment', 'risk_assessment')
+    _RENDERED_WITH_RECORDS = frozenset({'financial_analysis', 'supported_points', 'open_concerns',
+                                        'what_would_change_the_picture', 'upside_scenario', 'base_scenario',
+                                        'downside_scenario', 'zelda_advantage', 'questions_for_management',
+                                        'executive_summary', 'business_model_analysis'})
+    _GENERATED_SECTIONS = frozenset({'supported_points', 'questions_for_management', 'evidence_level',
+                                     'information_readiness'})
+
+    def _checked_synthesis(self, context, memo_sections, report_date):
+        """
+        What the memo concludes must come from the evidence (memo_synthesis):
+        a passed date is not a plan, a forecast is not evidence, a topic the
+        evidence never raises is not a concern, and a citation names the item
+        that says it. One repair call with the problems listed; then whatever
+        is still wrong is fixed without the model.
+        """
+        from .memo_lists import memo_text
+        from .memo_synthesis import apply_fallbacks, expand_ref_ranges, problems
+        from .memo_capture import capture
+        # "[C1–C6]" as the references it names, before any check is validated or counted (fixture order 52478ad9).
+        memo_sections = {k: expand_ref_ranges(v) if isinstance(v, str) else v for k, v in memo_sections.items()}
+        # QA flag: a missing source for a figure is not a missing figure (fixture round P13).
+        source_gaps = context.evidence is not None
+        found = problems(memo_sections, context.items, report_date, source_gaps)
+        if found and context.evidence is not None:
+            # QA flag: a section rendered from records replaces the model's text, so its problems need no repair.
+            kept = [p for p in found if (p.get('section') if isinstance(p, dict) else getattr(p, 'section', None))
+                    not in self._RENDERED_WITH_RECORDS]
+            if len(kept) != len(found):
+                logger.info('Memo synthesis: %d problem(s) in sections rendered from records for document %s; not '
+                            'sent to repair', len(found) - len(kept), context.document_id)
+            found = kept
+        if found:
+            logger.info('Memo synthesis: %d problem(s) for document %s; asking for a repair',
+                        len(found), context.document_id)
+            capture(context.document_id, 'sent_to_repair', memo_sections, problems=found)
+            repaired = self._call_claude_for_memo(context, report_date=report_date,
+                                                  repair=(memo_sections, found))
+            capture(context.document_id, 'repair_response',
+                    repaired if isinstance(repaired, dict) else {'error': str(repaired)})
+            if isinstance(repaired, dict) and 'error' not in repaired:
+                memo_sections = dict(memo_sections, **{
+                    key: expand_ref_ranges(memo_text(value)) if isinstance(value, (str, list, tuple, dict)) else value
+                    for key, value in repaired.items() if key in MEMO_JSON_KEYS})
+        memo_sections, changes = apply_fallbacks(memo_sections, context.items, report_date, source_gaps)
+        for change in changes:
+            logger.info('Memo synthesis fallback for document %s: %s', context.document_id, change)
+        capture(context.document_id, 'after_fallbacks', memo_sections)
+        return memo_sections
+
+    def _readiness_text(self, context, memo_sections, report_date):
+        """The calculated score, with the model's "next evidence" sentence if it passes the same checks."""
+        from .memo_readiness import calculate, next_evidence_line, render
+        from .memo_synthesis import problems
+        line = next_evidence_line(memo_sections.get('information_readiness')
+                                  or memo_sections.get('investment_readiness', ''))
+        if line and problems({'next_evidence': line}, context.items, report_date, context.evidence is not None):
+            line = ''
+        return render(calculate(context), line)
 
     def _trigger_verification(self, document_source: DocumentSource) -> None:
         """
@@ -1898,10 +2683,12 @@ class ZeldaIntelligencePipelineV2:
 
         return facts
     
-    def _call_claude_for_memo(self, context) -> dict:
+    def _call_claude_for_memo(self, context, report_date=None, repair=None) -> dict:
         """Call Claude to write the memo over a GroundedContext's items only."""
         import json
         from types import SimpleNamespace
+
+        from django.utils import timezone
 
         from .anthropic_client import background_anthropic_client
         client = background_anthropic_client()
@@ -1909,8 +2696,10 @@ class ZeldaIntelligencePipelineV2:
         evidence_json = json.dumps(context.to_prompt_payload(), indent=2, default=str)
         notes_line = ' "consistency_notes" follow rule 11.' if context.consistency_notes else ''
 
-        system_prompt = """You are a senior analyst at a top-tier venture capital firm preparing
-    an institutional-quality investment memo for a partner meeting.
+        report_date = report_date or timezone.localdate()
+        system_prompt = """You are an analyst preparing an evidence memo for a reviewer. The memo
+    states what the evidence shows and what it lacks; it never judges whether to invest
+    and never forecasts what will happen to the company.
 
     ABSOLUTE RULES:
     1. Every factual statement MUST come from an evidence item below, and should cite
@@ -1918,7 +2707,10 @@ class ZeldaIntelligencePipelineV2:
     2. Never invent numbers, projections, or metrics not present in the evidence.
     3. Each item has a status, and the memo must carry it:
        - SELF_REPORTED: the company says so; nothing checked it. Write "the company
-         states", never "the company has" or "supported".
+         states", never "the company has" or "supported". A statement item (S ref) was
+         never checked against another source: call its figures deck-reported. Never
+         write that it was checked, verified or could not be confirmed, alone or grouped
+         with claim refs. Only claim items (C refs) were checked.
        - VERIFIED: independent evidence reconciles with the claim. Name the source.
        - CONTRADICTED: independent evidence diverges. Present the company's figure AND
          the external figure and source together, as a contradiction. Never describe
@@ -1935,7 +2727,7 @@ class ZeldaIntelligencePipelineV2:
          LinkedIn-derived profile count is not headcount). Never treat it as a fact
          about the company.
     5. A gap means the extraction found no statement, not that the document lacks it.
-       Write "Not found in the extracted evidence", never "not disclosed".
+       Write "Not found in the deck", never "not disclosed".
     6. Never use vague phrases like "strong opportunity", "experienced team", or
        "significant market" without immediately citing an item.
     7. Never write placeholder text.
@@ -1946,10 +2738,16 @@ class ZeldaIntelligencePipelineV2:
        and then give that date. "source_context" (e.g. a slide heading "Traction by
        Apr-16") dates the slide: give it with the figure as context. "dates_not_as_of"
        are dates in the same sentence that describe something else, such as the deck's
-       year: never use them as the figure's date. If an item has a "narrator", the
+       year: never use them as the figure's date. "stated_date" is the date the item's
+       own sentence gives its figure: write the figure with it ("$95,000 MRR as of
+       August 31, 2026"); it does not make the figure current. If an item has a "narrator", the
        figure is that party's statement: write "<narrator> lists/reports ...", not
        "the company states". A question asking management for a current figure is
-       fine; this rule is about what the memo states.
+       fine; this rule is about what the memo states. "stated_source" is the source
+       the deck itself gives for that item's figure: attribute the figure to it. A
+       company's own survey or data is its own source, not independent confirmation.
+       Never say an item with a stated_source has no source; for an item without
+       one, say no source was found in the statements extracted from the deck.
     10. Funding and the profile. Each section, bullet and question is read on its
        own: name a narrated figure's narrator every time the figure appears, and
        never call it "self-reported" -- not even inside a group such as "the
@@ -1972,9 +2770,45 @@ class ZeldaIntelligencePipelineV2:
        State each as a question needing clarification and cite its refs. A note is
        not a contradiction, not a verification result and not an error: never
        write that one figure is wrong or that both cannot be true, and never
-       convert a total into a rate or a rate into a total."""
+       convert a total into a rate or a rate into a total.
+    12. The report date is given below. A date in the evidence that is before the
+       report date has passed. Write it as the date the document states (e.g. "the
+       deck states an August 2026 launch [S8]"). For an event before the report date
+       that the deck presented as ahead (a launch, a close), say whether it happened
+       has not been verified. A goal or target dated after the report date is a target:
+       never say its date has passed or needs verifying. Never call it planned, targeted, upcoming or expected; never
+       write "if it launches", "ahead of the launch", "pre-launch" or "has launched".
+       Do not append "that date has passed" or similar to a dated figure.
+    13. No forecasts. Never predict customers, revenue, a launch, a later raise or
+       round, or how far the money lasts, and never say an outcome is "likely".
+       Conditions ("what would have to be true") and questions are fine. Never
+       assume a later raise ("enough to reach the next round", "a subsequent
+       funding milestone"); ask instead: "What milestones is the current raise
+       intended to fund?" with the raise's citation.
+    14. Topics. Raise a topic only if an evidence item or a gap mentions it: no
+       regulation, compliance, legal exposure, licensing or competitors unless the
+       evidence names them. Never judge an investment case, thesis, opportunity,
+       moat or entry point.
+    15. Citations. Cite each fact to the item whose statement contains it; when a
+       sentence combines facts from several items, cite each item. Every sentence
+       that states what the company says must carry its citation."""
 
-        user_prompt = f"""Prepare an investment memo for {context.company}.
+        from .memo_synthesis import passed_dates, repair_instructions
+        passed = passed_dates(context.items, report_date)
+        # Only a date that marks an event the deck presents as ahead needs saying:
+        # listing every dated figure made the memo append "that date has passed" to
+        # each one (QA order 1f6cb11c).
+        dates_line = ''.join(
+            f"\n    Passed date: {p.written} [{p.ref}] is before the report date (rule 12)." for p in passed
+            if p.launch or _EVENT_AHEAD.search(p.statement))
+        # QA flag (records in the context): the sections rendered from records are not requested, so the reply holds
+        # only what the pipeline reads from it (fixture round P9: a full reply plus the selection hit max_tokens).
+        keys, section_instructions = MEMO_JSON_KEYS, MEMO_SECTION_INSTRUCTIONS
+        if context.evidence is not None:
+            keys = tuple(k for k in MEMO_JSON_KEYS if k not in self._RENDERED_WITH_RECORDS)
+            section_instructions = _section_instructions(keys)
+        user_prompt = f"""Prepare an evidence memo for {context.company}.
+    Report date: {report_date.isoformat()}.{dates_line}
 
     ## EVIDENCE (the only material you may use)
     Each item: ref, kind (claim | statement | profile), status, sources, and for checked
@@ -1984,13 +2818,30 @@ class ZeldaIntelligencePipelineV2:
     ---
 
     Write the memo using ONLY the evidence above. Return a JSON object with these exact keys:
-    {', '.join(MEMO_JSON_KEYS)}
+    {', '.join(keys)}
 
     {EVIDENCE_LEVEL_INSTRUCTION}
 
-    {MEMO_SECTION_INSTRUCTIONS}
+    {section_instructions}
 
     Return ONLY valid JSON. No markdown, no backticks, no preamble."""
+        if context.evidence is not None and repair is None:
+            # QA flag: the structured sections are written from the records the reply selects.
+            from .evidence_memo.structured import SELECTION_INSTRUCTION
+            marker = '\n    Return ONLY valid JSON.'
+            assert user_prompt.count(marker) == 1
+            user_prompt = user_prompt.replace(marker, f'\n    {SELECTION_INSTRUCTION}\n{marker}')
+        if repair is not None:
+            draft, found = repair
+            closing = "\nReturn the full corrected JSON object with every key."
+            if context.evidence is not None:
+                # QA flag: the draft and the corrected reply hold the requested keys only.
+                draft = {k: v for k, v in draft.items() if k in keys}
+                closing = f"\nReturn the full corrected JSON object with exactly these keys: {', '.join(keys)}."
+            user_prompt += (
+                "\n\n## YOUR PREVIOUS DRAFT\n" + json.dumps(draft, indent=2, default=str)
+                + "\n\n" + repair_instructions(found, report_date)
+                + closing)
 
         from zelda_api.circuit_breaker import call_with_breaker
 
@@ -2003,6 +2854,14 @@ class ZeldaIntelligencePipelineV2:
                 messages=[{"role": "user", "content": user_prompt}]
             )
             _log_anthropic_usage(response, SimpleNamespace(id=context.document_id), 'memo')
+            # A reply cut off at the output limit is incomplete JSON at best: it takes the failure path before any
+            # parse, so no partial memo is saved (fixture round P9, Pallet: output_tokens == max_tokens).
+            stop_reason = getattr(response, 'stop_reason', None)
+            logger.info('[Anthropic stop] memo for document %s: stop_reason=%s', context.document_id, stop_reason)
+            if stop_reason == 'max_tokens':
+                logger.error('Claude memo reply for document %s was cut off at the output limit', context.document_id)
+                return {'error': 'Memo generation was cut off at the output limit (stop_reason max_tokens); '
+                                 'no partial memo is saved.'}
 
             raw = response.content[0].text.strip()
 

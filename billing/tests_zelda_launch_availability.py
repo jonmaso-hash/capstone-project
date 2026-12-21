@@ -6,10 +6,12 @@ what the panel, navigation, pricing and order pages show.
 """
 import json
 import re
+from contextlib import contextmanager
 from unittest import mock
 
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
+from django.db import transaction
 from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
@@ -28,6 +30,19 @@ SIX = {'valuation', 'intelligence_memo', 'ic_memo', 'truth_delta', 'three_pack',
 FAKE_STRIPE = dict(STRIPE_SECRET_KEY='sk_test_launch_only', STRIPE_WEBHOOK_SECRET='whsec_launch_only',
                    STRIPE_VALUATION_REPORT_PRICE_ID='price_val_report', STRIPE_VALUATION_OVERAGE_PRICE_ID='price_val_over',
                    STRIPE_VALUATION_FIRM_OVERAGE_PRICE_ID='price_val_firm')
+# Every class states the release flags it asserts against. The launch configuration keeps all six
+# products Coming soon; the release configuration opens the standalone IC Memo only.
+LAUNCH_DEFAULTS = dict(ZELDA_IC_MEMO_ENABLED=False)
+QA_RELEASE = dict(ZELDA_IC_MEMO_ENABLED=True, RELEASE_SHA='a' * 40)
+
+
+def ready_ic_memo_worker(hostname='celery@qa'):
+    """A fresh, passing readiness row for QA_RELEASE's release: the workers side of the IC Memo gate."""
+    from zelda_api.readiness_models import IcMemoWorkerReadiness
+    now = timezone.now()
+    return IcMemoWorkerReadiness.objects.create(
+        hostname=hostname, release_sha='a' * 40, renderer_enabled=True, self_test_passed=True,
+        consumes_ic_memo_queue=True, census=[hostname], census_ok=True, started_at=now, recorded_at=now)
 
 
 def make_role(user, role):
@@ -63,12 +78,21 @@ class Base(TestCase):
             is_external_subject=True, is_product_input=True,
         )
 
+    @contextmanager
+    def isolated(self, **params):
+        """A subtest in its own savepoint: a request that breaks the transaction fails only this subtest."""
+        with self.subTest(**params), transaction.atomic():
+            yield
+
     def checkout(self, product, document, reports=()):
-        return self.client.post(reverse('billing:zelda_checkout'),
-                                json.dumps({'product': product, 'document_id': document.id, 'reports': list(reports)}),
+        data = {'product': product, 'document_id': document.id, 'reports': list(reports)}
+        if product == 'entity':
+            data.update(legal_name=document.source_entity, jurisdiction='DE')
+        return self.client.post(reverse('billing:zelda_checkout'), json.dumps(data),
                                 content_type='application/json')
 
 
+@override_settings(**LAUNCH_DEFAULTS)
 class CatalogFlagsTests(TestCase):
     def test_exactly_the_six_products_and_their_diligence_twins_are_coming_soon(self):
         self.assertEqual({k for k in PRODUCTS if is_coming_soon(k)}, SIX)
@@ -80,14 +104,14 @@ class CatalogFlagsTests(TestCase):
         self.assertEqual({p['key']: p['amount'] for p in catalog()}['entity'], PRODUCTS['entity'][1])
 
 
-@override_settings(**FAKE_STRIPE)
+@override_settings(**FAKE_STRIPE, **LAUNCH_DEFAULTS)
 class ServerBlockTests(Base):
     def test_founder_and_seller_cannot_start_any_of_the_six_and_nothing_is_written(self):
         for role in ('founder', 'seller'):
             user = self.user(role); self.client.force_login(user); doc = self.evidence(user)
             for product in sorted(SIX):
                 reports = ['entity', 'ic_memo', 'intelligence_memo'] if product == 'three_pack' else []
-                with self.subTest(role=role, product=product), \
+                with self.isolated(role=role, product=product), \
                         mock.patch('stripe.checkout.Session.create') as create, \
                         mock.patch('billing.zelda_views.stripe_price') as price:
                     response = self.checkout(product, doc, reports)
@@ -97,12 +121,13 @@ class ServerBlockTests(Base):
                     self.assertIn('coming soon with Zelda 2.0', body['error'])
                     self.assertIn('Nothing was charged', body['error'])
                     create.assert_not_called(); price.assert_not_called()
-            self.assertFalse(ZeldaOrder.objects.filter(user=user).exists())
+                    # Checked inside the savepoint, before it is rolled back.
+                    self.assertFalse(ZeldaOrder.objects.filter(user=user).exists())
 
     def test_entity_checkout_still_opens_for_founder_and_seller(self):
         for role in ('founder', 'seller'):
             user = self.user(role); self.client.force_login(user); doc = self.evidence(user)
-            with self.subTest(role=role), \
+            with self.isolated(role=role), \
                     mock.patch('billing.zelda_views.stripe_price', return_value='price_entity') as price, \
                     mock.patch('stripe.checkout.Session.create', return_value={'id': f'cs_{role}', 'url': f'https://checkout.stripe.com/c/{role}'}) as create:
                 response = self.checkout('entity', doc)
@@ -113,15 +138,15 @@ class ServerBlockTests(Base):
     def test_investor_and_buyer_cannot_buy_truth_delta_or_credit_packs(self):
         for role in ('investor', 'buyer'):
             user = self.user(role); self.client.force_login(user); doc = self.evidence(user)
-            with self.subTest(role=role), mock.patch('stripe.checkout.Session.create') as create, \
+            with self.isolated(role=role), mock.patch('stripe.checkout.Session.create') as create, \
                     mock.patch('stripe.checkout.Session.retrieve') as retrieve:
                 self.assertEqual(self.checkout('truth_delta_diligence', doc).status_code, 403)
                 pack = self.client.post(reverse('billing:truth_delta_credit_pack_checkout'))
                 self.assertEqual(pack.status_code, 403)
                 self.assertTrue(pack.json()['coming_soon'])
                 create.assert_not_called(); retrieve.assert_not_called()
-            self.assertFalse(ZeldaOrder.objects.filter(user=user).exists())
-            self.assertFalse(TruthDeltaCreditPurchase.objects.filter(user=user).exists())
+                self.assertFalse(ZeldaOrder.objects.filter(user=user).exists())
+                self.assertFalse(TruthDeltaCreditPurchase.objects.filter(user=user).exists())
 
     def test_credit_pack_paid_in_stripe_is_still_recorded_but_an_open_one_is_not_reopened(self):
         user = self.user('investor'); self.client.force_login(user)
@@ -174,7 +199,7 @@ class ServerBlockTests(Base):
         retrieve.assert_not_called(); create.assert_not_called()
 
 
-@override_settings(**FAKE_STRIPE)
+@override_settings(**FAKE_STRIPE, **LAUNCH_DEFAULTS)
 class PaidAccessPreservedTests(Base):
     def paid_order(self, user, product='complete_bundle', status='ready', **extra):
         doc = self.evidence(user)
@@ -229,7 +254,7 @@ class PaidAccessPreservedTests(Base):
         self.assertEqual(status['status'], 'ready')
         self.assertEqual([r['url'] for r in status['reports']], [reverse('billing:zelda_report', args=[order.id, 'ic_memo'])])
 
-    def test_entity_report_page_is_print_ready_and_others_are_unchanged(self):
+    def test_entity_and_ic_memo_reports_are_print_ready(self):
         user = self.user('founder'); self.client.force_login(user)
         entity = self.paid_order(user, product='entity')
         memo = self.paid_order(user, product='ic_memo')
@@ -242,7 +267,7 @@ class PaidAccessPreservedTests(Base):
         self.assertContains(entity_page, f'Order {entity.pk} · Evidence: evidence.txt')
         self.assertNotContains(entity_page, '?download=1')  # HTML download stays bundle-only
         self.assertContains(memo_page, 'SEC filer record')  # positive control
-        self.assertNotContains(memo_page, 'id="print-saved-report"')
+        self.assertContains(memo_page, 'id="print-saved-report"')
 
     def test_founder_dashboard_keeps_purchased_badge_for_a_coming_soon_product(self):
         user = self.user('founder')
@@ -254,6 +279,7 @@ class PaidAccessPreservedTests(Base):
         self.assertEqual(next(iter(cards)), 'entity')  # purchasable first
 
 
+@override_settings(**LAUNCH_DEFAULTS)
 class ReleaseOptInTests(Base):
     def post(self, product, as_json=True):
         if as_json:
@@ -302,6 +328,7 @@ class ReleaseOptInTests(Base):
         self.assertIsNone(ZeldaReleaseOptIn.objects.get(user=b, product='ic_memo').notified_at)
 
 
+@override_settings(**LAUNCH_DEFAULTS)
 class RenderedSurfacesTests(Base):
     def panel_html(self, user):
         self.client.force_login(user)
@@ -394,6 +421,7 @@ class RenderedSurfacesTests(Base):
         self.assertContains(self.client.get(reverse('billing:zelda_order', args=[entity.id])), 'id="order-checkout-form"')
 
 
+@override_settings(**LAUNCH_DEFAULTS)
 class EntityReportWordingTests(TestCase):
     def test_labels_and_selected_evidence_wording(self):
         from zelda_api.entity_verification import check_label, display_rows, evidence_wording
@@ -416,6 +444,7 @@ class EntityReportWordingTests(TestCase):
         self.assertEqual(display_rows(report)[0]['claim'], 'Incorporation: not on the profile')
 
 
+@override_settings(**LAUNCH_DEFAULTS)
 class LaunchCopyTests(Base):
     """Pricing, Membership and the valuation screens agree on what can be bought at launch."""
     STALE = ('paid unlock', 'Preview unlocks beyond your allowance are separate purchases',
@@ -464,3 +493,126 @@ class LaunchCopyTests(Base):
         self.assertTrue(any('IC Memo view' in b for b in benefits['founder']))
         self.assertTrue(any('full valuation requests per rolling' in b for b in benefits['investor']))
         self.assertFalse(any('paid preview unlock' in b for b in benefits['investor'] + benefits['buyer']))
+
+
+@override_settings(**FAKE_STRIPE, **QA_RELEASE)
+class SeparateMemoReleaseTests(Base):
+    def setUp(self):
+        super().setUp()
+        ready_ic_memo_worker()
+
+    def test_qa_release_opens_ic_memo_checkout_and_keeps_the_other_five_blocked(self):
+        self.assertEqual({k for k in PRODUCTS if is_coming_soon(k)}, SIX - {'ic_memo'})
+        for role in ('founder', 'seller'):
+            user = self.user(role); self.client.force_login(user); doc = self.evidence(user)
+            with self.isolated(role=role, product='ic_memo'), \
+                    mock.patch('billing.zelda_views.stripe_price', return_value='price_ic') as price, \
+                    mock.patch('stripe.checkout.Session.create',
+                               return_value={'id': f'cs_ic_{role}', 'url': f'https://checkout.stripe.com/c/ic_{role}'}) as create:
+                response = self.checkout('ic_memo', doc)
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.json(), {'checkout_url': f'https://checkout.stripe.com/c/ic_{role}'})
+                price.assert_called_once_with('ic_memo'); create.assert_called_once()
+                self.assertEqual(create.call_args.kwargs['line_items'], [{'price': 'price_ic', 'quantity': 1}])
+                order = ZeldaOrder.objects.get(user=user)
+                self.assertEqual((order.product, order.reports, order.amount, order.status, order.stripe_session_id),
+                                 ('ic_memo', ['ic_memo'], PRODUCTS['ic_memo'][1], 'awaiting_payment', f'cs_ic_{role}'))
+            for product in sorted(SIX - {'ic_memo'}):
+                reports = ['entity', 'ic_memo', 'intelligence_memo'] if product == 'three_pack' else []
+                with self.isolated(role=role, product=product), \
+                        mock.patch('stripe.checkout.Session.create') as create, \
+                        mock.patch('billing.zelda_views.stripe_price') as price:
+                    response = self.checkout(product, doc, reports)
+                    self.assertEqual(response.status_code, 403)
+                    self.assertTrue(response.json()['coming_soon'])
+                    self.assertIn('Nothing was charged', response.json()['error'])
+                    create.assert_not_called(); price.assert_not_called()
+                    self.assertFalse(ZeldaOrder.objects.filter(user=user).exclude(product='ic_memo').exists())
+
+    def test_standalone_ic_checkout_requires_no_profile_answers(self):
+        user = self.user('founder')
+        self.client.force_login(user)
+        self.assertFalse(is_coming_soon('ic_memo'))
+        self.assertTrue(is_coming_soon('truth_delta'))
+        with mock.patch('billing.zelda_views.stripe_price', return_value='price_ic'), mock.patch(
+            'stripe.checkout.Session.create', return_value={'id': 'cs_ic_release', 'url': 'https://checkout.stripe.com/c/ic'},
+        ):
+            response = self.checkout('ic_memo', self.evidence(user))
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(ZeldaOrder.objects.get().reports, ['ic_memo'])
+
+    def test_registry_snapshot_is_not_a_pitch_deck(self):
+        from billing.zelda_views import SEC_SNAPSHOT_FILENAME
+        user = self.user('founder')
+        self.client.force_login(user)
+        source = self.evidence(user)
+        source.external_cik = '0000000001'
+        source.filename = SEC_SNAPSHOT_FILENAME
+        source.raw_text_full = 'SEC registration snapshot for Example Inc.'
+        source.save(update_fields=['external_cik', 'filename', 'raw_text_full'])
+        with mock.patch('stripe.checkout.Session.create') as create:
+            response = self.checkout('ic_memo', source)
+        self.assertEqual(response.status_code, 422)
+        create.assert_not_called()
+
+
+@override_settings(**QA_RELEASE)
+class PaidAccessPreservedWhileWorkersUnverifiedTests(PaidAccessPreservedTests):
+    """The release switch is on but no worker has reported readiness: new IC Memo checkout is closed, and every
+    existing order still confirms payment, fulfills, retries, lists, opens and prints."""
+
+    def setUp(self):
+        super().setUp()
+        self.assertTrue(is_coming_soon('ic_memo'))  # the gate is closed for every test in this class
+
+    def test_new_ic_memo_checkout_is_refused_without_a_charge(self):
+        user = self.user('founder'); self.client.force_login(user)
+        with mock.patch('stripe.checkout.Session.create') as create:
+            response = self.checkout('ic_memo', self.evidence(user))
+        self.assertEqual(response.status_code, 403)
+        self.assertTrue(response.json()['coming_soon'])
+        create.assert_not_called()
+        self.assertFalse(ZeldaOrder.objects.filter(user=user).exists())
+
+    def test_ic_memo_order_page_and_status_still_open(self):
+        user = self.user('founder'); self.client.force_login(user)
+        order = self.paid_order(user, product='ic_memo', status='processing')
+        page = self.client.get(reverse('billing:zelda_order', args=[order.id]))
+        self.assertEqual(page.status_code, 200)
+        self.assertNotContains(page, 'id="order-coming-soon"')
+        self.assertEqual(self.client.get(reverse('billing:zelda_order_status', args=[order.id])).json()['status'],
+                         'processing')
+
+    def test_failed_ic_memo_order_can_still_be_retried(self):
+        user = self.user('founder'); self.client.force_login(user)
+        order = self.paid_order(user, product='ic_memo', status='failed')
+        with mock.patch('billing.tasks.fulfill_zelda_order.delay') as fulfill:
+            with self.captureOnCommitCallbacks(execute=True):
+                response = self.client.post(reverse('billing:zelda_order_retry', args=[order.id]))
+        self.assertEqual(response.json(), {'status': 'paid'})
+        fulfill.assert_called_once_with(str(order.id))
+
+
+@override_settings(**FAKE_STRIPE, **QA_RELEASE)
+class ReadinessGatedCheckoutTests(Base):
+    """Positive control for the class above: the same request opens checkout once a worker is verified."""
+
+    def test_checkout_opens_only_after_a_worker_reports_readiness(self):
+        user = self.user('founder'); self.client.force_login(user); doc = self.evidence(user)
+        with mock.patch('stripe.checkout.Session.create') as create:
+            self.assertEqual(self.checkout('ic_memo', doc).status_code, 403)
+        create.assert_not_called()
+        ready_ic_memo_worker()
+        with mock.patch('billing.zelda_views.stripe_price', return_value='price_ic'), mock.patch(
+                'stripe.checkout.Session.create', return_value={'id': 'cs_ready', 'url': 'https://checkout.stripe.com/c/r'}):
+            response = self.checkout('ic_memo', doc)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(ZeldaOrder.objects.get(user=user).stripe_session_id, 'cs_ready')
+
+    def test_web_without_a_release_keeps_checkout_closed_even_with_a_ready_worker(self):
+        ready_ic_memo_worker()
+        self.assertFalse(is_coming_soon('ic_memo'))
+        with self.settings(RELEASE_SHA=''):
+            self.assertTrue(is_coming_soon('ic_memo'))
+        with self.settings(ZELDA_IC_MEMO_ENABLED=False):
+            self.assertTrue(is_coming_soon('ic_memo'))

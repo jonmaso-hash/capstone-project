@@ -13,3 +13,4 @@ class ZeldaApiConfig(AppConfig):
         Registers Django signals for automatic pipeline triggering.
         """
         import zelda_api.signals  # noqa: F401
+        import zelda_api.worker_readiness  # noqa: F401 - Celery worker hooks for IC Memo readiness

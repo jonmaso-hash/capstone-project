@@ -3,7 +3,7 @@
 <article class="container py-5 saved-report" style="max-width: 900px;">
     {% if not download %}<a href="{% url 'billing:zelda_order' order.id %}" class="small report-actions">← Your purchased reports</a>{% endif %}
     <h1 class="h2 mt-3">{{ report_name }}</h1>
-    <p class="text-muted">{{ order.source_document.source_entity }} · Generated {{ order.finished_at|date:"M j, Y" }}</p>
+    <p class="text-muted">{{ order.source_document.source_entity }} · {% if analysis_generated_at %}Order completed {{ order.finished_at|date:"M j, Y" }} · Analysis generated {{ analysis_generated_at|date:"M j, Y" }}{% else %}Generated {{ order.finished_at|date:"M j, Y" }}{% endif %}</p>
     <p class="small text-muted">Based on the selected evidence set. A report does not establish representation authority and is not investment advice, an audit, or an appraisal.</p>
     {% if printable_report %}<p class="small">Order {{ order.pk }} · Evidence: {{ evidence_filename|default:order.source_document.filename }}{% if source_version %} · Truth Delta version {{ source_version }}{% endif %}</p>{% endif %}
     {% if printable_report and not download %}

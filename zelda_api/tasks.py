@@ -241,9 +241,16 @@ def generate_intelligence_memo(document_id: int):
 
     try:
         document = DocumentSource.objects.defer('raw_text_full', 'raw_text_preview').get(id=document_id)
+        # A paid IC Memo is written by the evidence renderer or not at all: on a worker that is not renderer-ready
+        # this raises, no memo is written, and the order fails with a retry instead of receiving the generated text.
+        from .ic_memo_readiness import require_renderer
+        require_renderer(document_id)
         principal = Principal.for_user(document.uploaded_by, ORIGIN_TASK,
                                        label='zelda_api.tasks.generate_intelligence_memo')
-        context = GroundedContext.build(principal, document)
+        # QA flag (default off): the context also carries the records the evidence renderer writes from.
+        from django.conf import settings
+        context = GroundedContext.build(principal, document, evidence_records=getattr(
+            settings, 'ZELDA_IC_MEMO_EVIDENCE_RENDERER', False))
 
         result = intelligence_pipeline._generate_memo(context)
 

@@ -45,6 +45,12 @@ ENV PATH=/home/appuser/.local/bin:$PATH \
     PYTHONUNBUFFERED=1 \
     DJANGO_SETTINGS_MODULE=config.settings
 
+# The release this image was built from (full git SHA): docker build --build-arg RELEASE_SHA=<sha> ...
+# Web and workers run the same image, so they report the same release; IC Memo checkout stays closed until
+# every live worker reports the web's release (zelda_api/ic_memo_readiness.py). Empty keeps it closed.
+ARG RELEASE_SHA=""
+ENV RELEASE_SHA=${RELEASE_SHA}
+
 EXPOSE 8000
 
 # collectstatic needs real secrets (SECRET_KEY etc.) that only exist at
