@@ -96,6 +96,17 @@ jobs:
           export OLD_WEB_IMAGE="interlink-foundry:${OLD_WEB_SHA:0:7}"
           export OLD_WORKER_IMAGE="interlink-foundry:${OLD_WORKER_SHA:0:7}"
           python3 rehearsal/schema_compat/drive.py
+      - name: Admin kit rehearsal (TLS, production names, interruptions)
+        if: always()
+        env:
+          REHEARSAL_OUT: ${{ runner.temp }}/compat-out/kit
+        run: |
+          docker rm -f sc-web sc-worker sc-pg sc-redis > /dev/null 2>&1 || true
+          pip install -q pexpect
+          export CANDIDATE_IMAGE="interlink-foundry:${CANDIDATE_SHA:0:7}"
+          export OLD_WEB_IMAGE="interlink-foundry:${OLD_WEB_SHA:0:7}"
+          export OLD_WORKER_IMAGE="interlink-foundry:${OLD_WORKER_SHA:0:7}"
+          python3 rehearsal/schema_compat/kit_test.py
       - name: Upload evidence
         if: always()
         uses: actions/upload-artifact@v4
