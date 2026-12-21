@@ -551,10 +551,10 @@ def main():
     wait_until(devtools_up, 30, 1)
     os.chmod(PDFS, 0o777)
 
-    def grade(path, key):
+    def probe(script, *args):
         code, out, err = run(['docker', 'run', '--rm', '--network', 'none', '--entrypoint', 'python',
                               '-v', f'{HERE}:{MOUNT}:ro', '-v', f'{PDFS}:/pdf', '-e', 'PYTHONPATH=/app', IMAGE,
-                              f'{MOUNT}/probes/grade_pdf.py', f'/pdf/{path.name}', key, '/pdf'], timeout=300)
+                              f'{MOUNT}/probes/{script}', *args], timeout=300)
         return json.loads(out.strip().splitlines()[-1]) if code == 0 and out.strip() else {'error': err.strip()[-300:]}
     try:
         for company, deck, key, _ in DECKS:
@@ -566,48 +566,111 @@ def main():
             if code != 0:
                 log(f'cdp_page {key} failed: {err.strip()[-300:]}')
             size = pdf.stat().st_size if pdf.exists() else 0
-            res_page = grade(page, key) if page.exists() else {'error': 'no page text'}
-            check('K4', f"{key} report page graded (rendered page text, the grader's designed input)",
-                  res_page.get('verdict') == 'PASS',
-                  f'grader {res_page.get("verdict")}; {res_page.get("fail_findings") or res_page.get("error") or "no FAIL findings"}')
-            res_pdf = grade(pdf, key) if size else {'error': 'no PDF'}
-            text = (PDFS / f'{key}.txt').read_text(encoding='utf-8') if (PDFS / f'{key}.txt').exists() else ''
+            # K4: the saved browser page text, graded as it is (the grader's designed input; no PDF reader involved)
+            res_page = probe('grade_pdf.py', f'/pdf/{page.name}', key, '/pdf') if page.exists() else {'error': 'no page text'}
+            check('K4', f"{key} report page text graded directly (the grader's designed input)",
+                  res_page.get('input') == 'page' and res_page.get('verdict') == 'PASS',
+                  f'grader {res_page.get("verdict")} on {res_page.get("chars")} chars, {res_page.get("evidence_entries")} '
+                  f'evidence entries; FAIL findings: {res_page.get("fail_findings") or res_page.get("error") or "none"}; '
+                  f'REVIEW findings: {res_page.get("review_findings")}')
+            # K3: the exported PDF on its own terms: it opens, names the company, holds every cited evidence entry,
+            # and its text is the page's text apart from screen-only chrome and line-break spacing
             cited = set()
             for f in (stored.get(orders[key]['order']) or {}).values():
                 for grp in re.findall(r'\[([SC]\d+(?:,\s*[SC]\d+)*)\]', f or ''):
                     cited.update(r.strip() for r in grp.split(','))
-            missing = sorted(r for r in cited if not re.search(r'^\[' + r + r'\] ', text, re.M))
-            check('K3', f'{key} printed to PDF (Page.printToPDF) with the company and every cited evidence entry',
-                  size > 10000 and company in text and not missing,
-                  f'{size} bytes, {res_pdf.get("pages")} pages; {len(cited)} cited records, entries missing in PDF text: '
-                  f'{missing or "none"}; grader on PDF text: {res_pdf.get("verdict")}'
-                  + (f' ({len(res_pdf.get("fail_findings") or [])} FAIL findings)' if res_pdf.get('verdict') == 'FAIL' else ''))
+            res_pdf = probe('pdf_check.py', f'/pdf/{pdf.name}', f'/pdf/{page.name}', company, ','.join(sorted(cited)), key,
+                            '/pdf') if size and page.exists() else {'error': 'no PDF or no page text'}
+            check('K3', f'{key} exported PDF opens and contains every cited evidence entry',
+                  res_pdf.get('opens') is True and (res_pdf.get('pages') or 0) > 0 and size > 10000 and bool(cited)
+                  and res_pdf.get('company_in_pdf') is True and res_pdf.get('missing_entries') == [],
+                  f'{size} bytes, {res_pdf.get("pages")} pages, opens {res_pdf.get("opens")}; {len(cited)} cited records, '
+                  f'entries missing: {res_pdf.get("missing_entries")}; company named: {res_pdf.get("company_in_pdf")}'
+                  + (f'; {res_pdf.get("error")}' if res_pdf.get('error') else ''))
+            check('K3b', f'{key} PDF text is the rendered page text (only screen-only chrome and line-break spacing differ)',
+                  res_pdf.get('opens') is True and res_pdf.get('unexpected_count') == 0,
+                  f'{res_pdf.get("page_words")} page words, {res_pdf.get("pdf_words")} PDF words; '
+                  f'{res_pdf.get("allowed_differences")} allowed differences; unexpected: {res_pdf.get("unexpected")}')
+            gr, gn = res_pdf.get('grader_raw') or {}, res_pdf.get('grader_normal') or {}
+            check('K3c', f'{key} grader on extracted PDF text (informational: PDF extraction splits ligatures and wrapped lines)',
+                  None, f'raw PDF text {gr.get("verdict")} ({len(gr.get("fail_findings") or [])} FAIL); after NFKC and '
+                  f'rejoining wrapped entries {gn.get("verdict")}: {gn.get("fail_findings") or "no FAIL findings"}')
     finally:
         chrome.terminate()
         proxy.terminate()
 
-    # L. Abrupt stop: the 60-second expiry, then a same-name restart that is not renderer-ready
-    run(['docker', 'kill', 'rh-w-ready'])
-    killed = time.time()
-    open_for = None
-    while time.time() - killed < 150:
+    # L. Worker stops with purchases enabled. Disposable QA only: web restarts with ZELDA_IC_MEMO_ENABLED on, so the
+    # flag cannot account for a closure; each check requires the flag on and checkout open right before its stop.
+    start_web(flag=True)
+    ttl = 60
+    worker = 'ready@rehearsal'
+
+    def open_after_fresh_heartbeat():
+        # open, flag on, not Coming Soon, and the ready worker's row just refreshed (stop it at a known heartbeat age)
         g = gate()
+        r = row(g, worker) or {}
+        return g if (g.get('gate_open') is True and g.get('web_flag') is True and g.get('coming_soon') is False
+                     and r.get('fresh') and (r.get('age_s') or 99) < 4) else None
+
+    def flag_free(g):
+        return g.get('web_flag') is True and 'ZELDA_IC_MEMO_ENABLED' not in (g.get('reason') or '')
+
+    # L1: abrupt stop of the only ready consumer; the gate must close when its row expires, measured from its last heartbeat
+    before = wait_until(open_after_fresh_heartbeat, 120, 1) or {}
+    t_probe = time.time() - 2.0   # the probe's clock reading precedes its return by up to a probe's run time
+    pre = bool(before)
+    age_at_kill_max = None
+    if pre:
+        run(['docker', 'kill', 'rh-w-ready'])
+        killed = time.time()
+        age_at_kill_max = round((row(before, worker) or {}).get('age_s', 0) + (killed - t_probe), 1)
+    last_open, closed, samples = before, None, 0
+    while pre and time.time() - killed < 150:
+        g = gate()
+        samples += 1
         if not g.get('gate_open'):
-            open_for = time.time() - killed
+            closed = g
             break
-        time.sleep(3)
-    check('L1', 'abrupt stop of the only ready consumer: gate stays open until its row expires, then closes (TTL 60 s)',
-          open_for is not None and open_for <= 85, f'closed {open_for and round(open_for)} s after the kill; reason: {g.get("reason")}')
+        last_open = g
+        time.sleep(1)
+    r_open, r_closed = row(last_open or {}, worker) or {}, row(closed or {}, worker) or {}
+    l1_ok = (pre and closed is not None and flag_free(closed)
+             and closed.get('reason') in ('no live worker consumes the IC Memo queue', f'no worker readiness in the last {ttl}s')
+             and r_closed.get('stopped') is False and (r_open.get('age_s') or 0) <= ttl
+             and r_closed.get('age_s') is not None and ttl < r_closed['age_s'] <= ttl + 10)
+    check('L1', 'abrupt stop with purchases enabled: checkout stays open while the last heartbeat is under 60 s old, '
+          'then worker readiness closes it (not the purchase flag)', l1_ok,
+          f'before the stop: open {before.get("gate_open")}, flag {before.get("web_flag")}, coming_soon {before.get("coming_soon")}, '
+          f'last heartbeat <= {age_at_kill_max} s old at the kill; last open sample: heartbeat {r_open.get("age_s")} s old; '
+          f'first closed sample: heartbeat {r_closed.get("age_s")} s old (TTL {ttl} s), flag {(closed or {}).get("web_flag")}, '
+          f'reason: {(closed or {}).get("reason")}; {samples} samples')
+
+    # L2: same-name restart without the renderer; must close before the prior row would expire and consume only celery
     start_worker('ready', renderer=True, queues_arg='celery,ic_memo')
-    g = wait_until(lambda: (lambda x: x if x.get('gate_open') else None)(gate()), 90, 3) or gate()
-    run(['docker', 'kill', 'rh-w-ready'])
-    killed = time.time()
-    start_worker('ready', renderer=False, queues_arg='celery,ic_memo')
-    g = gate()
-    q = queues()
-    check('L2', 'same-name restart without the renderer closes the gate at once (no 60 s wait) and stays off ic_memo',
-          g.get('gate_open') is False and q.get('ready@rehearsal') == ['celery'],
-          f'{round(time.time() - killed)} s after the kill: {g.get("reason")}; queues {q.get("ready@rehearsal")}')
+    before = wait_until(open_after_fresh_heartbeat, 120, 1) or {}
+    t_probe = time.time() - 2.0
+    pre = bool(before)
+    closed, prior_age_at_close, q, r_new = {}, None, {}, {}
+    if pre:
+        prior_age = (row(before, worker) or {}).get('age_s', 0)
+        run(['docker', 'kill', 'rh-w-ready'])
+        killed = time.time()
+        start_worker('ready', renderer=False, queues_arg='celery,ic_memo')
+        closed = wait_until(lambda: (lambda x: x if x.get('gate_open') is False else None)(gate()), 60, 1) or gate()
+        prior_age_at_close = round(prior_age + (time.time() - t_probe), 1)   # upper bound
+        q = queues()
+        r_new = row(closed, worker) or {}
+    l2_ok = (pre and closed.get('gate_open') is False and flag_free(closed)
+             and closed.get('reason') == 'no live worker consumes the IC Memo queue'
+             and prior_age_at_close is not None and prior_age_at_close < ttl
+             and r_new.get('renderer') is False and r_new.get('consumes_ic_memo') is False
+             and q.get(worker) == ['celery'])
+    check('L2', 'same-name restart without the renderer, purchases enabled: checkout closes before the prior readiness row '
+          'would expire, and the worker consumes only celery', l2_ok,
+          f'before the stop: open {before.get("gate_open")}, flag {before.get("web_flag")}, coming_soon {before.get("coming_soon")}; '
+          f'closed with the prior row at most {prior_age_at_close} s past its last heartbeat (TTL {ttl} s); flag '
+          f'{closed.get("web_flag")}; reason: {closed.get("reason")}; new row renderer {r_new.get("renderer")}, '
+          f'consumes ic_memo {r_new.get("consumes_ic_memo")}; queues {q.get(worker)}')
 
 
 def finish():
