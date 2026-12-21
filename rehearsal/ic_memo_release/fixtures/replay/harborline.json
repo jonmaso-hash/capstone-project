@@ -1,0 +1,211 @@
+{
+ "company": "Harborline Dental, Inc.",
+ "deck": "harborline_dental.pdf",
+ "recorded_order": "7fe85f38",
+ "recorded_commit": "528b140",
+ "reply_source": "stage capture",
+ "replies": [
+  {
+   "problem_solution": "The company states that independent dental practices lose an average of $48,000 a year to unbilled procedures, based on a company estimate, and that front-desk staff reconcile claims by hand [S18, S22]. The customer is described as independent dental practices [S18]. The product is described as billing-gap analytics that reads practice-management records and flags procedures that were never billed [S19]. The company states the product connects to Dentrix and Eaglesoft [S24], and that two patents are pending [S23]. Subscription pricing is deck-reported at $299 per practice per month, with a one-time implementation fee of $2,000 per practice [S8, S9].",
+   "market_analysis": "The company states the U.S. dental revenue-cycle software market is $3.2 billion, described as a company estimate [S1, C6]. No source other than the company's own estimate was found for this figure; the claim was checked but no external evidence could be located to establish or contradict it [C6].",
+   "team_assessment": "The deck names two team members. Ana Whitfield is listed as Co-founder and CEO, described as a former revenue-cycle director at a 40-office dental group [S14]. Marcus Bell is listed as Chief Operating Officer, with 12 years in healthcare SaaS operations attributed to him [S15]. The deck states the Co-founder and CTO role exists but that the name is to be announced; no credentials for that role are provided [S16]. The company states there are 26 employees; this claim was checked but no external evidence could be located to establish it [S4, C3].",
+   "risk_assessment": "1. CTO identity undisclosed: The deck states the Co-founder and CTO is unnamed and to be announced [S16], leaving a material gap in leadership at the technical co-founder level.\n2. Burn rate relative to cash: The company states average monthly burn of $210,000 in H1 2026 [S13] and cash on hand of $1.8 million as of June 30, 2026 [S12]. The cash figure is dated June 30, 2026, and the burn figure is for the H1 2026 period; whether either figure reflects conditions as of the report date has not been established, and no current runway calculation can be made from these figures alone.\n3. Customer count and revenue unverified: The claims of 212 dental practices on paid plans [C2], $95,000 MRR as of August 31, 2026 [C5], and fiscal 2025 revenue of $890,000 [C4] were each checked but no external evidence could be located to establish any of them.\n4. Seed funding unverified: The claim of a $1.5 million seed round from DentalTech Angels, described as closed in 2024, was checked but no external evidence could be located to establish it [C1].\n5. No risk statement found in the deck: The gap noted in the evidence is that no risk statement was extracted from the document, meaning the company did not disclose risks, competitive threats, regulatory exposure, or customer concentration.",
+   "information_readiness": "Next evidence to supply: Audited or reviewed financial statements for FY2025 and an up-to-date bank statement that would independently establish the revenue, net loss, and cash figures the deck reports."
+  }
+ ],
+ "stored": {
+  "executive_summary": "The company states “212 dental practices on paid plans” [S5]; “Monthly recurring revenue (MRR): $95,000 as of August 31, 2026” [S2]; “Fiscal 2025 revenue: $890,000” [S3]; “$1.5 million seed from DentalTech Angels, closed 2024” [S6]; “Seeking $6 million Series A, priced round” [S7]; “Logo churn: 1.4% per month (trailing 6 months)” [S17]; “Net loss for fiscal 2025: $2.3 million” [S11]; “Cash on hand: $1.8 million as of June 30, 2026” [S12]. Customer count of 212 [C2], MRR of $95,000 [C5], revenue of $890,000 [C4] and funding raised of $1.5 million [C1] were checked against public sources: no external evidence was found, so no conclusion could be drawn. Raise of $6 million, churn of 1.4%, net loss of $2.3 million and cash of $1.8 million: not checked against public sources. The company states “Subscription: $299 per practice per month” [S8]; “Implementation fee: $2,000 one-time per practice” [S9]. The deck does not state what drives the company's growth.\nA reviewer could ask: What does the company identify as the drivers of its growth, and what evidence supports them?",
+  "problem_solution": "The company states that independent dental practices lose an average of $48,000 a year to unbilled procedures, based on a company estimate [S18], and that front-desk staff reconcile claims by hand [S22]. The customer is described as independent dental practices [S18]. The product is described as billing-gap analytics that reads practice-management records and flags procedures that were never billed [S19]. The company states the product connects to Dentrix and Eaglesoft [S24], and that two patents are pending [S23]. Subscription pricing is deck-reported at $299 per practice per month, with a one-time implementation fee of $2,000 per practice [S8, S9].",
+  "market_analysis": "The company states the U.S. dental revenue-cycle software market is $3.2 billion, described as a company estimate [S1]. No source other than the company's own estimate was found for this figure; the claim was checked but no external evidence could be located to establish or contradict it [C6]. The statements extracted from the deck do not name any competitors.",
+  "team_assessment": "The deck names two team members. Ana Whitfield is listed as Co-founder and CEO, described as a former revenue-cycle director at a 40-office dental group [S14]. Marcus Bell is listed as Chief Operating Officer, with 12 years in healthcare SaaS operations attributed to Marcus Bell [S15]. The deck states the Co-founder and CTO role exists but that the name is to be announced; no credentials for that role are provided [S16]. The company states there are 26 employees; this claim was checked but no external evidence could be located to establish it [S4, C3].",
+  "financial_analysis": "• Recurring revenue: The company states “Monthly recurring revenue (MRR): $95,000 as of August 31, 2026” [S2]. MRR of $95,000 [C5] was checked against public sources: no external evidence was found, so no conclusion could be drawn.\n• Revenue: The company states “Fiscal 2025 revenue: $890,000” [S3]. Revenue of $890,000 [C4] was checked against public sources: no external evidence was found, so no conclusion could be drawn.\n• Gross margin: The company states “Gross margin: 64% for fiscal 2025” [S10]. Gross margin of 64%: not checked against public sources.\n• Net loss: The company states “Net loss for fiscal 2025: $2.3 million” [S11]. Net loss of $2.3 million: not checked against public sources.\n• Cash and burn: The company states “Cash on hand: $1.8 million as of June 30, 2026” [S12]. The company states “Average monthly burn: $210,000 in H1 2026” [S13]. No stated runway was found in the extracted statements or the deck's text. Calculated, not stated by the company: cash of $1.8 million as of June 30, 2026 [S12] divided by the average monthly burn of $210,000 in H1 2026 [S13] gives about 8.6 months of runway from June 30, 2026, assuming burn stays at that average. Cash of $1.8 million and burn of $210,000: not checked against public sources.\n• Customers: The company states “212 dental practices on paid plans” [S5]. Customer count of 212 [C2] was checked against public sources: no external evidence was found, so no conclusion could be drawn.\n• Retention: The company states “Logo churn: 1.4% per month (trailing 6 months)” [S17]. Churn of 1.4%: not checked against public sources.\n• Pricing and unit cost: The company states “Subscription: $299 per practice per month” [S8]. The company states “Implementation fee: $2,000 one-time per practice” [S9]. Price of $299 and setup fee of $2,000: not checked against public sources.\n• Capital raised to date: The company states “$1.5 million seed from DentalTech Angels, closed 2024” [S6]. Funding raised of $1.5 million [C1] was checked against public sources: no external evidence was found, so no conclusion could be drawn.\n• Current raise: The company states “Seeking $6 million Series A, priced round” [S7]. Raise of $6 million: not checked against public sources.\n• Use of funds: The company states “Use of funds: 60% go-to-market, 25% product, 15% compliance” [S20]. Calculated, not stated by the company, from the stated shares of the $6 million being raised [S7, S20]: $3.6 million for go-to-market, $1.5 million for product and $900,000 for compliance, if the full amount is raised. 60% for go-to-market, 25% for product and 15% for compliance: not checked against public sources.\n• Targets: The company states these targets, which are goals, not results: “Target: 1,000 paying practices by end of 2027” [S21].\n• Not found: No valuation was found in the extracted statements or the deck's text.",
+  "risk_assessment": "1. CTO identity undisclosed: The deck states the Co-founder and CTO is unnamed and to be announced [S16], leaving a material gap in leadership at the technical co-founder level.\n2. Burn rate relative to cash: The company states average monthly burn of $210,000 in H1 2026 [S13] and cash on hand of $1.8 million as of June 30, 2026 [S12]. The cash figure is dated June 30, 2026, and the burn figure is for the H1 2026 period; whether either figure reflects conditions as of the report date has not been established, and no current runway calculation can be made from these figures alone.\n3. Customer count and revenue unverified: The claims of 212 dental practices on paid plans [C2], $95,000 MRR as of August 31, 2026 [C5], and fiscal 2025 revenue of $890,000 [C4] were each checked but no external evidence could be located to establish any of them.\n4. Seed funding unverified: The claim of a $1.5 million seed round from DentalTech Angels, described as closed in 2024, was checked but no external evidence could be located to establish it [C1].\n5. No risk statement found in the statements extracted from the deck: The gap noted in the evidence is that no risk statement was found in the statements extracted from the deck, meaning the company did not disclose risks, competitive threats, regulatory exposure, or customer concentration. The only compliance reference in the deck is a 15% use-of-funds allocation to compliance [S20].",
+  "business_model_analysis": "The company states “Subscription: $299 per practice per month” [S8]; “Implementation fee: $2,000 one-time per practice” [S9]; “Gross margin: 64% for fiscal 2025” [S10]; “Monthly recurring revenue (MRR): $95,000 as of August 31, 2026” [S2]; “212 dental practices on paid plans” [S5]; “Average monthly burn: $210,000 in H1 2026” [S13]; “Use of funds: 60% go-to-market, 25% product, 15% compliance” [S20]. The company states these targets, which are goals, not results: “Target: 1,000 paying practices by end of 2027” [S21]. MRR of $95,000 [C5] and customer count of 212 [C2] were checked against public sources: no external evidence was found, so no conclusion could be drawn. Price of $299, setup fee of $2,000, gross margin of 64%, burn of $210,000, 60% for go-to-market, 25% for product and 15% for compliance: not checked against public sources. No customer acquisition cost, lifetime value or payback period was found in the extracted statements.\nA reviewer could ask: What does it cost to acquire a customer, and how is that measured?\nA reviewer could ask: What plan connects the target of 1,000 practices (by end of 2027) with the stated 212 practices [S5, S21]?",
+  "information_readiness": "Score: 80/100\nWhat this measures: Measures how much of the information a reviewer would need is in the deck, and how much of it has been checked against an independent source. It is not a view of the company's quality or prospects, and not an assessment of whether to invest.\n\nHow it is calculated:\nBasics disclosed: 30 of 30\n• Problem stated: 4/4 [S18, S22]\n• Product described: 4/4 [S19, S23, S24]\n• Founder or team named: 6/6 [S4, S14, S15, S16]\n• Business model stated: 4/4 [S8]\n• Current raise amount: 4/4 [S7]\n• Raise terms (valuation or instrument): 4/4 [S7]\n• Use of funds: 4/4 [S20]\nFigures disclosed: 40 of 40\n• Revenue figure: 10/10 [C4, C5, S2, S3]\n• Burn, cash or runway figure: 10/10 [S12, S13]\n• Customer or usage count: 10/10 [C2, S5]\n• Market size figure: 5/5 [C6, S1]\n• Capital already raised: 5/5 [C1, S6]\nChecked: 10 of 30\n• A checkable figure is in the deck: 10/10 [C1, C2, C3, C4, C5, C6]\n• Figures independently verified: 0/20 — 0 of 6 checkable figures were independently verified.\n\nPresent: Problem stated; Product described; Founder or team named; Business model stated; Current raise amount; Raise terms (valuation or instrument); Use of funds; Revenue figure; Burn, cash or runway figure; Customer or usage count; Market size figure; Capital already raised; A checkable figure is in the deck\nMissing or unchecked: Figures independently verified\n\nNext evidence to supply: Audited or reviewed financial statements for FY2025 and an up-to-date bank statement that would independently establish the revenue, net loss, and cash figures the deck reports.",
+  "supported_points": "• Slide 2: The company states “Problem: Independent dental practices lose an average of $48,000 a year to unbilled procedures (company estimate)” [S18].\n• Slide 3: The company states “Two patents pending” [S23].\n• Slide 4: The company states “Monthly recurring revenue (MRR): $95,000 as of August 31, 2026” [S2]; “212 dental practices on paid plans” [S5]; “Logo churn: 1.4% per month (trailing 6 months)” [S17].\n• Slide 5: The company states “Subscription: $299 per practice per month” [S8]; “Implementation fee: $2,000 one-time per practice” [S9]; “Gross margin: 64% for fiscal 2025” [S10].\n• Slide 6: The company states “26 employees” [S4]; “Ana Whitfield, Co-founder & CEO — former revenue-cycle director at a 40-office dental group” [S14]; “Marcus Bell, Chief Operating Officer — 12 years in healthcare SaaS operations” [S15].\n• Slide 7: The company states “Fiscal 2025 revenue: $890,000” [S3]; “Net loss for fiscal 2025: $2.3 million” [S11]; “Cash on hand: $1.8 million as of June 30, 2026” [S12]; “Average monthly burn: $210,000 in H1 2026” [S13].\n• Slide 8: The company states “U.S. dental revenue-cycle software market: $3.2 billion (company estimate)” [S1].\n• Slide 9: The company states “$1.5 million seed from DentalTech Angels, closed 2024” [S6].\n• Slide 10: The company states “Target: 1,000 paying practices by end of 2027” [S21]; “Seeking $6 million Series A, priced round” [S7]; “Use of funds: 60% go-to-market, 25% product, 15% compliance” [S20]. Targets among these are goals, not results.",
+  "open_concerns": "• No deck figure was corroborated: none of the 6 checks against public sources [C1, C2, C3, C4, C5, C6] found external evidence (each is named under Zelda Advantage).\n• No customer acquisition cost, valuation or customer concentration figure was found in the extracted statements or the deck's text.",
+  "what_would_change_the_picture": "Financial statements covering the stated periods (Fiscal 2025; as of August 31, 2026) would allow the stated revenue figures [S2, S3] to be checked. All 6 checks against public sources [C1, C2, C3, C4, C5, C6] found no external evidence, so no conclusion could be drawn; documents from the company would be needed to settle them.",
+  "upside_scenario": "Disclosed: The company states “Target: 1,000 paying practices by end of 2027” [S21]. The company states “Seeking $6 million Series A, priced round” [S7]. The company states “Use of funds: 60% go-to-market, 25% product, 15% compliance” [S20]. The targets are goals, not results. Raise of $6 million, 60% for go-to-market, 25% for product and 15% for compliance: not checked against public sources.\nMissing: No customer acquisition cost was found in the extracted statements or the deck's text. No plan connecting the stated targets with the stated figures was found in the extracted statements.\nA reviewer could ask: What plan connects the target of 1,000 practices (by end of 2027) with the stated 212 practices [S5, S21]?",
+  "base_scenario": "Disclosed: The company states “Monthly recurring revenue (MRR): $95,000 as of August 31, 2026” [S2]. The company states “Fiscal 2025 revenue: $890,000” [S3]. The company states “212 dental practices on paid plans” [S5]. The company states “Gross margin: 64% for fiscal 2025” [S10]. MRR of $95,000 [C5], revenue of $890,000 [C4] and customer count of 212 [C2] were checked against public sources: no external evidence was found, so no conclusion could be drawn. Gross margin of 64%: not checked against public sources.\nMissing: Nothing further was identified from the records.\nA reviewer could ask: How do MRR of $95,000 per month (as of August 31, 2026), the stated price of $299 per practice per month and the stated 212 practices reconcile [S2, S5, S8]?",
+  "downside_scenario": "Disclosed: The company states “Net loss for fiscal 2025: $2.3 million” [S11]. The company states “Average monthly burn: $210,000 in H1 2026” [S13]. The company states “Cash on hand: $1.8 million as of June 30, 2026” [S12]. The company states “Logo churn: 1.4% per month (trailing 6 months)” [S17]. No stated runway was found in the extracted statements or the deck's text. Calculated, not stated by the company: cash of $1.8 million as of June 30, 2026 [S12] divided by the average monthly burn of $210,000 in H1 2026 [S13] gives about 8.6 months of runway from June 30, 2026, assuming burn stays at that average. Net loss of $2.3 million, burn of $210,000, cash of $1.8 million and churn of 1.4%: not checked against public sources.\nMissing: No customer concentration figure was found in the extracted statements or the deck's text.\nA reviewer could ask: What share of revenue comes from the largest customers?",
+  "zelda_advantage": "Zelda checked 6 claims from the deck against public sources: MRR of $95,000 [C5], customer count of 212 [C2], employee count of 26 [C3], revenue of $890,000 [C4], market size of $3.2 billion [C6] and funding raised of $1.5 million [C1]. For each, no external evidence was found, so no conclusion could be drawn. 15 other deck figures were not checked against public sources and are reported as the company's own statements.",
+  "questions_for_management": "• How do MRR of $95,000 per month (as of August 31, 2026), the stated price of $299 per practice per month and the stated 212 practices reconcile [S2, S5, S8]?\n• How does MRR of $95,000 per month (as of August 31, 2026) relate to revenue of $890,000 (Fiscal 2025) [S2, S3]?\n• What plan connects the target of 1,000 practices (by end of 2027) with the stated 212 practices [S5, S21]?\n• What does it cost to acquire a customer, and how is that measured?\n• What valuation or instrument terms apply to the round?\n• What share of revenue comes from the largest customers?\n• Which documents support MRR of $95,000 [C5], customer count of 212 [C2], employee count of 26 [C3], revenue of $890,000 [C4], market size of $3.2 billion [C6] and funding raised of $1.5 million [C1], none of which a public source could confirm?",
+  "evidence_level": "NOT_CLASSIFIED"
+ },
+ "claims": [
+  {
+   "id": 1,
+   "category": "funding_raised",
+   "source_sentence": "$1.5 million seed from DentalTech Angels, closed 2024",
+   "page_number": 9,
+   "claimed_value_numeric": 1500000.0
+  },
+  {
+   "id": 2,
+   "category": "customers",
+   "source_sentence": "212 dental practices on paid plans",
+   "page_number": 4,
+   "claimed_value_numeric": 212.0
+  },
+  {
+   "id": 3,
+   "category": "employees",
+   "source_sentence": "26 employees",
+   "page_number": 6,
+   "claimed_value_numeric": 26.0
+  },
+  {
+   "id": 4,
+   "category": "revenue",
+   "source_sentence": "Fiscal 2025 revenue: $890,000",
+   "page_number": 7,
+   "claimed_value_numeric": 890000.0
+  },
+  {
+   "id": 5,
+   "category": "revenue",
+   "source_sentence": "Monthly recurring revenue (MRR): $95,000 as of August 31, 2026",
+   "page_number": 4,
+   "claimed_value_numeric": 95000.0
+  },
+  {
+   "id": 6,
+   "category": "market_size",
+   "source_sentence": "U.S. dental revenue-cycle software market: $3.2 billion (company estimate)",
+   "page_number": 8,
+   "claimed_value_numeric": 3200000000.0
+  }
+ ],
+ "report": {
+  "id": 1,
+  "overall_truth_score": null,
+  "credibility_risk": "unknown",
+  "summary": "No public data could be found to independently verify these claims (checked SEC EDGAR). This is not a confirmation the claims are accurate — only that no corroborating or contradicting external data was found for \"Harborline Dental, Inc.\".",
+  "created_at": "2026-12-20 08:50:33.402950",
+  "document_id": 2,
+  "details": "{\"claims\": [{\"category\": \"customers\", \"claimed_value\": \"212 dental practices on paid plans\", \"claimed_value_numeric\": 212.0, \"unit\": \"\", \"currency\": \"\"}, {\"category\": \"employees\", \"claimed_value\": \"26 employees\", \"claimed_value_numeric\": 26.0, \"unit\": \"\", \"currency\": \"\"}, {\"category\": \"funding_raised\", \"claimed_value\": \"$1.5 million seed from DentalTech Angels, closed 2024\", \"claimed_value_numeric\": 1500000.0, \"unit\": \"\", \"currency\": \"\"}, {\"category\": \"market_size\", \"claimed_value\": \"U.S. dental revenue-cycle software market: $3.2 billion (company estimate)\", \"claimed_value_numeric\": 3200000000.0, \"unit\": \"\", \"currency\": \"\"}, {\"category\": \"revenue\", \"claimed_value\": \"Monthly recurring revenue (MRR): $95,000 as of August 31, 2026\", \"claimed_value_numeric\": 95000.0, \"unit\": \"\", \"currency\": \"\"}, {\"category\": \"revenue\", \"claimed_value\": \"Fiscal 2025 revenue: $890,000\", \"claimed_value_numeric\": 890000.0, \"unit\": \"\", \"currency\": \"\"}], \"observed\": [], \"source_diagnostics\": {\"sec\": \"not_found\"}, \"provider_outcomes\": {\"dataforb2b\": \"unconfigured\"}, \"comparison\": [{\"category\": \"customers\", \"claim_id\": 2, \"claimed_value\": \"212 dental practices on paid plans\", \"claimed_value_numeric\": 212.0, \"claim_currency\": \"\", \"observed_value\": null, \"observed_value_numeric\": null, \"observed_currency\": null, \"observed_source\": null, \"observed_registrant\": null, \"observed_time_period\": null, \"discrepancy_pct\": null, \"claim_raw_text\": \"212 dental practices on paid plans\", \"observed_raw_value\": null, \"source_credibility\": null, \"claim_period\": null, \"claim_period_kind\": \"\", \"claim_fiscal_year\": null, \"claim_period_end\": null, \"observed_period_kind\": \"\", \"observed_fiscal_year\": null, \"observed_period_end\": null, \"observed_role\": null, \"observed_origin\": null, \"corroboration\": [], \"context\": [], \"zelda_state\": \"no_data\", \"zelda_reason\": \"no_external_evidence\"}, {\"category\": \"employees\", \"claim_id\": 3, \"claimed_value\": \"26 employees\", \"claimed_value_numeric\": 26.0, \"claim_currency\": \"\", \"observed_value\": null, \"observed_value_numeric\": null, \"observed_currency\": null, \"observed_source\": null, \"observed_registrant\": null, \"observed_time_period\": null, \"discrepancy_pct\": null, \"claim_raw_text\": \"26 employees\", \"observed_raw_value\": null, \"source_credibility\": null, \"claim_period\": null, \"claim_period_kind\": \"\", \"claim_fiscal_year\": null, \"claim_period_end\": null, \"observed_period_kind\": \"\", \"observed_fiscal_year\": null, \"observed_period_end\": null, \"observed_role\": null, \"observed_origin\": null, \"corroboration\": [], \"context\": [], \"zelda_state\": \"no_data\", \"zelda_reason\": \"no_external_evidence\"}, {\"category\": \"funding_raised\", \"claim_id\": 1, \"claimed_value\": \"$1.5 million seed from DentalTech Angels, closed 2024\", \"claimed_value_numeric\": 1500000.0, \"claim_currency\": \"\", \"observed_value\": null, \"observed_value_numeric\": null, \"observed_currency\": null, \"observed_source\": null, \"observed_registrant\": null, \"observed_time_period\": null, \"discrepancy_pct\": null, \"claim_raw_text\": \"$1.5 million seed from DentalTech Angels, closed 2024\", \"observed_raw_value\": null, \"source_credibility\": null, \"claim_period\": null, \"claim_period_kind\": \"\", \"claim_fiscal_year\": null, \"claim_period_end\": null, \"observed_period_kind\": \"\", \"observed_fiscal_year\": null, \"observed_period_end\": null, \"observed_role\": null, \"observed_origin\": null, \"corroboration\": [], \"context\": [], \"zelda_state\": \"no_data\", \"zelda_reason\": \"no_external_evidence\"}, {\"category\": \"market_size\", \"claim_id\": 6, \"claimed_value\": \"U.S. dental revenue-cycle software market: $3.2 billion (company estimate)\", \"claimed_value_numeric\": 3200000000.0, \"claim_currency\": \"\", \"observed_value\": null, \"observed_value_numeric\": null, \"observed_currency\": null, \"observed_source\": null, \"observed_registrant\": null, \"observed_time_period\": null, \"discrepancy_pct\": null, \"claim_raw_text\": \"U.S. dental revenue-cycle software market: $3.2 billion (company estimate)\", \"observed_raw_value\": null, \"source_credibility\": null, \"claim_period\": null, \"claim_period_kind\": \"\", \"claim_fiscal_year\": null, \"claim_period_end\": null, \"observed_period_kind\": \"\", \"observed_fiscal_year\": null, \"observed_period_end\": null, \"observed_role\": null, \"observed_origin\": null, \"corroboration\": [], \"context\": [], \"zelda_state\": \"no_data\", \"zelda_reason\": \"no_external_evidence\"}, {\"category\": \"revenue\", \"claim_id\": 5, \"claimed_value\": \"Monthly recurring revenue (MRR): $95,000 as of August 31, 2026\", \"claimed_value_numeric\": 95000.0, \"claim_currency\": \"\", \"observed_value\": null, \"observed_value_numeric\": null, \"observed_currency\": null, \"observed_source\": null, \"observed_registrant\": null, \"observed_time_period\": null, \"discrepancy_pct\": null, \"claim_raw_text\": \"Monthly recurring revenue (MRR): $95,000 as of August 31, 2026\", \"observed_raw_value\": null, \"source_credibility\": null, \"claim_period\": null, \"claim_period_kind\": \"monthly\", \"claim_fiscal_year\": null, \"claim_period_end\": null, \"observed_period_kind\": \"\", \"observed_fiscal_year\": null, \"observed_period_end\": null, \"observed_role\": null, \"observed_origin\": null, \"corroboration\": [], \"context\": [], \"zelda_state\": \"no_data\", \"zelda_reason\": \"no_external_evidence\"}, {\"category\": \"revenue\", \"claim_id\": 4, \"claimed_value\": \"Fiscal 2025 revenue: $890,000\", \"claimed_value_numeric\": 890000.0, \"claim_currency\": \"\", \"observed_value\": null, \"observed_value_numeric\": null, \"observed_currency\": null, \"observed_source\": null, \"observed_registrant\": null, \"observed_time_period\": null, \"discrepancy_pct\": null, \"claim_raw_text\": \"Fiscal 2025 revenue: $890,000\", \"observed_raw_value\": null, \"source_credibility\": null, \"claim_period\": null, \"claim_period_kind\": \"annual\", \"claim_fiscal_year\": 2025, \"claim_period_end\": null, \"observed_period_kind\": \"\", \"observed_fiscal_year\": null, \"observed_period_end\": null, \"observed_role\": null, \"observed_origin\": null, \"corroboration\": [], \"context\": [], \"zelda_state\": \"no_data\", \"zelda_reason\": \"no_external_evidence\"}], \"per_claim\": [{\"category\": \"customers\", \"claim_id\": 2, \"claimed\": \"212 dental practices on paid plans\", \"observed\": \"No external data found\", \"assessment\": \"No external data was found for this claim.\", \"explanation_source\": \"zelda\"}, {\"category\": \"employees\", \"claim_id\": 3, \"claimed\": \"26 employees\", \"observed\": \"No external data found\", \"assessment\": \"No external data was found for this claim.\", \"explanation_source\": \"zelda\"}, {\"category\": \"funding_raised\", \"claim_id\": 1, \"claimed\": \"$1.5 million seed from DentalTech Angels, closed 2024\", \"observed\": \"No external data found\", \"assessment\": \"No external data was found for this claim.\", \"explanation_source\": \"zelda\"}, {\"category\": \"market_size\", \"claim_id\": 6, \"claimed\": \"U.S. dental revenue-cycle software market: $3.2 billion (company estimate)\", \"observed\": \"No external data found\", \"assessment\": \"No external data was found for this claim.\", \"explanation_source\": \"zelda\"}, {\"category\": \"revenue\", \"claim_id\": 5, \"claimed\": \"Monthly recurring revenue (MRR): $95,000 as of August 31, 2026\", \"observed\": \"No external data found\", \"assessment\": \"No external data was found for this claim.\", \"explanation_source\": \"zelda\"}, {\"category\": \"revenue\", \"claim_id\": 4, \"claimed\": \"Fiscal 2025 revenue: $890,000\", \"observed\": \"No external data found\", \"assessment\": \"No external data was found for this claim.\", \"explanation_source\": \"zelda\"}]}",
+  "engine_version": "td.5"
+ },
+ "old_refs": {
+  "S1": [
+   "statement",
+   "U.S. dental revenue-cycle software market: $3.2 billion (company estimate)"
+  ],
+  "S2": [
+   "statement",
+   "Monthly recurring revenue (MRR): $95,000 as of August 31, 2026"
+  ],
+  "S3": [
+   "statement",
+   "Fiscal 2025 revenue: $890,000"
+  ],
+  "S4": [
+   "statement",
+   "26 employees"
+  ],
+  "S5": [
+   "statement",
+   "212 dental practices on paid plans"
+  ],
+  "S6": [
+   "statement",
+   "$1.5 million seed from DentalTech Angels, closed 2024"
+  ],
+  "S7": [
+   "statement",
+   "Seeking $6 million Series A, priced round"
+  ],
+  "S8": [
+   "statement",
+   "Subscription: $299 per practice per month"
+  ],
+  "S9": [
+   "statement",
+   "Implementation fee: $2,000 one-time per practice"
+  ],
+  "S10": [
+   "statement",
+   "Gross margin: 64% for fiscal 2025"
+  ],
+  "S11": [
+   "statement",
+   "Net loss for fiscal 2025: $2.3 million"
+  ],
+  "S12": [
+   "statement",
+   "Cash on hand: $1.8 million as of June 30, 2026"
+  ],
+  "S13": [
+   "statement",
+   "Average monthly burn: $210,000 in H1 2026"
+  ],
+  "S14": [
+   "statement",
+   "Ana Whitfield, Co-founder & CEO — former revenue-cycle director at a 40-office dental group"
+  ],
+  "S15": [
+   "statement",
+   "Marcus Bell, Chief Operating Officer — 12 years in healthcare SaaS operations"
+  ],
+  "S16": [
+   "statement",
+   "Co-founder & CTO: name to be announced"
+  ],
+  "S17": [
+   "statement",
+   "Logo churn: 1.4% per month (trailing 6 months)"
+  ],
+  "S18": [
+   "statement",
+   "Problem: Independent dental practices lose an average of $48,000 a year to unbilled procedures (company estimate)"
+  ],
+  "S19": [
+   "statement",
+   "Billing-gap analytics that reads practice-management records and flags procedures that were never billed"
+  ],
+  "S20": [
+   "statement",
+   "Use of funds: 60% go-to-market, 25% product, 15% compliance"
+  ],
+  "S21": [
+   "statement",
+   "Target: 1,000 paying practices by end of 2027"
+  ],
+  "S22": [
+   "statement",
+   "Front-desk staff reconcile claims by hand"
+  ],
+  "S23": [
+   "statement",
+   "Two patents pending"
+  ],
+  "S24": [
+   "statement",
+   "Connects to Dentrix and Eaglesoft"
+  ],
+  "C1": [
+   "claim",
+   1
+  ],
+  "C2": [
+   "claim",
+   2
+  ],
+  "C3": [
+   "claim",
+   3
+  ],
+  "C4": [
+   "claim",
+   4
+  ],
+  "C5": [
+   "claim",
+   5
+  ],
+  "C6": [
+   "claim",
+   6
+  ]
+ }
+}

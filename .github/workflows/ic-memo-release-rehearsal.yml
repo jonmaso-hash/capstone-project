@@ -1,0 +1,81 @@
+name: IC Memo release-image rehearsal
+
+# Builds the release image from the exact integrated tree of main 31b09f6 (== PR #329's CI-tested merge c37b421) and
+# rehearses it on this disposable runner with throwaway PostgreSQL and Redis containers. No secrets are used: Stripe
+# is a simulated API with dummy keys, payments are simulated signed webhooks, and model replies / check outcomes come
+# from saved fixtures. Runs only on pushes to this rehearsal branch; nothing is pushed, published or deployed.
+"on":
+  push:
+    branches: [rehearsal/ic-memo-release-31b09f6]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ic-memo-release-rehearsal
+  cancel-in-progress: true
+
+jobs:
+  rehearse:
+    runs-on: ubuntu-latest
+    timeout-minutes: 80
+    env:
+      RELEASE_SHA_FULL: 31b09f6a43095473a4a0f5a91799d3a6fb1975bd
+      CI_TESTED_MERGE: c37b4219e910195f40620a860dccf7f2836d0f4d
+      TREE_EXPECTED: 01fe21c8e7c2e6a0de2244cfa3ed3ca16bd02366
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Verify the release tree
+        run: |
+          git fetch --no-tags --depth=1 origin "$RELEASE_SHA_FULL" "$CI_TESTED_MERGE"
+          release_tree=$(git rev-parse "$RELEASE_SHA_FULL^{tree}")
+          merge_tree=$(git rev-parse "$CI_TESTED_MERGE^{tree}")
+          echo "release $RELEASE_SHA_FULL tree $release_tree; CI-tested merge $CI_TESTED_MERGE tree $merge_tree"
+          echo "TREE_ACTUAL=$release_tree" >> "$GITHUB_ENV"
+          test "$release_tree" = "$TREE_EXPECTED"
+          test "$merge_tree" = "$TREE_EXPECTED"
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
+          df -h /
+
+      - name: Build the release image from that tree
+        run: |
+          mkdir "$RUNNER_TEMP/ctx"
+          git archive "$RELEASE_SHA_FULL" | tar -x -C "$RUNNER_TEMP/ctx"
+          test ! -e "$RUNNER_TEMP/ctx/rehearsal"   # the harness is never in the build context
+          if grep -c $'\r' "$RUNNER_TEMP/ctx/docker-entrypoint.sh"; then echo "CRLF in entrypoint"; exit 1; fi
+          tag="interlink-foundry:rehearsal-${RELEASE_SHA_FULL::7}"
+          docker build --pull --build-arg "RELEASE_SHA=$RELEASE_SHA_FULL" \
+            --label "org.opencontainers.image.revision=$RELEASE_SHA_FULL" -t "$tag" "$RUNNER_TEMP/ctx"
+          echo "REHEARSAL_IMAGE=$tag" >> "$GITHUB_ENV"
+          echo "image id: $(docker image inspect --format '{{.Id}}' "$tag")"
+          docker image inspect --format '{{.Id}}' "$tag" > "$RUNNER_TEMP/image_id.txt"
+
+      - name: Pull disposable PostgreSQL and Redis
+        run: docker pull -q pgvector/pgvector:pg16 && docker pull -q redis:7-alpine
+
+      - name: Rehearse
+        env:
+          REHEARSAL_OUT: ${{ runner.temp }}/rehearsal-out
+        run: python3 rehearsal/ic_memo_release/drive.py
+
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ic-memo-release-rehearsal-${{ github.run_id }}
+          retention-days: 14
+          path: |
+            ${{ runner.temp }}/image_id.txt
+            ${{ runner.temp }}/rehearsal-out/results.json
+            ${{ runner.temp }}/rehearsal-out/summary.md
+            ${{ runner.temp }}/rehearsal-out/pdf/
+            ${{ runner.temp }}/rehearsal-out/logs/
+            ${{ runner.temp }}/rehearsal-out/state/*.jsonl
+            ${{ runner.temp }}/rehearsal-out/state/replay_*.json
