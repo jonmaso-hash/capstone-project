@@ -379,6 +379,80 @@ class ActualConsumerTests(WorkerHookMixin, TestCase):
         self.assertFalse(readiness.checkout_readiness()[0])
 
 
+class QueueGuardTests(TestCase):
+    """A running worker cannot join the IC Memo queue unless its renderer self-test passes at that moment."""
+
+    def setUp(self):
+        from celery.worker import control
+        from celery.worker.consumer.consumer import Consumer
+        super().setUp()
+        readiness._worker_state.clear()
+        self.addCleanup(readiness._worker_state.clear)
+        saved = (Consumer.add_task_queue, control.Panel.data['add_consumer'], control.Panel.meta['add_consumer'])
+
+        def restore():
+            Consumer.add_task_queue = saved[0]
+            control.Panel.data['add_consumer'], control.Panel.meta['add_consumer'] = saved[1], saved[2]
+        self.addCleanup(restore)
+        worker_readiness.install_queue_guard()
+        self.Consumer, self.control = Consumer, control
+
+    def consumer(self):
+        """The real Consumer.add_task_queue on a real queue selection; only the broker-side consumer is a stand-in."""
+        from celery import Celery
+        app = Celery('readiness-guard-test', set_as_current=False)
+        app.amqp.queues.select(['celery'])
+        joined = []
+        task_consumer = SimpleNamespace(consuming_from=lambda name: name in joined or name == 'celery',
+                                        add_queue=lambda q: joined.append(q.name), consume=mock.Mock())
+        return SimpleNamespace(hostname='celery@w', app=app, task_consumer=task_consumer), joined
+
+    def join(self, renderer, *args, **kwargs):
+        c, joined = self.consumer()
+        with self.settings(ZELDA_IC_MEMO_EVIDENCE_RENDERER=renderer):
+            self.Consumer.add_task_queue(c, *args, **kwargs)
+        return joined, tuple(c.app.amqp.queues.consume_from)
+
+    def test_a_not_ready_worker_cannot_join_the_ic_memo_queue_at_runtime(self):
+        self.assertEqual(self.join(False, 'ic_memo'), ([], ('celery',)))
+        with mock.patch('zelda_api.ic_memo_readiness.renderer_self_test', return_value=(False, 'broken')):
+            self.assertEqual(self.join(True, 'ic_memo'), ([], ('celery',)))
+
+    def test_nor_through_another_queue_bound_to_its_exchange_or_key(self):
+        self.assertEqual(self.join(False, 'side', 'ic_memo', 'direct', 'ic_memo'), ([], ('celery',)))
+        self.assertEqual(self.join(False, 'side', None, 'direct', 'ic_memo'), ([], ('celery',)))
+
+    def test_other_queues_and_a_ready_worker_join_normally(self):
+        self.assertEqual(self.join(False, 'reports'), (['reports'], ('celery', 'reports')))
+        self.assertEqual(self.join(True, 'ic_memo'), (['ic_memo'], ('celery', 'ic_memo')))
+
+    def test_the_add_consumer_command_reports_the_refusal(self):
+        command = self.control.Panel.data['add_consumer']
+        state = SimpleNamespace(consumer=SimpleNamespace(call_soon=mock.Mock(), add_task_queue=mock.Mock()))
+        with self.settings(ZELDA_IC_MEMO_EVIDENCE_RENDERER=False):
+            self.assertEqual(command(state, 'ic_memo'), {'error': 'refused: not renderer-ready, will not consume ic_memo'})
+            state.consumer.call_soon.assert_not_called()
+            self.assertEqual(command(state, 'reports'), {'ok': 'add consumer reports'})
+        with self.settings(ZELDA_IC_MEMO_EVIDENCE_RENDERER=True):
+            self.assertEqual(command(state, 'ic_memo'), {'ok': 'add consumer ic_memo'})
+        self.assertEqual(state.consumer.call_soon.call_count, 2)
+        self.assertEqual(self.control.Panel.meta['add_consumer'].signature, '<queue> [exchange [type [routing_key]]]')
+
+    def test_installing_twice_wraps_once(self):
+        guarded, command = self.Consumer.add_task_queue, self.control.Panel.data['add_consumer']
+        worker_readiness.install_queue_guard()
+        self.assertIs(self.Consumer.add_task_queue, guarded)
+        self.assertIs(self.control.Panel.data['add_consumer'], command)
+
+    def test_startup_installs_the_guard(self):
+        from celery import Celery
+        self.Consumer.add_task_queue = self.Consumer.add_task_queue.__wrapped__  # as before any worker set up
+        app = Celery('readiness-guard-test', set_as_current=False)
+        with self.settings(ZELDA_IC_MEMO_EVIDENCE_RENDERER=False):
+            worker_readiness.on_after_setup(sender='celery@w', instance=SimpleNamespace(app=app, hostname='celery@w'))
+        self.assertTrue(getattr(self.Consumer.add_task_queue, 'ic_memo_guard', False))
+
+
 @override_settings(**GATE)
 class MixedWorkerRestartTests(WorkerHookMixin, TransactionTestCase):
     """Startup and restart with two workers, through the real setup selection, committed rows and a real stop."""

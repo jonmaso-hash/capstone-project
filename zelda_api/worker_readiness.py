@@ -13,7 +13,11 @@ The row reports the IC Memo queue subscription the worker actually has, read fro
 these hooks asked for: a worker started with -Q naming the queue, or re-subscribed by a broker reconnect, counts as a
 consumer, so a consumer that is not renderer-ready closes checkout. Before the consumer starts, a worker that is not
 renderer-ready also drops the queue from its own selection, so it does not take IC Memo work in the first place.
+At runtime, joining the queue (a remote add_consumer, or anything else that calls Consumer.add_task_queue) re-runs
+the self-test and is refused unless it passes; the add_consumer reply then reports the refusal. Other queues and queue
+inspection are unaffected. The heartbeat's report of the real subscription stays as the backstop.
 """
+import functools
 import logging
 import socket
 import threading
@@ -51,6 +55,57 @@ def _consumes_ic_memo(consumer, ready):
     if names is None:
         return not ready
     return IC_MEMO_QUEUE in names
+
+
+def names_ic_memo(queue, exchange=None, routing_key=None):
+    """A queue change that would deliver IC Memo work: the queue itself, or a queue bound to its exchange or key."""
+    from .ic_memo_readiness import IC_MEMO_QUEUE
+    return IC_MEMO_QUEUE in (str(queue or ''), str(exchange or ''), str(routing_key or ''))
+
+
+def may_join_ic_memo():
+    """Re-run the self-test now: a join is allowed only while this worker is renderer-ready."""
+    from .ic_memo_readiness import worker_renderer_ready
+    return worker_renderer_ready(refresh=True)
+
+
+def install_queue_guard():
+    """Worker processes only (celeryd_after_setup). Idempotent.
+
+    Consumer.add_task_queue is the one way a running worker joins a queue (the add_consumer control command and
+    _sync_queue both call it): a join that names the IC Memo queue is refused unless the self-test passes now. The
+    add_consumer command is re-registered under the same name and arguments so a refused request replies with an
+    error instead of "ok"; every other queue goes through unchanged."""
+    from celery.worker import control
+    from celery.worker.consumer.consumer import Consumer
+
+    original_add = Consumer.add_task_queue
+    if not getattr(original_add, 'ic_memo_guard', False):
+        @functools.wraps(original_add)
+        def add_task_queue(self, queue, exchange=None, exchange_type=None, routing_key=None, **options):
+            if names_ic_memo(queue, exchange, routing_key) and not may_join_ic_memo():
+                logger.warning('IC Memo readiness: %s is not renderer-ready; refused to consume %s',
+                               getattr(self, 'hostname', '?'), queue)
+                return None
+            return original_add(self, queue, exchange, exchange_type, routing_key, **options)
+
+        add_task_queue.ic_memo_guard = True
+        Consumer.add_task_queue = add_task_queue
+
+    original_command = control.Panel.data.get('add_consumer')
+    if original_command is not None and not getattr(original_command, 'ic_memo_guard', False):
+        meta = control.Panel.meta.get('add_consumer')
+
+        def add_consumer(state, queue, exchange=None, exchange_type=None, routing_key=None, **options):
+            if names_ic_memo(queue, exchange, routing_key) and not may_join_ic_memo():
+                return control.nok(f'refused: not renderer-ready, will not consume {queue}')
+            return original_command(state, queue, exchange, exchange_type, routing_key, **options)
+
+        add_consumer.__doc__ = original_command.__doc__
+        add_consumer.ic_memo_guard = True
+        control.control_command(
+            name='add_consumer', args=getattr(meta, 'args', None), signature=getattr(meta, 'signature', None),
+            default_timeout=getattr(meta, 'default_timeout', 1.0))(add_consumer)
 
 
 def _sync_queue(consumer, ready):
@@ -106,6 +161,10 @@ def on_after_setup(sender=None, instance=None, **kwargs):
     from django.db import close_old_connections
     from .ic_memo_readiness import IC_MEMO_QUEUE, record_heartbeat, worker_renderer_ready
     hostname = str(sender or getattr(instance, 'hostname', '') or f'celery@{socket.gethostname()}')
+    try:
+        install_queue_guard()
+    except Exception:
+        logger.exception('IC Memo readiness: could not install the IC Memo queue guard on %s', hostname)
     ready = worker_renderer_ready(refresh=True)
     app = getattr(instance, 'app', None)
     if not ready and app is not None:
