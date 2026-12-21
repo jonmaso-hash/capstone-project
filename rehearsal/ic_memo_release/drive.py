@@ -292,7 +292,7 @@ def wait_orders(ids, done=('ready', 'failed'), timeout=900):
 def stripe_calls():
     path = STATE / 'stripe_calls.jsonl'
     rows = [json.loads(x) for x in path.read_text().splitlines()] if path.exists() else []
-    return rows
+    return [r for r in rows if r['path'] != '/health']   # the harness's own readiness probe is not app traffic
 
 
 # ---------------------------------------------------------------- the walk
@@ -423,11 +423,28 @@ def main():
     check('H4', 'reconnect warning logged', 'consumer start or reconnect' in worker_log('flaky'), '')
     g = wait_until(lambda: (lambda x: x if x.get('gate_open') else None)(gate()), 90, 3) or gate()
     check('H5', 'gate reopens once only eligible workers consume ic_memo', g.get('gate_open') is True, g.get('reason', ''))
+    # How the gate behaves in the minute after a broker reconnect (sampled every 3 s, every closed reason recorded).
+    samples, closed = [], {}
+    t_start = time.time()
+    while time.time() - t_start < 60:
+        gg = gate()
+        samples.append(bool(gg.get('gate_open')))
+        if not gg.get('gate_open'):
+            closed[gg.get('reason', '?')] = closed.get(gg.get('reason', '?'), 0) + 1
+        time.sleep(3)
+    check('H6', 'gate in the 60 s after the reconnect (closed is fail-safe; recorded, not judged)', None,
+          f'{samples.count(True)}/{len(samples)} samples open; closed reasons: {closed or "none"}')
+    stable = wait_until(lambda: all((gate().get('gate_open'), time.sleep(10) or gate().get('gate_open'),
+                                     time.sleep(10) or gate().get('gate_open'))), 120, 1)
+    check('H7', 'gate open and stable (3 samples over 20 s) before purchases', bool(stable), gate().get('reason', ''))
 
     # I. Checkout and SIMULATED payments while purchases are open
     orders = {}
     for company, deck, key, role in DECKS:
         status, body = web.checkout(docs[key])
+        if status != 200:
+            gg = gate()
+            log(f'checkout {key} refused: HTTP {status} body {json.dumps(body)[:200]}; gate {gg.get("gate_open")}: {gg.get("reason")}')
         url = body.get('checkout_url', '')
         sid = url.rstrip('/').rsplit('/', 1)[-1] if url else ''
         o = dexec('rh-web', 'order_for_session.py', sid) if sid else None
@@ -438,6 +455,9 @@ def main():
               and url.startswith('https://checkout.stripe.test/'), f'HTTP {status}; order {o and o["order"][:8]}; {role}')
     creates = [c for c in stripe_calls() if c['method'] == 'POST' and c['path'] == '/v1/checkout/sessions']
     check('I2', 'one simulated Checkout session per order', len(creates) == len(DECKS), f'{len(creates)} session creates')
+    missing = [k for _, _, k, _ in DECKS if k not in orders]
+    if missing:
+        raise RuntimeError(f'no order for {missing}; cannot continue the payment walk')
     status = webhook(orders['pallet'], signature_ok=False)
     st = order_state(orders['pallet']['order'])[orders['pallet']['order']]
     check('I3', 'a webhook with a wrong signature is refused and changes nothing', status == 400 and st['status'] == 'awaiting_payment',
