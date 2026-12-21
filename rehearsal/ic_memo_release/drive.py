@@ -520,6 +520,11 @@ def main():
         status_r, html = web.request('GET', f'/billing/zelda/orders/{orders[key]["order"]}/reports/ic_memo/')
         check('K2', f'{key} report page renders', status_r == 200 and company in html and 'Evidence cited' in html,
               f'HTTP {status_r}, {len(html)} chars')
+        (PDFS / f'{key}_report.html').write_text(html, encoding='utf-8')
+        stale = re.findall(r'\[([SCP]\d+)\] is not in the current evidence set', html)
+        listed = re.findall(r'\[([SCP]\d+)\] [A-Z][^\n<]{0,40}? \u00b7 ', html)
+        check('K2b', f'{key} report page lists every cited record (served HTML, no PDF involved)', not stale,
+              f'{len(set(listed))} records listed; cited but not in the current evidence set: {sorted(set(stale)) or "none"}')
     proxy = subprocess.Popen([sys.executable, str(HERE / 'print_proxy.py'), str(PROXY_PORT), str(PORT), str(STATE / 'session.local')])
     time.sleep(1)
     chrome = shutil.which('google-chrome') or shutil.which('chromium') or 'google-chrome'
@@ -536,6 +541,13 @@ def main():
                                   '-v', f'{HERE}:{MOUNT}:ro', '-v', f'{PDFS}:/pdf', '-e', 'PYTHONPATH=/app', IMAGE,
                                   f'{MOUNT}/probes/grade_pdf.py', f'/pdf/{pdf.name}', key, '/pdf'], timeout=300)
             res = json.loads(out.strip().splitlines()[-1]) if code == 0 and out.strip() else {'error': err.strip()[-300:]}
+            txt = PDFS / f'{key}.txt'
+            if txt.exists() and res.get('fail_findings'):
+                refs = sorted(set(re.findall(r'\[([SC]\d+)\] is not in the evidence list', ' '.join(res['fail_findings']))))
+                lines = txt.read_text(encoding='utf-8').splitlines()
+                for ref in refs[:4]:
+                    hits = [ln[:160] for ln in lines if ln.strip().startswith(f'[{ref}]')]
+                    log(f'  {key} PDF text lines starting [{ref}]: {hits[:2] or "none"}')
             check('K3', f'{key} printed and graded', size > 10000 and res.get('verdict') == 'PASS',
                   f'{size} bytes, {res.get("pages")} pages; grader {res.get("verdict")}; {res.get("fail_findings") or res.get("error") or ""}')
     finally:
