@@ -330,6 +330,10 @@ class FulfillmentFailureAndRetryTests(TestCase):
                    mock.patch.object(tasks.intelligence_pipeline, '_call_claude_for_memo', return_value=dict(STUB)),
                    mock.patch.object(tasks.notify_document_processed, 'delay')]
         if renderer_fails:
+            # The worker passed its self-test; the renderer then fails on this deck. (A renderer that also fails
+            # the self-test is refused before the pipeline runs: tests_ic_memo_readiness covers that.)
+            patches.append(mock.patch('zelda_api.ic_memo_readiness.renderer_self_test',
+                                      return_value=(True, '9 sections rendered')))
             patches.append(mock.patch('zelda_api.evidence_memo.Renderer', side_effect=ValueError('boom')))
         from contextlib import ExitStack
         with ExitStack() as stack:

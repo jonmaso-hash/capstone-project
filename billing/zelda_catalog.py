@@ -76,8 +76,9 @@ ALL_STRIPE_PRODUCTS = {**PRODUCTS, **DILIGENCE_PRODUCTS}
 # listed as "Coming soon" with a Zelda 2.0 release opt-in; no new checkout can
 # start for them. Paid orders, fulfillment, retries, purchased reports and
 # already-purchased Truth Delta credits are unaffected. Entity Integrity stays
-# on sale wherever it was offered. Standalone IC Memo has a release switch
-# for environments that have verified the deck-to-print path.
+# on sale wherever it was offered. Standalone IC Memo opens only when its
+# release switch is on AND the workers report fresh, passing renderer
+# readiness for this release (zelda_api.ic_memo_readiness).
 COMING_SOON_PRODUCTS = frozenset({
     'intelligence_memo', 'ic_memo', 'truth_delta', 'valuation', 'three_pack', 'complete_bundle',
     # The investor/buyer Truth Delta purchases are the same Truth Delta report.
@@ -89,7 +90,9 @@ COMING_SOON_MESSAGE = ('{name} is coming soon with Zelda 2.0. Nothing was charge
 
 def is_coming_soon(product_key):
     if product_key == 'ic_memo' and settings.ZELDA_IC_MEMO_ENABLED:
-        return False
+        from zelda_api.ic_memo_readiness import ic_memo_checkout_open
+        if ic_memo_checkout_open():
+            return False
     return product_key in COMING_SOON_PRODUCTS
 
 

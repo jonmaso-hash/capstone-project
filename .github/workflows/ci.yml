@@ -186,6 +186,7 @@ jobs:
           zelda_api.tests_financial_statements
           zelda_api.tests_valuation_range_disclosure
           zelda_api.tests_evidence_memo
+          zelda_api.tests_ic_memo_readiness
           zelda_api.tests_interlink_deck_extraction
           zelda_api.tests_interlink_memo_synthesis
           zelda_api.tests_memo_claim_citations

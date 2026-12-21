@@ -33,7 +33,16 @@ FAKE_STRIPE = dict(STRIPE_SECRET_KEY='sk_test_launch_only', STRIPE_WEBHOOK_SECRE
 # Every class states the release flags it asserts against. The launch configuration keeps all six
 # products Coming soon; the release configuration opens the standalone IC Memo only.
 LAUNCH_DEFAULTS = dict(ZELDA_IC_MEMO_ENABLED=False)
-QA_RELEASE = dict(ZELDA_IC_MEMO_ENABLED=True)
+QA_RELEASE = dict(ZELDA_IC_MEMO_ENABLED=True, RELEASE_SHA='a' * 40)
+
+
+def ready_ic_memo_worker(hostname='celery@qa'):
+    """A fresh, passing readiness row for QA_RELEASE's release: the workers side of the IC Memo gate."""
+    from zelda_api.readiness_models import IcMemoWorkerReadiness
+    now = timezone.now()
+    return IcMemoWorkerReadiness.objects.create(
+        hostname=hostname, release_sha='a' * 40, renderer_enabled=True, self_test_passed=True,
+        consumes_ic_memo_queue=True, census=[hostname], census_ok=True, started_at=now, recorded_at=now)
 
 
 def make_role(user, role):
@@ -488,6 +497,10 @@ class LaunchCopyTests(Base):
 
 @override_settings(**FAKE_STRIPE, **QA_RELEASE)
 class SeparateMemoReleaseTests(Base):
+    def setUp(self):
+        super().setUp()
+        ready_ic_memo_worker()
+
     def test_qa_release_opens_ic_memo_checkout_and_keeps_the_other_five_blocked(self):
         self.assertEqual({k for k in PRODUCTS if is_coming_soon(k)}, SIX - {'ic_memo'})
         for role in ('founder', 'seller'):
@@ -541,3 +554,65 @@ class SeparateMemoReleaseTests(Base):
             response = self.checkout('ic_memo', source)
         self.assertEqual(response.status_code, 422)
         create.assert_not_called()
+
+
+@override_settings(**QA_RELEASE)
+class PaidAccessPreservedWhileWorkersUnverifiedTests(PaidAccessPreservedTests):
+    """The release switch is on but no worker has reported readiness: new IC Memo checkout is closed, and every
+    existing order still confirms payment, fulfills, retries, lists, opens and prints."""
+
+    def setUp(self):
+        super().setUp()
+        self.assertTrue(is_coming_soon('ic_memo'))  # the gate is closed for every test in this class
+
+    def test_new_ic_memo_checkout_is_refused_without_a_charge(self):
+        user = self.user('founder'); self.client.force_login(user)
+        with mock.patch('stripe.checkout.Session.create') as create:
+            response = self.checkout('ic_memo', self.evidence(user))
+        self.assertEqual(response.status_code, 403)
+        self.assertTrue(response.json()['coming_soon'])
+        create.assert_not_called()
+        self.assertFalse(ZeldaOrder.objects.filter(user=user).exists())
+
+    def test_ic_memo_order_page_and_status_still_open(self):
+        user = self.user('founder'); self.client.force_login(user)
+        order = self.paid_order(user, product='ic_memo', status='processing')
+        page = self.client.get(reverse('billing:zelda_order', args=[order.id]))
+        self.assertEqual(page.status_code, 200)
+        self.assertNotContains(page, 'id="order-coming-soon"')
+        self.assertEqual(self.client.get(reverse('billing:zelda_order_status', args=[order.id])).json()['status'],
+                         'processing')
+
+    def test_failed_ic_memo_order_can_still_be_retried(self):
+        user = self.user('founder'); self.client.force_login(user)
+        order = self.paid_order(user, product='ic_memo', status='failed')
+        with mock.patch('billing.tasks.fulfill_zelda_order.delay') as fulfill:
+            with self.captureOnCommitCallbacks(execute=True):
+                response = self.client.post(reverse('billing:zelda_order_retry', args=[order.id]))
+        self.assertEqual(response.json(), {'status': 'paid'})
+        fulfill.assert_called_once_with(str(order.id))
+
+
+@override_settings(**FAKE_STRIPE, **QA_RELEASE)
+class ReadinessGatedCheckoutTests(Base):
+    """Positive control for the class above: the same request opens checkout once a worker is verified."""
+
+    def test_checkout_opens_only_after_a_worker_reports_readiness(self):
+        user = self.user('founder'); self.client.force_login(user); doc = self.evidence(user)
+        with mock.patch('stripe.checkout.Session.create') as create:
+            self.assertEqual(self.checkout('ic_memo', doc).status_code, 403)
+        create.assert_not_called()
+        ready_ic_memo_worker()
+        with mock.patch('billing.zelda_views.stripe_price', return_value='price_ic'), mock.patch(
+                'stripe.checkout.Session.create', return_value={'id': 'cs_ready', 'url': 'https://checkout.stripe.com/c/r'}):
+            response = self.checkout('ic_memo', doc)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(ZeldaOrder.objects.get(user=user).stripe_session_id, 'cs_ready')
+
+    def test_web_without_a_release_keeps_checkout_closed_even_with_a_ready_worker(self):
+        ready_ic_memo_worker()
+        self.assertFalse(is_coming_soon('ic_memo'))
+        with self.settings(RELEASE_SHA=''):
+            self.assertTrue(is_coming_soon('ic_memo'))
+        with self.settings(ZELDA_IC_MEMO_ENABLED=False):
+            self.assertTrue(is_coming_soon('ic_memo'))
