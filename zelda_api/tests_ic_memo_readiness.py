@@ -165,11 +165,24 @@ REAL_LOOP = worker_readiness._loop
 
 
 class FakeConsumer:
-    def __init__(self, hostname):
+    """A worker's consumer with a real subscription: task_consumer.queues, changed by add/cancel_task_queue."""
+
+    def __init__(self, hostname, queues=('celery',)):
         self.hostname = hostname
         self.app = SimpleNamespace(control=SimpleNamespace(ping=mock.Mock(return_value=[{hostname: {'ok': 'pong'}}])))
-        self.add_task_queue = mock.Mock()
-        self.cancel_task_queue = mock.Mock()
+        self.task_consumer = SimpleNamespace(queues=[SimpleNamespace(name=q) for q in queues])
+        self.add_task_queue = mock.Mock(side_effect=self._add)
+        self.cancel_task_queue = mock.Mock(side_effect=self._cancel)
+
+    def _add(self, name):
+        if name not in self.queue_names():
+            self.task_consumer.queues.append(SimpleNamespace(name=name))
+
+    def _cancel(self, name):
+        self.task_consumer.queues[:] = [q for q in self.task_consumer.queues if q.name != name]
+
+    def queue_names(self):
+        return {q.name for q in self.task_consumer.queues}
 
 
 class WorkerHookMixin:
@@ -177,17 +190,26 @@ class WorkerHookMixin:
         super().setUp()
         readiness._worker_state.clear()
         self.addCleanup(readiness._worker_state.clear)
-        worker_readiness._state.update(thread=None, stop=None, hostname=None, consumer=None, consuming=False)
+        worker_readiness._state.update(thread=None, stop=None, hostname=None, consumer=None)
         # The heartbeat thread starts for real but runs a stand-in loop; the loop itself is tested directly.
         loop = mock.patch('zelda_api.worker_readiness._loop')
         self.loop = loop.start()
         self.addCleanup(loop.stop)
 
-    def start(self, hostname='celery@w1', renderer=True):
-        consumer = FakeConsumer(hostname)
+    def start(self, hostname='celery@w1', renderer=True, queues=('celery',), consumer=None):
+        consumer = consumer or FakeConsumer(hostname, queues)
         with self.settings(ZELDA_IC_MEMO_EVIDENCE_RENDERER=renderer):
             worker_readiness.on_worker_ready(sender=consumer)
         return consumer
+
+    def setup_worker(self, hostname, renderer, queues):
+        """celeryd_after_setup on a real Celery queue selection (-Q queues); returns the queues it will consume."""
+        from celery import Celery
+        app = Celery('readiness-test', set_as_current=False)
+        app.amqp.queues.select(list(queues))
+        with self.settings(ZELDA_IC_MEMO_EVIDENCE_RENDERER=renderer):
+            worker_readiness.on_after_setup(sender=hostname, instance=SimpleNamespace(app=app, hostname=hostname))
+        return tuple(app.amqp.queues.consume_from)
 
 
 @override_settings(**GATE)
@@ -285,6 +307,116 @@ class WorkerRestartTests(WorkerHookMixin, TransactionTestCase):
         self.assertIsNone(r.stopped_at)
         self.assertEqual(IcMemoWorkerReadiness.objects.count(), 1)
         self.assertTrue(readiness.checkout_readiness()[0])
+
+
+@override_settings(**GATE)
+class ActualConsumerTests(WorkerHookMixin, TestCase):
+    """A worker reports the IC Memo subscription it actually has, however it got it."""
+
+    def test_a_renderer_off_worker_given_the_queue_leaves_it_beside_a_ready_worker(self):
+        self.start('celery@ready')
+        off = self.start('celery@off', renderer=False, queues=('celery', 'ic_memo'))
+        off.cancel_task_queue.assert_called_once_with('ic_memo')
+        self.assertEqual(off.queue_names(), {'celery'})
+        self.assertFalse(IcMemoWorkerReadiness.objects.get(hostname='celery@off').consumes_ic_memo_queue)
+        is_open, reason = readiness.checkout_readiness()
+        self.assertTrue(is_open, reason)  # only renderer-ready workers consume the queue
+        self.assertIn('1 IC Memo worker(s) ready', reason)
+
+    def test_an_actual_consumer_that_is_not_renderer_ready_closes_checkout_beside_a_ready_worker(self):
+        self.start('celery@ready')
+        off = FakeConsumer('celery@off', queues=('celery', 'ic_memo'))
+        off.cancel_task_queue.side_effect = OSError('broker')  # it could not leave the queue it was started with
+        self.start('celery@off', renderer=False, consumer=off)
+        self.assertIn('ic_memo', off.queue_names())
+        self.assertTrue(IcMemoWorkerReadiness.objects.get(hostname='celery@off').consumes_ic_memo_queue)
+        is_open, reason = readiness.checkout_readiness()
+        self.assertFalse(is_open)
+        self.assertEqual(reason, 'IC Memo worker(s) not renderer-ready: celery@off')
+
+    def test_a_heartbeat_reports_a_subscription_gained_after_start(self):
+        self.start('celery@ready')
+        off = self.start('celery@off', renderer=False)
+        self.assertTrue(readiness.checkout_readiness()[0])
+        off._add('ic_memo')  # e.g. a remote add_consumer; a reconnect re-subscribes from the worker's selection
+        with self.settings(ZELDA_IC_MEMO_EVIDENCE_RENDERER=False):
+            worker_readiness.beat_once(off.app, 'celery@off')  # as the heartbeat loop calls it
+        off.cancel_task_queue.assert_not_called()  # the heartbeat thread reports; it does not change the subscription
+        self.assertTrue(IcMemoWorkerReadiness.objects.get(hostname='celery@off').consumes_ic_memo_queue)
+        self.assertEqual(readiness.checkout_readiness(),
+                         (False, 'IC Memo worker(s) not renderer-ready: celery@off'))
+
+    def test_a_ready_worker_that_left_the_queue_stops_counting(self):
+        ready = self.start('celery@ready')
+        ready._cancel('ic_memo')
+        with self.settings(ZELDA_IC_MEMO_EVIDENCE_RENDERER=True):
+            worker_readiness.beat_once(ready.app, 'celery@ready')
+        self.assertEqual(readiness.checkout_readiness(), (False, 'no live worker consumes the IC Memo queue'))
+
+    def test_an_unreadable_subscription_fails_closed_both_ways(self):
+        self.start('celery@ready')
+        blind = SimpleNamespace(hostname='celery@blind', app=FakeConsumer('celery@blind').app,
+                                add_task_queue=mock.Mock(), cancel_task_queue=mock.Mock())
+        self.start('celery@blind', renderer=False, consumer=blind)
+        self.assertTrue(IcMemoWorkerReadiness.objects.get(hostname='celery@blind').consumes_ic_memo_queue)
+        self.assertFalse(readiness.checkout_readiness()[0])
+        IcMemoWorkerReadiness.objects.all().delete()
+        blind_ready = SimpleNamespace(hostname='celery@blind', app=blind.app, add_task_queue=mock.Mock(),
+                                      cancel_task_queue=mock.Mock())
+        self.start('celery@blind', consumer=blind_ready)
+        self.assertFalse(IcMemoWorkerReadiness.objects.get().consumes_ic_memo_queue)
+        self.assertEqual(readiness.checkout_readiness(), (False, 'no live worker consumes the IC Memo queue'))
+
+    def test_startup_drops_the_queue_from_a_not_ready_workers_selection(self):
+        self.assertEqual(self.setup_worker('celery@off', False, ('celery', 'ic_memo')), ('celery',))
+        self.assertEqual(self.setup_worker('celery@only', False, ('ic_memo',)), ())
+        with mock.patch('zelda_api.ic_memo_readiness.renderer_self_test', return_value=(False, 'broken')):
+            self.assertEqual(self.setup_worker('celery@broken', True, ('celery', 'ic_memo')), ('celery',))
+        self.assertEqual(self.setup_worker('celery@ready', True, ('celery', 'ic_memo')), ('celery', 'ic_memo'))
+        rows = {r.hostname: r for r in IcMemoWorkerReadiness.objects.all()}
+        self.assertEqual(set(rows), {'celery@off', 'celery@only', 'celery@broken', 'celery@ready'})
+        self.assertFalse(any(r.consumes_ic_memo_queue for r in rows.values()))  # nobody consumes before it starts
+        self.assertFalse(readiness.checkout_readiness()[0])
+
+
+@override_settings(**GATE)
+class MixedWorkerRestartTests(WorkerHookMixin, TransactionTestCase):
+    """Startup and restart with two workers, through the real setup selection, committed rows and a real stop."""
+
+    def boot(self, hostname, renderer, queues):
+        selected = self.setup_worker(hostname, renderer, queues)  # celeryd_after_setup, then the consumer starts
+        return self.start(hostname, renderer=renderer, queues=selected)
+
+    def test_an_abrupt_restart_as_a_not_ready_worker_stops_counting_before_it_consumes(self):
+        self.boot('celery@w1', True, ('celery',))
+        self.assertTrue(readiness.checkout_readiness()[0])
+        # killed without a shutdown signal: its row is still fresh and says ready and consuming
+        self.setup_worker('celery@w1', False, ('celery', 'ic_memo'))
+        r = IcMemoWorkerReadiness.objects.get()
+        self.assertEqual((r.renderer_enabled, r.consumes_ic_memo_queue, r.stopped_at), (False, False, None))
+        self.assertEqual(readiness.checkout_readiness(), (False, 'no live worker consumes the IC Memo queue'))
+        w1 = self.start('celery@w1', renderer=False, queues=('celery',))
+        self.assertEqual(w1.queue_names(), {'celery'})
+        self.assertFalse(readiness.checkout_readiness()[0])
+        readiness._worker_state.clear()
+        self.boot('celery@w1', True, ('celery', 'ic_memo'))  # restarted renderer-ready
+        self.assertTrue(readiness.checkout_readiness()[0])
+
+    def test_mixed_workers_stay_closed_until_only_eligible_workers_consume(self):
+        self.boot('celery@ready', True, ('celery',))
+        stuck = FakeConsumer('celery@off', queues=('celery', 'ic_memo'))
+        stuck.cancel_task_queue.side_effect = OSError('broker')
+        self.start('celery@off', renderer=False, consumer=stuck)
+        self.assertFalse(readiness.checkout_readiness()[0])
+        worker_readiness.on_worker_shutting_down(sig='TERM', how='Warm', exitcode=0)  # the misconfigured one stops
+        self.assertIsNotNone(IcMemoWorkerReadiness.objects.get(hostname='celery@off').stopped_at)
+        is_open, reason = readiness.checkout_readiness()
+        self.assertTrue(is_open, reason)
+        readiness._worker_state.clear()
+        self.boot('celery@off', False, ('celery', 'ic_memo'))  # back with the same -Q, renderer still off
+        self.assertFalse(IcMemoWorkerReadiness.objects.get(hostname='celery@off').consumes_ic_memo_queue)
+        is_open, reason = readiness.checkout_readiness()
+        self.assertTrue(is_open, reason)
 
 
 def paid_order(reports, paid=True):

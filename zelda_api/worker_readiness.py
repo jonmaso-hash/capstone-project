@@ -8,6 +8,11 @@ its consumer is healthy: a hung consumer still waits on IC Memo jobs, which moni
 retry.
 If the worker stops abruptly the thread dies with it and its row goes stale after ZELDA_IC_MEMO_READINESS_TTL_SECONDS;
 a clean stop marks the row stopped at once.
+
+The row reports the IC Memo queue subscription the worker actually has, read from its task consumer, not the one
+these hooks asked for: a worker started with -Q naming the queue, or re-subscribed by a broker reconnect, counts as a
+consumer, so a consumer that is not renderer-ready closes checkout. Before the consumer starts, a worker that is not
+renderer-ready also drops the queue from its own selection, so it does not take IC Memo work in the first place.
 """
 import logging
 import socket
@@ -17,7 +22,7 @@ from celery import signals
 
 logger = logging.getLogger(__name__)
 
-_state = {'thread': None, 'stop': None, 'hostname': None, 'consumer': None, 'consuming': False}
+_state = {'thread': None, 'stop': None, 'hostname': None, 'consumer': None}
 
 
 def _census(app):
@@ -30,17 +35,38 @@ def _census(app):
         return [], False
 
 
-def _sync_queue(consumer, ready):
-    """Consume the IC Memo queue only while this worker is renderer-ready."""
+def _subscription(consumer):
+    """Names of the queues this worker's task consumer consumes now, or None when they cannot be read."""
+    try:
+        return frozenset(q.name for q in consumer.task_consumer.queues)
+    except Exception:
+        return None
+
+
+def _consumes_ic_memo(consumer, ready):
+    """What the row reports: the actual subscription. When it cannot be read, a renderer-ready worker reports False (it
+    cannot open checkout on an unread subscription) and any other worker reports True (it keeps checkout closed)."""
     from .ic_memo_readiness import IC_MEMO_QUEUE
-    if consumer is None or ready == _state['consuming']:
+    names = _subscription(consumer) if consumer is not None else None
+    if names is None:
+        return not ready
+    return IC_MEMO_QUEUE in names
+
+
+def _sync_queue(consumer, ready):
+    """Consume the IC Memo queue only while this worker is renderer-ready. Main thread only."""
+    from .ic_memo_readiness import IC_MEMO_QUEUE
+    if consumer is None:
         return
     try:
         if ready:
-            consumer.add_task_queue(IC_MEMO_QUEUE)
-        else:
+            consumer.add_task_queue(IC_MEMO_QUEUE)  # a no-op when already consuming it
+            return
+        names = _subscription(consumer)
+        if names is None or IC_MEMO_QUEUE in names:
             consumer.cancel_task_queue(IC_MEMO_QUEUE)
-        _state['consuming'] = ready
+            logger.warning('IC Memo readiness: %s is not renderer-ready; left the IC Memo queue',
+                           getattr(consumer, 'hostname', '?'))
     except Exception:
         logger.exception('IC Memo readiness: could not %s the IC Memo queue', 'join' if ready else 'leave')
 
@@ -54,9 +80,10 @@ def beat_once(app, hostname, consumer=None, started=False):
     ready = worker_renderer_ready(refresh=True)
     if started:
         _sync_queue(consumer, ready)
+    consumes = _consumes_ic_memo(consumer if consumer is not None else _state['consumer'], ready)
     census, census_ok = _census(app)
     try:
-        return record_heartbeat(hostname, _state['consuming'], census, census_ok, started=started)
+        return record_heartbeat(hostname, consumes, census, census_ok, started=started)
     finally:
         close_old_connections()
 
@@ -70,6 +97,34 @@ def _loop(app, hostname, consumer, stop):
             logger.exception('IC Memo readiness: heartbeat failed for %s', hostname)
 
 
+@signals.celeryd_after_setup.connect(dispatch_uid='zelda_api.ic_memo_readiness.after_setup')
+def on_after_setup(sender=None, instance=None, **kwargs):
+    """After -Q is applied and before the consumer starts. A worker that is not renderer-ready drops the IC Memo queue
+    from its selection, so it never consumes it, even when -Q names it; a reconnect re-subscribes from this selection,
+    so it stays dropped. The row is rewritten at once (not consuming), so a fresh row left by an abruptly stopped
+    worker of the same name stops speaking for this process before it takes any work."""
+    from django.db import close_old_connections
+    from .ic_memo_readiness import IC_MEMO_QUEUE, record_heartbeat, worker_renderer_ready
+    hostname = str(sender or getattr(instance, 'hostname', '') or f'celery@{socket.gethostname()}')
+    ready = worker_renderer_ready(refresh=True)
+    app = getattr(instance, 'app', None)
+    if not ready and app is not None:
+        try:
+            queues = app.amqp.queues
+            if IC_MEMO_QUEUE in queues.consume_from:
+                queues.deselect(IC_MEMO_QUEUE)
+                logger.warning('IC Memo readiness: %s is not renderer-ready; it will not consume the IC Memo queue '
+                               'named in its queue selection', hostname)
+        except Exception:
+            logger.exception('IC Memo readiness: could not drop the IC Memo queue for %s', hostname)
+    try:
+        record_heartbeat(hostname, False, [], False, started=True)
+    except Exception:
+        logger.exception('IC Memo readiness: starting row failed for %s', hostname)
+    finally:
+        close_old_connections()
+
+
 @signals.worker_ready.connect(dispatch_uid='zelda_api.ic_memo_readiness.worker_ready')
 def on_worker_ready(sender=None, **kwargs):
     consumer = sender
@@ -79,12 +134,12 @@ def on_worker_ready(sender=None, **kwargs):
         from config.celery import app
     if _state['stop'] is not None:  # worker_ready fires once per worker; never leave two loops running
         _state['stop'].set()
-    _state.update(hostname=hostname, consumer=consumer, consuming=False)
+    _state.update(hostname=hostname, consumer=consumer)
     try:
         row = beat_once(app, hostname, consumer, started=True)
         logger.info('IC Memo readiness for %s: renderer %s, self-test %s, release %s, IC Memo queue %s', hostname,
                     'on' if row.renderer_enabled else 'off', 'passed' if row.self_test_passed else 'failed',
-                    row.release_sha[:7] or 'unknown', 'joined' if row.consumes_ic_memo_queue else 'not joined')
+                    row.release_sha[:7] or 'unknown', 'consumed' if row.consumes_ic_memo_queue else 'not consumed')
     except Exception:
         logger.exception('IC Memo readiness: first heartbeat failed for %s', hostname)
     stop = threading.Event()
