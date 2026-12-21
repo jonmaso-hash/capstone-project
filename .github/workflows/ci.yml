@@ -199,4 +199,5 @@ jobs:
           zelda_api.tests_slide_title_deck
           zelda_api.tests_sparse_deck_extraction
           zelda_api.tests_use_of_funds_allocations
+          zelda_api.tests_stated_source_db_default
 
