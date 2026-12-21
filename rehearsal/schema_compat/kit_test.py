@@ -125,8 +125,13 @@ def kit(mode, answers=(), expect_exit=None, hold=None, timeout=300):
         child.terminate(force=True)
     child.close()
     child.logfile_read.close()
-    text = logf.read_text(encoding='utf-8')
-    return child.exitstatus if child.exitstatus is not None else -1, text
+    text = re.sub(r'\x1b\[[0-9;?]*[A-Za-z]', '', logf.read_text(encoding='utf-8')).replace('\r', '')
+    logf.write_text(text, encoding='utf-8')
+    code = child.exitstatus if child.exitstatus is not None else -(child.signalstatus or 1000)
+    print(f'::group::transcript {logf.name} (exit {code})', flush=True)
+    print(text, flush=True)
+    print('::endgroup::', flush=True)
+    return code, text
 
 
 PW = (r'Password for RDS user postgres', OWNER_PW)

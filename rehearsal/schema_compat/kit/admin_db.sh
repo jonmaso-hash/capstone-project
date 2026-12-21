@@ -20,7 +20,7 @@ read -r -a D <<< "${KIT_DOCKER:-sudo -n docker}"
 NAME=zelda-admin-kit
 
 ENVF=""
-cleanup(){ [ -n "$ENVF" ] && rm -f "$ENVF"; }
+cleanup(){ if [ -n "$ENVF" ]; then rm -f "$ENVF"; fi; }   # must return 0: set -e applies inside the EXIT trap
 trap cleanup EXIT
 trap 'exit 130' INT; trap 'exit 143' TERM; trap 'exit 129' HUP
 for f in admin.*.env; do [ -e "$f" ] && { rm -f "$f"; echo "removed leftover settings file $f"; }; done
@@ -64,3 +64,4 @@ elif [ "$MODE" = verify ]; then
   echo "RESUME: 0050 and the stated_source database default are verified, and the app role can write heartbeats."
   echo "        Deploy the worker on $IMG (it starts consuming), then the web. Staff insight edits may resume."
 fi
+exit 0
