@@ -272,7 +272,10 @@ class IntelligenceInsight(FoundryStandardMixin, models.Model):
     source_attribution = models.CharField(max_length=255, blank=True, help_text="e.g., 'Slide 5', 'Page 3, paragraph 2'")
     # The source the deck itself gives for this statement ("Source: Pallet Ledger survey of 40 warehouse operators, May
     # 2026" under the figure), read at extraction from the line under it (deck_lines.stated_source).
-    stated_source = models.CharField(max_length=255, blank=True, default='')
+    # db_default too (0050): code that predates 0048 inserts insights without this column, so the database supplies
+    # '' for it. That keeps the release before this one able to write insights (rollback) and keeps any write between
+    # 0048 and 0050 from failing. Python code still sets default='' itself.
+    stated_source = models.CharField(max_length=255, blank=True, default='', db_default='')
     
     # Quantified metrics (if applicable)
     metric_value = models.CharField(max_length=100, blank=True, help_text="e.g., '$5M', '50 employees'")
