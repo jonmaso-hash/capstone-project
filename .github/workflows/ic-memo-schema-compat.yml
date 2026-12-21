@@ -1,0 +1,107 @@
+name: IC Memo schema compatibility rehearsal
+
+# REHEARSAL ONLY. Runs on pushes to this branch. It builds the candidate fix and the two images production runs today,
+# and tests upgrade and rollback against disposable PostgreSQL 18 + Redis. No secrets, no deploy, no production access.
+"on":
+  push:
+    branches: [rehearsal/schema-compat-1badd86]
+
+permissions:
+  contents: read
+
+env:
+  CANDIDATE_SHA: 1badd86dd6fe2bde4fa1a8938d27fb3767095ec4
+  RELEASE_BASE_SHA: 31b09f6a43095473a4a0f5a91799d3a6fb1975bd
+  OLD_WEB_SHA: a452ed4c33303e1b1763254025f08a26c52a966e
+  OLD_WORKER_SHA: ced4a4374069b291684535835d2c00badcdab6af
+
+jobs:
+  candidate-ci:
+    name: candidate blocking CI job (its own ci.yml)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: harness
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.CANDIDATE_SHA }}
+          path: cand
+          fetch-depth: 0
+      - name: Verify the candidate commit and its diff from the release
+        working-directory: cand
+        run: |
+          test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
+          git diff --stat "$RELEASE_BASE_SHA" HEAD
+          changed=$(git diff --name-only "$RELEASE_BASE_SHA" HEAD | sort | tr '\n' ' ')
+          expected=".github/workflows/ci.yml zelda_api/migrations/0050_insight_stated_source_db_default.py zelda_api/tests_stated_source_db_default.py zelda_api/vector_models.py "
+          echo "changed: $changed"
+          test "$changed" = "$expected"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+          cache: "pip"
+          cache-dependency-path: cand/requirements.txt
+      - name: Run the candidate's check job steps
+        run: |
+          pip install pyyaml
+          python harness/rehearsal/schema_compat/run_ci_check.py cand
+
+  schema-compat:
+    name: upgrade and rollback from production's schema
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch the three commits
+        run: |
+          for sha in "$CANDIDATE_SHA" "$OLD_WEB_SHA" "$OLD_WORKER_SHA"; do git fetch -q --depth=1 origin "$sha"; done
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
+          df -h / | tail -1
+      - name: Build the three images from their trees
+        run: |
+          set -euo pipefail
+          build() {  # sha tag extra-args...
+            local sha=$1 tag=$2; shift 2
+            local ctx="$RUNNER_TEMP/ctx-${sha:0:7}"
+            mkdir -p "$ctx"
+            git archive "$sha" | tar -x -C "$ctx"
+            test "$(tr -cd '\r' < "$ctx/docker-entrypoint.sh" | wc -c)" = 0
+            docker build -q --pull --label "org.opencontainers.image.revision=$sha" "$@" -t "$tag" "$ctx"
+            echo "$tag $(docker image inspect "$tag" --format '{{.Id}}')" | tee -a "$RUNNER_TEMP/image_ids.txt"
+            rm -rf "$ctx"
+          }
+          build "$CANDIDATE_SHA" "interlink-foundry:${CANDIDATE_SHA:0:7}" --build-arg "RELEASE_SHA=$CANDIDATE_SHA"
+          build "$OLD_WEB_SHA" "interlink-foundry:${OLD_WEB_SHA:0:7}"
+          build "$OLD_WORKER_SHA" "interlink-foundry:${OLD_WORKER_SHA:0:7}"
+          docker builder prune -af > /dev/null
+          df -h / | tail -1
+      - name: Disposable PostgreSQL 18 (pgvector) and Redis
+        run: |
+          if docker pull -q pgvector/pgvector:pg18; then echo "PG_IMAGE=pgvector/pgvector:pg18" >> "$GITHUB_ENV"
+          else
+            printf 'FROM postgres:18\nRUN apt-get update && apt-get install -y --no-install-recommends postgresql-18-pgvector && rm -rf /var/lib/apt/lists/*\n' > "$RUNNER_TEMP/Dockerfile.pg"
+            docker build -q -t compat-pg18-pgvector -f "$RUNNER_TEMP/Dockerfile.pg" "$RUNNER_TEMP"
+            echo "PG_IMAGE=compat-pg18-pgvector" >> "$GITHUB_ENV"
+          fi
+          docker pull -q redis:7-alpine
+      - name: Rehearse
+        env:
+          REHEARSAL_OUT: ${{ runner.temp }}/compat-out
+        run: |
+          export CANDIDATE_IMAGE="interlink-foundry:${CANDIDATE_SHA:0:7}"
+          export OLD_WEB_IMAGE="interlink-foundry:${OLD_WEB_SHA:0:7}"
+          export OLD_WORKER_IMAGE="interlink-foundry:${OLD_WORKER_SHA:0:7}"
+          python3 rehearsal/schema_compat/drive.py
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ic-memo-schema-compat-${{ github.run_id }}
+          retention-days: 14
+          path: |
+            ${{ runner.temp }}/image_ids.txt
+            ${{ runner.temp }}/compat-out/
