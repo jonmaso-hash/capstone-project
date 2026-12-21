@@ -525,32 +525,65 @@ def main():
         listed = re.findall(r'\[([SCP]\d+)\] [A-Z][^\n<]{0,40}? \u00b7 ', html)
         check('K2b', f'{key} report page lists every cited record (served HTML, no PDF involved)', not stale,
               f'{len(set(listed))} records listed; cited but not in the current evidence set: {sorted(set(stale)) or "none"}')
+    # The stored memos against the release-tree replay of the same fixtures (9acf8bb, renderer on, SQLite), field by field.
+    ids = [orders[k]['order'] for _, _, k, _ in DECKS]
+    stored = dexec('rh-web', 'memo_sections.py', *ids, timeout=180) or {}
+    for _, _, key, _ in DECKS:
+        expected = json.loads((HERE / 'fixtures' / 'expected' / f'{key}.json').read_text(encoding='utf-8'))
+        got = stored.get(orders[key]['order']) or {}
+        differ = [f for f in expected if (got.get(f) or '') != (expected[f] or '')]
+        (PDFS / f'{key}_memo.json').write_text(json.dumps(got, indent=1, ensure_ascii=False), encoding='utf-8')
+        check('K5', f'{key} stored memo is identical to the release-tree replay of the same fixtures', bool(got) and not differ,
+              f'{len(expected) - len(differ)}/{len(expected)} fields identical' + (f'; differ: {differ}' if differ else ''))
+
     proxy = subprocess.Popen([sys.executable, str(HERE / 'print_proxy.py'), str(PROXY_PORT), str(PORT), str(STATE / 'session.local')])
-    time.sleep(1)
-    chrome = shutil.which('google-chrome') or shutil.which('chromium') or 'google-chrome'
+    chrome_bin = shutil.which('google-chrome') or shutil.which('chromium') or 'google-chrome'
+    chrome = subprocess.Popen([chrome_bin, '--headless=new', '--disable-gpu', '--no-first-run', '--no-sandbox',
+                               '--remote-debugging-port=9333', f'--user-data-dir={OUT / "chrome"}', 'about:blank'],
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    def devtools_up():
+        try:
+            with urllib.request.urlopen('http://127.0.0.1:9333/json/version', timeout=2):
+                return True
+        except Exception:  # noqa: BLE001
+            return False
+    wait_until(devtools_up, 30, 1)
+    os.chmod(PDFS, 0o777)
+
+    def grade(path, key):
+        code, out, err = run(['docker', 'run', '--rm', '--network', 'none', '--entrypoint', 'python',
+                              '-v', f'{HERE}:{MOUNT}:ro', '-v', f'{PDFS}:/pdf', '-e', 'PYTHONPATH=/app', IMAGE,
+                              f'{MOUNT}/probes/grade_pdf.py', f'/pdf/{path.name}', key, '/pdf'], timeout=300)
+        return json.loads(out.strip().splitlines()[-1]) if code == 0 and out.strip() else {'error': err.strip()[-300:]}
     try:
         for company, deck, key, _ in DECKS:
             pdf = PDFS / f'{key}_ic_memo_rehearsal_{SHA[:7]}.pdf'
-            run([chrome, '--headless=new', '--disable-gpu', '--no-first-run', '--no-sandbox',
-                 f'--user-data-dir={OUT / "chrome"}', f'--print-to-pdf={pdf}', '--no-pdf-header-footer',
-                 '--virtual-time-budget=10000',
-                 f'http://127.0.0.1:{PROXY_PORT}/billing/zelda/orders/{orders[key]["order"]}/reports/ic_memo/'], timeout=180)
+            page = PDFS / f'{key}_page.txt'
+            code, out, err = run(['node', str(HERE / 'cdp_page.mjs'), '9333',
+                                  f'http://127.0.0.1:{PROXY_PORT}/billing/zelda/orders/{orders[key]["order"]}/reports/ic_memo/',
+                                  str(page), str(pdf)], timeout=180)
+            if code != 0:
+                log(f'cdp_page {key} failed: {err.strip()[-300:]}')
             size = pdf.stat().st_size if pdf.exists() else 0
-            os.chmod(PDFS, 0o777)
-            code, out, err = run(['docker', 'run', '--rm', '--network', 'none', '--entrypoint', 'python',
-                                  '-v', f'{HERE}:{MOUNT}:ro', '-v', f'{PDFS}:/pdf', '-e', 'PYTHONPATH=/app', IMAGE,
-                                  f'{MOUNT}/probes/grade_pdf.py', f'/pdf/{pdf.name}', key, '/pdf'], timeout=300)
-            res = json.loads(out.strip().splitlines()[-1]) if code == 0 and out.strip() else {'error': err.strip()[-300:]}
-            txt = PDFS / f'{key}.txt'
-            if txt.exists() and res.get('fail_findings'):
-                refs = sorted(set(re.findall(r'\[([SC]\d+)\] is not in the evidence list', ' '.join(res['fail_findings']))))
-                lines = txt.read_text(encoding='utf-8').splitlines()
-                for ref in refs[:4]:
-                    hits = [ln[:160] for ln in lines if ln.strip().startswith(f'[{ref}]')]
-                    log(f'  {key} PDF text lines starting [{ref}]: {hits[:2] or "none"}')
-            check('K3', f'{key} printed and graded', size > 10000 and res.get('verdict') == 'PASS',
-                  f'{size} bytes, {res.get("pages")} pages; grader {res.get("verdict")}; {res.get("fail_findings") or res.get("error") or ""}')
+            res_page = grade(page, key) if page.exists() else {'error': 'no page text'}
+            check('K4', f"{key} report page graded (rendered page text, the grader's designed input)",
+                  res_page.get('verdict') == 'PASS',
+                  f'grader {res_page.get("verdict")}; {res_page.get("fail_findings") or res_page.get("error") or "no FAIL findings"}')
+            res_pdf = grade(pdf, key) if size else {'error': 'no PDF'}
+            text = (PDFS / f'{key}.txt').read_text(encoding='utf-8') if (PDFS / f'{key}.txt').exists() else ''
+            cited = set()
+            for f in (stored.get(orders[key]['order']) or {}).values():
+                for grp in re.findall(r'\[([SC]\d+(?:,\s*[SC]\d+)*)\]', f or ''):
+                    cited.update(r.strip() for r in grp.split(','))
+            missing = sorted(r for r in cited if not re.search(r'^\[' + r + r'\] ', text, re.M))
+            check('K3', f'{key} printed to PDF (Page.printToPDF) with the company and every cited evidence entry',
+                  size > 10000 and company in text and not missing,
+                  f'{size} bytes, {res_pdf.get("pages")} pages; {len(cited)} cited records, entries missing in PDF text: '
+                  f'{missing or "none"}; grader on PDF text: {res_pdf.get("verdict")}'
+                  + (f' ({len(res_pdf.get("fail_findings") or [])} FAIL findings)' if res_pdf.get('verdict') == 'FAIL' else ''))
     finally:
+        chrome.terminate()
         proxy.terminate()
 
     # L. Abrupt stop: the 60-second expiry, then a same-name restart that is not renderer-ready
