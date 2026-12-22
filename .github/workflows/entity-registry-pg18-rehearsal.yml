@@ -1,0 +1,77 @@
+# REHEARSAL ONLY: never merged. Runs the Entity registry release (PR #331) against a disposable PostgreSQL 18
+# on this runner: fresh install, and an upgrade from c6af883's schema with old code kept working.
+# Every value below is a dummy for this throwaway database; no live credential is used or needed.
+name: Rehearsal - Entity registry on PostgreSQL 18
+
+"on":
+  push:
+    branches: ["rehearsal/entity-registry-pg18-*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  pg18:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    services:
+      postgres:
+        image: pgvector/pgvector:pg18
+        env:
+          POSTGRES_PASSWORD: owner-rehearsal-dummy
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 30
+    env:
+      SECRET_KEY: rehearsal-only-placeholder-key
+      DEBUG: "True"
+      ALLOWED_HOSTS: testserver,localhost,127.0.0.1
+      EMAIL_HOST_USER: rehearsal@example.invalid
+      CELERY_TASK_ALWAYS_EAGER: "True"
+      CELERY_BROKER_URL: "memory://"
+      CELERY_RESULT_BACKEND: "cache+memory://"
+      STRIPE_SECRET_KEY: sk_test_rehearsal_dummy
+      FILED_API_KEY: ""
+      ANTHROPIC_API_KEY: ""
+      OLD_SHA: c6af883f3cee3f8ef3961f600f9a5fb530571b0f
+      OLD_TREE: old
+      REHEARSAL_OUT: rehearsal-out
+      CANDIDATES: >-
+        [{"label": "pr_head_9a1cbc0", "sha": "9a1cbc0028078c57a52cb6a9fcefc16b33fddaa3", "tree": "pr_head",
+          "expect_db_default": false, "expect_old_writes": false},
+         {"label": "fix_b0e16f2", "sha": "b0e16f2421aa7971806743e270bcb3e8fa029123", "tree": "fix",
+          "expect_db_default": true, "expect_old_writes": true}]
+    steps:
+      - uses: actions/checkout@v4
+        with: {path: rehearsal-src}
+      - uses: actions/checkout@v4
+        with: {ref: c6af883f3cee3f8ef3961f600f9a5fb530571b0f, path: old}
+      - uses: actions/checkout@v4
+        with: {ref: 9a1cbc0028078c57a52cb6a9fcefc16b33fddaa3, path: pr_head}
+      - uses: actions/checkout@v4
+        with: {ref: b0e16f2421aa7971806743e270bcb3e8fa029123, path: fix}
+      - name: Confirm the checked-out commits
+        run: |
+          for d in old pr_head fix; do echo "$d $(git -C $d rev-parse HEAD)"; done
+          test "$(git -C old rev-parse HEAD)" = c6af883f3cee3f8ef3961f600f9a5fb530571b0f
+          test "$(git -C pr_head rev-parse HEAD)" = 9a1cbc0028078c57a52cb6a9fcefc16b33fddaa3
+          test "$(git -C fix rev-parse HEAD)" = b0e16f2421aa7971806743e270bcb3e8fa029123
+      - name: One dependency set serves every tree
+        run: cmp old/requirements.txt pr_head/requirements.txt && cmp old/requirements.txt fix/requirements.txt
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+          cache: pip
+          cache-dependency-path: old/requirements.txt
+      - name: Install dependencies
+        run: pip install -r old/requirements.txt
+      - name: Rehearse
+        run: python rehearsal-src/rehearsal/entity_registry_pg18/drive.py
+      - name: Keep the results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: entity-registry-pg18
+          path: rehearsal-out
