@@ -181,7 +181,7 @@ class ExplicitSosFileNumberTests(SimpleTestCase):
     def test_the_registrar_itself_supplies_the_file_number(self):
         """A "Texas SOS" answer is the registrar: its stateEntityId IS the file number."""
         sos = detail(source='Texas SOS', stateEntityId=SOS_FILE_NUMBER)
-        self.assertEqual(registration_row(sos, SOS_FILE_NUMBER)['result'], R.PUBLIC_RECORD)
+        self.assertEqual(registration_row(sos, SOS_FILE_NUMBER)['result'], R.MATCHES)
         self.assertIn('supplied matches', registration_row(sos, SOS_FILE_NUMBER)['evidence'])
         self.assertEqual(registration_row(sos, '0801497129')['result'], R.DOESNT_MATCH)
 
@@ -212,10 +212,14 @@ class UnsupportedSourceTests(SimpleTestCase):
         self.assertEqual(len({unsupported, missing, mismatch}), 3)
 
     def test_every_unverified_outcome_carries_the_lookup_link(self):
-        for outcome in (filed.NO_RECORD, filed.AMBIGUOUS, filed.UNRESOLVED, filed.UNAVAILABLE):
+        # A completed search of the Texas register that matched nothing is "not found";
+        # an ambiguous name or an outage is "couldn't check". Both carry the lookup.
+        expected = {filed.NO_RECORD: R.NOT_FOUND, filed.UNRESOLVED: R.NOT_FOUND,
+                    filed.AMBIGUOUS: R.COULDNT_CHECK, filed.UNAVAILABLE: R.COULDNT_CHECK}
+        for outcome, result in expected.items():
             with self.subTest(outcome=outcome):
                 row = registration_row(None, SOS_FILE_NUMBER, outcome=outcome)
-                self.assertEqual(row['result'], R.COULDNT_CHECK)
+                self.assertEqual(row['result'], result)
                 self.assertEqual(row['lookup_url'], TX_LOOKUP)
 
 

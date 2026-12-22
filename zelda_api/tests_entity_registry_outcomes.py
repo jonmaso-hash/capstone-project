@@ -1,0 +1,113 @@
+"""
+A purchased Entity report's registry row is exactly one of three things, and says which:
+
+  * an official match -- the register Zelda accepts for that state names the
+    business exactly (and, when one was supplied, lists the same file number);
+  * a completed search with no match -- that register was searched and nothing
+    matched the legal name exactly, which is never evidence of non-registration;
+  * a registry the app couldn't check -- no accepted source carries that
+    state's register, the name matched several records, or the source was down.
+
+Plus the presentation rules that go with them: every outcome keeps the
+official lookup, sources render as links, and labels name the outcome.
+"""
+from django.template.defaultfilters import urlize
+from django.test import SimpleTestCase
+
+from . import filed
+from .entity_verification import REASON_LABELS, display_rows
+from .entity_verification_models import EntityVerificationReport as R
+from .tests_texas_registry import registration_row
+
+FL_RECORD = {
+    'data': {'name': 'PUBLIX SUPER MARKETS, INC.', 'state': 'FL', 'stateEntityId': '112252',
+             'status': 'Active', 'type': 'Corporation', 'formedDate': '1921-12-27'},
+    'meta': {'source': 'Florida Division of Corporations (Sunbiz)', 'lastUpdated': '2026-04-22T00:00:00+00:00'},
+}
+SUNBIZ_LOOKUP = 'https://search.sunbiz.org/Inquiry/CorporationSearch/ByName'
+
+
+def fl_row(file_number='', outcome=filed.FOUND, record=FL_RECORD):
+    return registration_row(record, file_number, outcome=outcome, name='Publix Super Markets, Inc.', state='FL')
+
+
+class ThreeOutcomeTests(SimpleTestCase):
+
+    def test_an_official_match_says_so(self):
+        row = fl_row('112252')
+        self.assertEqual(row['result'], R.MATCHES)
+        self.assertEqual(REASON_LABELS[row['reason']], 'Matches the official registry record')
+        self.assertTrue(row['evidence'].startswith('Official registry record found.'))
+        self.assertIn('The state file number supplied matches the registry record.', row['evidence'])
+        self.assertEqual(row['lookup_url'], SUNBIZ_LOOKUP)
+
+    def test_a_wrong_file_number_is_not_a_match(self):
+        row = fl_row('112253')
+        self.assertEqual(row['result'], R.DOESNT_MATCH)
+        self.assertNotIn(row['reason'], REASON_LABELS)
+        self.assertEqual(row['lookup_url'], SUNBIZ_LOOKUP)
+
+    def test_a_completed_search_with_no_match_is_not_found_not_unregistered(self):
+        row = fl_row(outcome=filed.NO_RECORD, record=None)
+        self.assertEqual(row['result'], R.NOT_FOUND)
+        self.assertEqual(REASON_LABELS[row['reason']], 'Not found (search completed)')
+        self.assertTrue(row['evidence'].startswith('Search completed:'))
+        self.assertIn('not evidence that the business is unregistered', row['evidence'])
+        self.assertEqual(row['evidence_source'], 'Florida Division of Corporations (Sunbiz) (registry search)')
+        self.assertEqual(row['lookup_url'], SUNBIZ_LOOKUP)
+
+    def test_a_miss_in_a_partly_carried_register_is_weak_evidence(self):
+        row = registration_row(None, outcome=filed.NO_RECORD, name='Harbor Brand', state='DE')
+        self.assertEqual(row['result'], R.NOT_FOUND)
+        self.assertIn('only partly carried', row['evidence'])
+
+    def test_a_register_the_source_does_not_carry_could_not_be_checked(self):
+        """Washington answers with IRS data: a miss there is no search of the register at all."""
+        row = registration_row(None, outcome=filed.NO_RECORD, name='Harbor Brand', state='WA')
+        self.assertEqual(row['result'], R.COULDNT_CHECK)
+        self.assertEqual(REASON_LABELS[row['reason']], "Couldn't check (registry not covered)")
+        self.assertIn('does not carry the Washington register', row['evidence'])
+        self.assertTrue(row['lookup_url'])
+
+    def test_a_substituted_source_could_not_be_checked(self):
+        record = {'data': {'name': 'HARBOR BRAND', 'state': 'WA'},
+                  'meta': {'source': 'IRS Exempt Organizations Business Master File'}}
+        row = registration_row(record, name='Harbor Brand', state='WA')
+        self.assertEqual(row['result'], R.COULDNT_CHECK)
+        self.assertEqual(row['reason'], 'no_registry_coverage')
+
+    def test_an_outage_and_an_ambiguous_name_could_not_be_checked(self):
+        for outcome in (filed.UNAVAILABLE, filed.AMBIGUOUS):
+            with self.subTest(outcome=outcome):
+                row = fl_row(outcome=outcome, record=None)
+                self.assertEqual(row['result'], R.COULDNT_CHECK)
+                self.assertNotEqual(row['reason'], 'registry_no_match')
+
+    def test_the_three_outcomes_read_differently(self):
+        rows = [fl_row('112252'), fl_row(outcome=filed.NO_RECORD, record=None),
+                registration_row(None, outcome=filed.NO_RECORD, name='Harbor Brand', state='WA')]
+        report = R(findings=rows)
+        labels = [row['result_label'] for row in display_rows(report, evidence_subject=True)]
+        self.assertEqual(len(set(labels)), 3, labels)
+
+
+class PresentationTests(SimpleTestCase):
+
+    def test_the_report_names_the_source_and_links_its_address(self):
+        from billing.fulfillment import _entity_source
+        row = {'evidence_source': 'SEC 10-K',
+               'source_url': 'https://www.sec.gov/Archives/edgar/data/81061/000008106126000038/0000081061-26-000038-index.htm'}
+        text = _entity_source(row)
+        self.assertTrue(text.startswith('SEC 10-K \u2014 https://www.sec.gov/'))
+        self.assertIn('<a href="https://www.sec.gov/Archives/edgar/data/81061/', urlize(text))
+
+    def test_a_source_without_an_address_is_named(self):
+        from billing.fulfillment import _entity_source
+        self.assertEqual(_entity_source({'evidence_source': 'Business registration record'}), 'Business registration record')
+
+    def test_rows_saved_before_reasons_existed_keep_their_labels(self):
+        report = R(findings=[{'check': 'sec_filer', 'result': R.NOT_FOUND, 'claim': 'c', 'evidence': 'e'}])
+        self.assertEqual(display_rows(report)[0]['result_label'], 'Not found')
+
+    def test_the_official_lookup_is_rendered_as_a_link(self):
+        self.assertIn(f'<a href="{SUNBIZ_LOOKUP}"', urlize(f'Official lookup: {SUNBIZ_LOOKUP}'))

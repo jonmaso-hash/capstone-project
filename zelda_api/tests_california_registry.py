@@ -91,7 +91,7 @@ class MarzolaRegistrationTests(SimpleTestCase):
 
     def test_the_supplied_entity_number_matches(self):
         row = registration_row(MARZOLA_DETAIL, ENTITY_NUMBER)
-        self.assertEqual(row['result'], R.PUBLIC_RECORD)
+        self.assertEqual(row['result'], R.MATCHES)
         self.assertEqual(row['evidence_source'], BULK)
         self.assertIn('MARZOLA CONSTRUCTION CO.', row['evidence'])
         self.assertIn('Record last updated 2026-10-20', row['evidence'])
@@ -109,10 +109,10 @@ class MarzolaRegistrationTests(SimpleTestCase):
 
     def test_no_number_supplied_still_reports_the_record(self):
         row = registration_row(MARZOLA_DETAIL)
-        self.assertEqual(row['result'], R.PUBLIC_RECORD)
+        self.assertEqual(row['result'], R.MATCHES)
         self.assertNotIn('file number', row['evidence'])
 
     def test_another_entitys_record_is_not_attributed(self):
         row = registration_row(detail(name='MARZOLA CONSTRUCTION INC.'), ENTITY_NUMBER)
-        self.assertEqual(row['result'], R.COULDNT_CHECK)
+        self.assertEqual(row['result'], R.NOT_FOUND)
         self.assertIn('did not match the legal name and jurisdiction exactly', row['evidence'])

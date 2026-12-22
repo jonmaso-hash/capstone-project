@@ -157,6 +157,20 @@ def build_entity_verification_report(document):
     )
 
 
+# Row reasons that refine a result's label. A registry row is one of: an official
+# match, a completed search with no match, or a registry the app couldn't check.
+REGISTRY_MATCH = 'registry_match'
+REGISTRY_NO_MATCH = 'registry_no_match'
+NO_REGISTRY_COVERAGE = 'no_registry_coverage'
+REASON_LABELS = {
+    REGISTRY_MATCH: 'Matches the official registry record',
+    REGISTRY_NO_MATCH: 'Not found (search completed)',
+    NO_REGISTRY_COVERAGE: "Couldn't check (registry not covered)",
+    sec_identity.NO_FORM_D_FOUND: 'Search completed: no Form D found',
+    sec_identity.NO_SEC_FILING_FOUND: 'Search completed: no Form D or annual report found',
+}
+
+
 def _reason(reason):
     """Rows carry `reason` only when there is one, so stored rows keep their shape."""
     return {'reason': reason} if reason else {}
@@ -203,32 +217,51 @@ def add_document_registration_finding(add, registration):
         add('business_registration', claim, evidence_source, evidence, result, reason=reason,
             lookup_url=lookup_url)
 
-    def compare_file_number(detail, evidence, unverified):
+    def compare_file_number(detail, evidence, unverified, matched=R.PUBLIC_RECORD):
         """(evidence, result): a match or mismatch only from an explicit file-number field."""
         if not file_number:
-            return evidence, R.PUBLIC_RECORD
+            return evidence, matched
         recorded = filed.state_file_number(detail, state)
         if not recorded:
             return evidence + ' ' + unverified, R.PUBLIC_RECORD
         if filed.same_file_number(file_number, recorded):
-            return evidence + ' The state file number supplied matches the registry record.', R.PUBLIC_RECORD
+            return evidence + ' The state file number supplied matches the registry record.', matched
         return ('The registry record for this name lists a different state file number from the '
                 'number supplied, so Zelda did not attribute that record to the selected business.',
                 R.DOESNT_MATCH)
+
+    covered = filed_authority.classification_for(state) == 'state_registry'
+    authority = filed_authority.authority_for(state) or f'{state_name} business register'
+
+    def not_covered(evidence):
+        # The app could not check: no source it accepts carries this register.
+        finding('Business registration record', evidence + ' Use the official lookup to check the registration.',
+                R.COULDNT_CHECK, reason=NO_REGISTRY_COVERAGE)
+
+    def no_match(what):
+        # A completed search of a register the app does carry, that matched nothing.
+        if not covered:
+            return not_covered(f"Zelda's registry source does not carry the {state_name} register of companies, "
+                               'so this registration could not be checked.')
+        evidence = (f'Search completed: {what} This is not evidence that the business is unregistered: a name '
+                    'spelled differently from the register, or a record the source has not yet received, is the '
+                    'ordinary reason for a miss.')
+        if filed_authority.coverage_for(state) == 'partial':
+            evidence += ' This register is only partly carried by the source used, so a miss here is weak evidence.'
+        finding(f'{authority} (registry search)', evidence, R.NOT_FOUND, reason=REGISTRY_NO_MATCH)
 
     outcome, detail = filed.company_record(name, state=state)
     source = (detail.get('meta') or {}).get('source') if detail else None
     if outcome == filed.FOUND:
         support = filed_authority.field_source(state, source)
         if not filed.names_the_subject(detail, name, state):
-            finding(source or 'Business registration record',
-                    'The returned record did not match the legal name and jurisdiction exactly, '
-                    'so it was not attributed to this business.', R.COULDNT_CHECK)
+            no_match(f'no record with this exact legal name in {state_name} was found; the closest record returned '
+                     'did not match the legal name and jurisdiction exactly, so it was not attributed to this business.')
         elif source and filed_authority.is_authority_for(state, source):
             evidence, result = compare_file_number(
-                detail, filed.describe_record(detail),
-                'The state file number could not be verified from this source.')
-            finding(source, evidence, result)
+                detail, 'Official registry record found. ' + filed.describe_record(detail),
+                'The state file number could not be verified from this source.', matched=R.MATCHES)
+            finding(source, evidence, result, reason=REGISTRY_MATCH if result == R.MATCHES else '')
         elif support:
             evidence = filed.describe_republished_fields(detail, support)
             taxpayer = filed.state_entity_id(detail)
@@ -240,16 +273,17 @@ def add_document_registration_finding(add, registration):
             finding('%s (%s)' % (support.get('agency') or source, support.get('describes') or 'registration information'),
                     evidence, result)
         else:
-            finding(source or 'Business registration record',
-                    'A record was returned from %s, which Zelda does not accept as evidence of %s '
-                    'state registration, so none of its details were used.'
-                    % (source or 'an unnamed source', state_name), R.COULDNT_CHECK)
+            not_covered('A record was returned from %s, which Zelda does not accept as evidence of %s '
+                        'state registration, so none of its details were used.'
+                        % (source or 'an unnamed source', state_name))
         return
+    if outcome == filed.NO_RECORD:
+        return no_match(f'no record with this exact legal name was found in the {state_name} registry data searched.')
+    if outcome == filed.UNRESOLVED:
+        return no_match(f'records were returned for this name, but none in {state_name} matched the legal name exactly.')
 
     messages = {
         filed.AMBIGUOUS: 'Multiple records matched the legal name. Zelda could not attribute one to this business.',
-        filed.UNRESOLVED: 'The registry results did not include an exact legal-name match.',
-        filed.NO_RECORD: 'No matching record was found in the available registry data.',
         filed.UNAVAILABLE: 'The state registration source could not be reached.',
         filed.UNCONFIGURED: 'The state registration source was unavailable for this report.',
     }
@@ -879,7 +913,8 @@ def display_rows(report, *, evidence_subject=False):
     from .entity_verification_models import EntityVerificationReport as R
     rows = []
     for row in (report.findings or []):
-        label = R.SOURCE_UNAVAILABLE_LABEL if is_source_outage(row) else R.RESULT_LABELS.get(row.get('result'), '')
+        label = (R.SOURCE_UNAVAILABLE_LABEL if is_source_outage(row)
+                 else REASON_LABELS.get(row.get('reason')) or R.RESULT_LABELS.get(row.get('result'), ''))
         row = dict(row, result_label=label, check_label=check_label(row.get('check')))
         if evidence_subject:
             row['claim'] = evidence_wording(row.get('claim', ''))
