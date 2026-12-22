@@ -734,7 +734,11 @@ class RevenueRowTests(_RowsMixin, TestCase):
     def test_a_search_that_found_no_form_d_is_labelled_as_a_search_result(self):
         from zelda_api.entity_verification import REASON_LABELS
         sec = _Filings([('0000320193-26-000001', _days_ago(60), '10-K')], facts=ANNUAL_REPORT_FACTS)
-        row = self._one(self._rows(sec), 'sec_capital_raised')
+        rows = self._rows(sec)
+        people = self._one(rows, 'sec_person')
+        self.assertEqual(people['evidence_source'], 'SEC EDGAR filing search')
+        self.assertEqual(REASON_LABELS[people['reason']], 'Search completed: no Form D found')
+        row = self._one(rows, 'sec_capital_raised')
         self.assertEqual(row['evidence_source'], 'SEC EDGAR filing search')
         self.assertTrue(row['evidence'].startswith('EDGAR search completed: no Form D was found'))
         self.assertEqual(row['result'], 'not_applicable')

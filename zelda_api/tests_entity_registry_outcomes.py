@@ -88,7 +88,8 @@ class ThreeOutcomeTests(SimpleTestCase):
                 registration_row(None, outcome=filed.NO_RECORD, name='Harbor Brand', state='WA')]
         report = R(findings=rows)
         labels = [row['result_label'] for row in display_rows(report, evidence_subject=True)]
-        self.assertEqual(len(set(labels)), 3, labels)
+        self.assertEqual(labels, ['Matches the official registry record', 'Not found (search completed)',
+                                  "Couldn't check (registry not covered)"])
 
 
 class PresentationTests(SimpleTestCase):
