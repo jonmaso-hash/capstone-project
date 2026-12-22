@@ -121,3 +121,20 @@ class PresentationTests(SimpleTestCase):
 
     def test_the_official_lookup_is_rendered_as_a_link(self):
         self.assertIn(f'<a href="{SUNBIZ_LOOKUP}"', urlize(f'Official lookup: {SUNBIZ_LOOKUP}'))
+
+
+class RegistrationColumnRolloutTests(SimpleTestCase):
+    """Code from before entity_registration (mid-rollout, or after a service rollback) inserts orders without it."""
+
+    def test_the_column_has_a_database_default(self):
+        from billing.models import ZeldaOrder
+        from django.db.models import NOT_PROVIDED
+        field = ZeldaOrder._meta.get_field('entity_registration')
+        self.assertIsNot(field.db_default, NOT_PROVIDED)
+        self.assertEqual(field.db_default, {})
+
+    def test_the_migration_sets_the_same_database_default(self):
+        from importlib import import_module
+        migration = import_module('billing.migrations.0010_zeldaorder_entity_registration').Migration
+        (op,) = migration.operations
+        self.assertEqual(op.field.db_default, {})
