@@ -52,6 +52,9 @@ COMPANY_RECORD_URL = 'https://data.sec.gov/submissions/CIK{cik}.json'
 COMPANY_FACTS_URL = 'https://data.sec.gov/api/xbrl/companyfacts/CIK{cik}.json'
 FILING_FOLDER_URL = 'https://www.sec.gov/Archives/edgar/data/{cik_number}/{accession_digits}/'
 COMPANY_PAGE_URL = 'https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK={cik}'
+# Row reasons for a completed EDGAR search that found no filing of the kind a check needs.
+NO_FORM_D_FOUND = 'no_form_d_found'
+NO_SEC_FILING_FOUND = 'no_sec_filing_found'
 USER_AGENT = 'Interlink Foundry Entity Integrity (contact: admin@interlinkfoundry.com)'
 TIMEOUT_SECONDS = 10
 MIN_INTERVAL_SECONDS = 0.12
@@ -407,9 +410,11 @@ def sec_findings(add, *, company_name, company_claim, person_name, person_claim,
     # The founder or owner, against the people the Form D names.
     person = _normalize(person_name)
     if not form_d:
-        add('sec_person', person_claim, 'SEC Form D',
-            "No Form D was found in this company's recent SEC filings, so there is no list of its people to compare.",
-            R.NOT_APPLICABLE, company_url)
+        # A completed search that found no Form D: the row cites the search, not a Form D.
+        add('sec_person', person_claim, 'SEC EDGAR filing search',
+            "EDGAR search completed: no Form D was found in this company's recent SEC filings, so there is no "
+            "list of its people to compare.",
+            R.NOT_APPLICABLE, company_url, reason=NO_FORM_D_FOUND)
     elif len(person.split()) < 2:
         add('sec_person', person_claim, 'SEC Form D',
             'A full name is needed to compare with the people on the Form D.', R.NOT_APPLICABLE, filing_url)
@@ -446,9 +451,10 @@ def sec_findings(add, *, company_name, company_claim, person_name, person_claim,
 
     # Financing history: every recent Form D, grouped into financing events.
     if not form_d:
-        add('sec_capital_raised', capital_claim, 'SEC Form D',
-            "No Form D was found in this company's recent SEC filings, so there is no offering to compare.",
-            R.NOT_APPLICABLE, company_url)
+        add('sec_capital_raised', capital_claim, 'SEC EDGAR filing search',
+            "EDGAR search completed: no Form D was found in this company's recent SEC filings, so there is no "
+            "offering to compare.",
+            R.NOT_APPLICABLE, company_url, reason=NO_FORM_D_FOUND)
     else:
         by_accession = {filing['accession']: filing for filing in filings}
         parsed = {latest['accession']: (latest['accession'], latest['filing_date'], form_d)}
@@ -488,8 +494,11 @@ def sec_findings(add, *, company_name, company_claim, person_name, person_claim,
                 reason=R.SOURCE_UNAVAILABLE)
             return
     if annual_revenue:
+        # Cite the specific 10-K that reported the figure; the company page only when its accession is unknown.
+        accession = annual_revenue[2] if len(annual_revenue) > 2 else ''
         sec_financing.add_annual_report_revenue_row(
-            add, annual_revenue, revenue_claim=revenue_claim, source_url=company_url)
+            add, annual_revenue, revenue_claim=revenue_claim,
+            source_url=filing_index_url(filer.cik, accession) if accession else company_url)
     elif form_d:
         sec_financing.add_form_d_revenue_row(
             add, form_d=form_d, filing_date=latest['filing_date'], revenue_claim=revenue_claim,
@@ -499,6 +508,6 @@ def sec_findings(add, *, company_name, company_claim, person_name, person_claim,
         add('sec_revenue', revenue_claim, 'SEC 10-K',
             "The company's SEC annual report data has no revenue figure.", R.NOT_APPLICABLE, company_url)
     else:
-        add('sec_revenue', revenue_claim, 'SEC EDGAR',
-            "No Form D or annual report was found in this company's recent SEC filings, so there is no revenue "
-            "figure to compare.", R.NOT_APPLICABLE, company_url)
+        add('sec_revenue', revenue_claim, 'SEC EDGAR filing search',
+            "EDGAR search completed: no Form D or annual report was found in this company's recent SEC filings, "
+            "so there is no revenue figure to compare.", R.NOT_APPLICABLE, company_url, reason=NO_SEC_FILING_FOUND)

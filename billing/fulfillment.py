@@ -10,6 +10,12 @@ from .models import ZeldaOrder
 logger = logging.getLogger(__name__)
 
 
+def _entity_source(row):
+    """The source's name and, when it has one, its address (rendered as a link by |urlize)."""
+    name, url = row.get('evidence_source', ''), row.get('source_url', '')
+    return f'{name} \u2014 {url}' if name and url else (url or name)
+
+
 def archive_ready_order(order):
     """Save report references when space allows; a paid report always stays in Library."""
     from matchmaking.data_room_quota import try_save_report
@@ -200,7 +206,7 @@ def report_sections(order, key, principal):
         # Purchased reports describe the selected evidence's company, so rows
         # saved before the wording fix are reworded on display as well.
         sections = [{'title': row['check_label'], 'text':
-                     f"{row.get('claim', '')}\n{row.get('evidence', '')}\nResult: {row['result_label']}\nSource: {row.get('source_url') or row.get('evidence_source', '')}"
+                     f"{row.get('claim', '')}\n{row.get('evidence', '')}\nResult: {row['result_label']}\nSource: {_entity_source(row)}"
                      + (f"\nOfficial lookup: {row['lookup_url']}" if row.get('lookup_url') else '')}
                     for row in display_rows(order.entity_report, evidence_subject=True)]
         unreachable = unreachable_sources(order.entity_report.findings or [])

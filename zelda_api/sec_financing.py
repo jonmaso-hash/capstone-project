@@ -273,14 +273,18 @@ def annual_report_revenue(facts):
     revenue = integration.extract_revenue(facts)
     if not revenue:
         return None
-    return revenue[0], integration.extract_time_period(facts) or '10-K'
+    # The accession of the 10-K that carried the figure, so the row can cite that filing.
+    fact = integration._latest_annual_fact(facts, integration.REVENUE_TAGS) or {}
+    return revenue[0], integration.extract_time_period(facts) or '10-K', fact.get('accn') or ''
 
 
 def add_annual_report_revenue_row(add, annual_revenue, *, revenue_claim, source_url):
     """A 10-K filer's latest annual revenue, as Public record."""
     from .entity_verification_models import EntityVerificationReport as R
 
-    value, period = annual_revenue
+    value, period = annual_revenue[:2]
+    accession = annual_revenue[2] if len(annual_revenue) > 2 else ''
+    filed_as = f', accession {accession}' if accession else ''
     add('sec_revenue', revenue_claim, 'SEC 10-K',
-        f"Revenue of {money(value)} in its {period}, from SEC annual report data. It is shown for reference "
+        f"Revenue of {money(value)} in its {period}{filed_as}, from SEC annual report data. It is shown for reference "
         "and not compared with the profile.", R.PUBLIC_RECORD, source_url)
