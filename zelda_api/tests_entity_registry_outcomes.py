@@ -109,5 +109,14 @@ class PresentationTests(SimpleTestCase):
         report = R(findings=[{'check': 'sec_filer', 'result': R.NOT_FOUND, 'claim': 'c', 'evidence': 'e'}])
         self.assertEqual(display_rows(report)[0]['result_label'], 'Not found')
 
+    def test_a_no_form_d_row_saved_before_labels_reads_as_a_search_result(self):
+        legacy = {'check': 'sec_capital_raised', 'result': R.NOT_APPLICABLE, 'claim': 'c', 'evidence_source': 'SEC Form D',
+                  'evidence': "No Form D was found in this company's recent SEC filings, so there is no offering to compare."}
+        row = display_rows(R(findings=[legacy]), evidence_subject=True)[0]
+        self.assertEqual(row['evidence_source'], 'SEC EDGAR filing search')
+        self.assertEqual(row['result_label'], 'Search completed: no Form D found')
+        other = dict(legacy, check='sec_filer', evidence='No SEC filer with this name was found on EDGAR.')
+        self.assertEqual(display_rows(R(findings=[other]))[0]['evidence_source'], 'SEC Form D')
+
     def test_the_official_lookup_is_rendered_as_a_link(self):
         self.assertIn(f'<a href="{SUNBIZ_LOOKUP}"', urlize(f'Official lookup: {SUNBIZ_LOOKUP}'))

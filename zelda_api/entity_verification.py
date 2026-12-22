@@ -171,6 +171,9 @@ REASON_LABELS = {
 }
 
 
+_LEGACY_NO_FORM_D = "No Form D was found in this company's recent SEC filings"
+
+
 def _reason(reason):
     """Rows carry `reason` only when there is one, so stored rows keep their shape."""
     return {'reason': reason} if reason else {}
@@ -916,6 +919,11 @@ def display_rows(report, *, evidence_subject=False):
         label = (R.SOURCE_UNAVAILABLE_LABEL if is_source_outage(row)
                  else REASON_LABELS.get(row.get('reason')) or R.RESULT_LABELS.get(row.get('result'), ''))
         row = dict(row, result_label=label, check_label=check_label(row.get('check')))
+        if not row.get('reason') and row.get('check') in ('sec_person', 'sec_capital_raised') \
+                and row.get('evidence', '').startswith(_LEGACY_NO_FORM_D):
+            # Saved before empty searches were labelled: show it as the search result it was.
+            row.update(evidence_source='SEC EDGAR filing search',
+                       result_label=REASON_LABELS[sec_identity.NO_FORM_D_FOUND])
         if evidence_subject:
             row['claim'] = evidence_wording(row.get('claim', ''))
             row['evidence'] = evidence_wording(row.get('evidence', ''))
