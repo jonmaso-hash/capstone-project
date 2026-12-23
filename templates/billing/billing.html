@@ -114,7 +114,7 @@
 
                     <div class="bg-body-tertiary border rounded-3 p-3 mb-4">
                         <h3 class="h6 fw-bold mb-2">Zelda Intelligence: what's included?</h3>
-                        <p class="small text-secondary mb-2">Zelda Lite previews are free. Founder Premium includes the full own-company IC Memo view from existing evidence, subject to sharing and access controls. {% if 'intelligence_memo'|zelda_coming_soon %}At launch, the Entity Integrity Report is the one Zelda report on sale; these full reports arrive with Zelda 2.0:{% else %}A new paid Zelda IC Memo is a separate purchase. Other full reports are optional, separate purchases:{% endif %}</p>
+                        <p class="small text-secondary mb-2">Zelda Lite previews are free. Founder Premium includes the full own-company IC Memo view from existing evidence, subject to sharing and access controls. {% if 'intelligence_memo'|zelda_coming_soon %}{% zelda_launch_reports as launch %}{{ launch.summary }} These full reports arrive with Zelda 2.0:{% else %}A new paid Zelda IC Memo is a separate purchase. Other full reports are optional, separate purchases:{% endif %}</p>
                         <ul class="small text-secondary mb-0">
                             <li>Full Intelligence Memo — {% if 'intelligence_memo'|zelda_coming_soon %}coming soon with Zelda 2.0{% else %}purchased separately{% endif %}</li>
                             <li>Truth Delta verification — {% if 'truth_delta'|zelda_coming_soon %}coming soon with Zelda 2.0{% else %}purchased separately{% endif %}</li>
@@ -162,7 +162,7 @@
                                 <tr><td>Criteria-based compatibility alerts</td><td>—</td><td>Priority alerts for highly compatible investor criteria</td></tr>
                                 <tr><td>Zelda Lite</td><td>Preview</td><td>Preview</td></tr>
                                 <tr><td>Existing own-company IC Memo view</td><td>Lite view</td><td class="fw-semibold text-success">Full view included; new paid reports separate</td></tr>
-                                {% if 'intelligence_memo'|zelda_coming_soon %}<tr><td>Full Zelda reports</td><td>Entity Integrity Report (one-time); others coming soon</td><td>Entity Integrity Report (one-time); others coming soon</td></tr>{% else %}<tr><td>Full Zelda reports</td><td>Purchased separately</td><td>Purchased separately unless explicitly included</td></tr>{% endif %}
+                                {% if 'intelligence_memo'|zelda_coming_soon %}{% zelda_launch_reports as launch %}<tr><td>Full Zelda reports</td><td>{{ launch.row }}</td><td>{{ launch.row }}</td></tr>{% else %}<tr><td>Full Zelda reports</td><td>Purchased separately</td><td>Purchased separately unless explicitly included</td></tr>{% endif %}
                             </tbody>
                         </table>
                     </div>
@@ -292,7 +292,7 @@
             <div class="card border-0 shadow-sm rounded-4 mb-4">
                 <div class="card-body p-4">
                     <h5 class="fw-bold mb-1">Seller Premium — ${{ seller_price }}/mo</h5>
-                    <p class="text-muted small mb-3">Gain Premium marketplace visibility, buyer-interest tools, and compatibility alerts. {% if 'intelligence_memo'|zelda_coming_soon %}The Entity Integrity Report is available as a one-time purchase; other Zelda reports arrive with Zelda 2.0.{% else %}Individual Zelda reports are separate purchases.{% endif %}</p>
+                    <p class="text-muted small mb-3">Gain Premium marketplace visibility, buyer-interest tools, and compatibility alerts. {% if 'intelligence_memo'|zelda_coming_soon %}{% zelda_launch_reports as launch %}{{ launch.summary }} Other Zelda reports arrive with Zelda 2.0.{% else %}Individual Zelda reports are separate purchases.{% endif %}</p>
 
                     <h6 class="text-uppercase small fw-bold mb-2 mt-4" style="color:#997404;">Get discovered faster</h6>
                     <ul class="text-secondary small mb-0">
@@ -303,7 +303,7 @@
 
                     <h6 class="text-uppercase small fw-bold mb-2 mt-4" style="color:#997404;">Intelligence and reports</h6>
                     <ul class="text-secondary small mb-0">
-                        <li>{% if 'intelligence_memo'|zelda_coming_soon %}Zelda Lite previews are free. The Entity Integrity Report is available as a one-time purchase; other full reports arrive with Zelda 2.0.{% else %}Zelda Lite previews are available without buying a full report. Full reports require a separate purchase unless explicitly included in your plan or covered by a valid promotion.{% endif %}</li>
+                        <li>{% if 'intelligence_memo'|zelda_coming_soon %}{% zelda_launch_reports as launch %}Zelda Lite previews are free. {{ launch.summary }} Other full reports arrive with Zelda 2.0.{% else %}Zelda Lite previews are available without buying a full report. Full reports require a separate purchase unless explicitly included in your plan or covered by a valid promotion.{% endif %}</li>
                         <li>Truth Delta verification — {% if 'truth_delta'|zelda_coming_soon %}coming soon with Zelda 2.0{% else %}purchased separately{% endif %}</li>
                         <li>Business valuation report from Zelda — {% if 'valuation'|zelda_coming_soon %}coming soon with Zelda 2.0{% else %}${{ zelda_valuation_price }}, one-time purchase{% endif %} (not included in your subscription)</li>
                         <li>Unlocking the full version of a free valuation preview — {% if 'valuation'|zelda_coming_soon %}coming soon with Zelda 2.0{% else %}a separate purchase; the price is shown at Stripe Checkout before you pay{% endif %}</li>
@@ -346,7 +346,7 @@
                                 </tr>
                             </thead>
                             <tbody class="small">
-                                <tr><td>Zelda Lite</td><td>Preview</td><td>Preview</td></tr>{% if 'intelligence_memo'|zelda_coming_soon %}<tr><td>Full Zelda reports</td><td>Entity Integrity Report (one-time); others coming soon</td><td>Entity Integrity Report (one-time); others coming soon</td></tr>{% else %}<tr><td>Full Zelda reports</td><td>Purchased separately</td><td>Purchased separately unless explicitly included</td></tr>{% endif %}
+                                <tr><td>Zelda Lite</td><td>Preview</td><td>Preview</td></tr>{% if 'intelligence_memo'|zelda_coming_soon %}{% zelda_launch_reports as launch %}<tr><td>Full Zelda reports</td><td>{{ launch.row }}</td><td>{{ launch.row }}</td></tr>{% else %}<tr><td>Full Zelda reports</td><td>Purchased separately</td><td>Purchased separately unless explicitly included</td></tr>{% endif %}
                                 <tr><td>Marketplace listing</td><td>Standard</td><td class="fw-semibold" style="color:#997404;">Featured</td></tr>
                                 <tr><td>Monthly Highlight boost</td><td>—</td><td class="fw-semibold" style="color:#997404;">24 hrs, every 30 days</td></tr>
                                 <tr><td>Buyer interest analytics</td><td>Basic</td><td class="fw-semibold" style="color:#997404;">Detailed</td></tr>

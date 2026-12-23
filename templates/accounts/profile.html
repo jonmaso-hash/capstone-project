@@ -273,7 +273,7 @@
                                             {% endif %}
                                         </span>
                                         {% if product.coming_soon %}
-                                        <span class="badge bg-secondary-subtle text-secondary border rounded-pill">Coming soon</span>
+                                        <span class="badge bg-secondary-subtle text-secondary border rounded-pill">{{ product.availability }}</span>
                                         {% endif %}
                                         {% if product.purchased %}
                                         <span class="badge bg-success-subtle text-success border border-success rounded-pill">
@@ -304,7 +304,7 @@
                                             class="btn btn-sm {% if product.latest_ready_url or product.coming_soon %}btn-outline-secondary{% else %}btn-dark{% endif %}"
                                             data-bs-toggle="offcanvas" data-bs-target="#aiAgentSidebar" aria-controls="aiAgentSidebar"
                                             data-zelda-product="{{ product.key }}"
-                                            {% if product.coming_soon %}aria-label="{{ product.name }}, coming soon. Opens details and release notification."{% endif %}>
+                                            {% if product.paused %}aria-label="{{ product.name }}, new purchases paused. Opens details and a notification sign-up."{% elif product.coming_soon %}aria-label="{{ product.name }}, coming soon. Opens details and release notification."{% endif %}>
                                         {{ product.cta_label }}
                                     </button>
                                 </span>
