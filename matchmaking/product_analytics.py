@@ -22,13 +22,16 @@ def track(event, user_id, key, *, occurred_at=None, **properties):
     Keys name real business occurrences, not requests. Original timestamps and
     insert IDs survive worker retries so Mixpanel can deduplicate delivery.
     """
-    if not settings.MIXPANEL_TOKEN or not user_id:
-        return
     from ops.impersonation import is_impersonating
     if is_impersonating():
         return
     if event not in EVENT_PROPERTIES or set(properties) - EVENT_PROPERTIES[event]:
         raise ValueError('Unsupported analytics event or properties')
+    if user_id:
+        from growth.cohort_tracking import record
+        transaction.on_commit(lambda: record(user_id, event, key, occurred_at=occurred_at, **properties))
+    if not settings.MIXPANEL_TOKEN or not user_id:
+        return
     namespace = settings.MIXPANEL_ID_NAMESPACE
     payload = {'event': event, 'properties': {
         **properties,

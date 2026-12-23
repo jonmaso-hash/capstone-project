@@ -245,6 +245,7 @@ TEMPLATES = [
                 'matchmaking.context_processors.investor_status',
                 'notifications.context_processors.notifications',
                 'ops.context_processors.active_announcements',
+                'growth.context_processors.launch_tracking',
             ],
         },
     },
