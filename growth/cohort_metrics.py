@@ -29,7 +29,7 @@ GROUPS = [
         ('Role breakdown', 'Count and percentage by current profile role; multi-role and no-role users have explicit categories.'),
         ('Onboarding completion', 'Current profile matching-vector presence, consistent with existing platform funnel; not proof of every onboarding field.'),
         ('Time to complete onboarding', 'Mean signup-to-first observed matching-vector completion in minutes, from new server completion events. Existing unobserved completions are not backdated.'),
-        ('Pitch / deal upload rate', 'Founder/Seller users with a deck, pitch video or data-room document / users with a Founder/Seller profile.'),
+        ('Pitch / deal upload rate', 'Founder/Seller users with a deck or CIM, a profile or Explore pitch video (not removed by staff) or a data-room document / users with a Founder/Seller profile.'),
         ('Time to first Aha action', 'Needs ordered first Zelda run, actual match impression/view and Deal Room opened events for every role.'),
         ('Empty profile count', 'No role profile, or all role profiles lack both a company name and thesis/description.'),
         ('Entity verification completion', 'Founder users with a completed Entity check attached to their own business / Founder users. Completion does not mean a registry record matched or a trust badge was earned.'),
@@ -158,12 +158,17 @@ def build_dashboard(cohort, now=None):
         for role, profile, _ in rows:
             if role in ('Founder', 'Seller'):
                 supply_users.add(uid)
-                if getattr(profile, 'pitch_deck', None) or getattr(profile, 'pitch_video', None):
+                # Founders upload a deck; sellers upload a CIM. Both can have a profile pitch video.
+                if profile.pitch_video or (profile.pitch_deck if role == 'Founder' else profile.cim_document):
                     upload_users.add(uid)
-    from matchmaking.models import DataRoomDocument
+    from matchmaking.models import DataRoomDocument, ProfileVideo
     # Data room uploads belong to founders in the current schema.
     upload_users.update(DataRoomDocument.objects.filter(founder__user_id__in=supply_users)
         .values_list('founder__user_id', flat=True))
+    # Explore elevator pitches are pitch-video uploads too, unless staff removed them.
+    explore = ProfileVideo.objects.exclude(status=ProfileVideo.STATUS_REMOVED)
+    upload_users.update(explore.filter(founder__user_id__in=supply_users).values_list('founder__user_id', flat=True))
+    upload_users.update(explore.filter(seller__user_id__in=supply_users).values_list('seller__user_id', flat=True))
     interactions = set(InvestorInterestEvent.objects.filter(investor_id__in=ids,
         event_type__in=['message_sent', 'intro_request']).values_list('investor_id', flat=True))
     interactions.update(AcquisitionInterestEvent.objects.filter(buyer_id__in=ids,
