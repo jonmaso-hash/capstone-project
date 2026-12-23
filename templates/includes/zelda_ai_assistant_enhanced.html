@@ -725,9 +725,9 @@
             </button>
             {% load zelda_products %}{% zelda_role_products as zelda_catalog %}
             {% for product in zelda_catalog %}
-                <button class="zelda-tab{% if product.coming_soon %} zelda-tab-coming-soon{% endif %}" data-tab="product-{{ product.key }}"{% if product.coming_soon %} aria-label="About {{ product.name }}, coming soon. Opens details and a release notification." title="Coming soon with Zelda 2.0"{% endif %}>
+                <button class="zelda-tab{% if product.coming_soon %} zelda-tab-coming-soon{% endif %}" data-tab="product-{{ product.key }}"{% if product.paused %} aria-label="About {{ product.name }}, new purchases paused. Opens details and a notification sign-up." title="New purchases paused"{% elif product.coming_soon %} aria-label="About {{ product.name }}, coming soon. Opens details and a release notification." title="Coming soon with Zelda 2.0"{% endif %}>
                     {# The label leads the tab so it is visible whenever any part of the tab is: long names put a trailing badge off-screen. #}
-                    {% if product.coming_soon %}<span class="zelda-tab-soon" aria-hidden="true"><i class="bi bi-hourglass-split me-1"></i>Coming Soon</span>{% endif %}
+                    {% if product.paused %}<span class="zelda-tab-soon" aria-hidden="true"><i class="bi bi-pause-circle me-1"></i>Paused</span>{% elif product.coming_soon %}<span class="zelda-tab-soon" aria-hidden="true"><i class="bi bi-hourglass-split me-1"></i>Coming Soon</span>{% endif %}
                     {% if product.key == 'intelligence_memo' %}<i class="bi bi-stars me-2"></i>
                     {% elif product.key == 'truth_delta' or product.key == 'truth_delta_diligence' %}<i class="bi bi-shield-check me-2"></i>
                     {% elif product.key == 'truth_delta_credit_pack' %}<i class="bi bi-ticket-perforated me-2"></i>

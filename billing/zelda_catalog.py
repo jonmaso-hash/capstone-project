@@ -77,7 +77,8 @@ ALL_STRIPE_PRODUCTS = {**PRODUCTS, **DILIGENCE_PRODUCTS}
 # start for them. Paid orders, fulfillment, retries, purchased reports and
 # already-purchased Truth Delta credits are unaffected. Entity Integrity stays
 # on sale wherever it was offered unless ZELDA_ENTITY_PURCHASES_ENABLED is off,
-# which moves it onto this same Coming Soon path. Standalone IC Memo opens only when its
+# which pauses it on this same Coming Soon path (worded as paused, not as a
+# Zelda 2.0 release). Standalone IC Memo opens only when its
 # release switch is on AND the workers report fresh, passing renderer
 # readiness for this release (zelda_api.ic_memo_readiness).
 COMING_SOON_PRODUCTS = frozenset({
@@ -87,11 +88,21 @@ COMING_SOON_PRODUCTS = frozenset({
 })
 COMING_SOON_MESSAGE = ('{name} is coming soon with Zelda 2.0. Nothing was charged. '
                        'You can ask to be notified when it is released.')
+# A paused product was on sale and is held back for now. It takes the Coming Soon path (no new checkout, paid orders
+# and saved reports unaffected) but is never described as an unreleased Zelda 2.0 product.
+PAUSED_MESSAGE = ('New {name} purchases are paused. Nothing was charged. Reports you already bought stay in your '
+                  'Library, and you can ask to be notified when purchases reopen.')
+
+
+def is_paused(product_key):
+    """Entity Integrity with its purchase switch (ZELDA_ENTITY_PURCHASES_ENABLED) off."""
+    return product_key == 'entity' and not settings.ZELDA_ENTITY_PURCHASES_ENABLED
 
 
 def is_coming_soon(product_key):
+    """No new checkout can start. True for paused products too."""
     if product_key == 'entity':
-        return not settings.ZELDA_ENTITY_PURCHASES_ENABLED
+        return is_paused(product_key)
     if product_key == 'ic_memo' and settings.ZELDA_IC_MEMO_ENABLED:
         from zelda_api.ic_memo_readiness import ic_memo_checkout_open
         if ic_memo_checkout_open():
@@ -100,7 +111,28 @@ def is_coming_soon(product_key):
 
 
 def coming_soon_message(product_key):
-    return COMING_SOON_MESSAGE.format(name=ALL_STRIPE_PRODUCTS[product_key][0])
+    message = PAUSED_MESSAGE if is_paused(product_key) else COMING_SOON_MESSAGE
+    return message.format(name=ALL_STRIPE_PRODUCTS[product_key][0])
+
+
+def availability_label(product_key):
+    return 'Paused' if is_paused(product_key) else 'Coming soon'
+
+
+def join_names(names):
+    names = list(names)
+    return ' and '.join(names) if len(names) < 3 else ', '.join(names[:-1]) + ' and ' + names[-1]
+
+
+def launch_reports():
+    """What founders and sellers can buy now, from the same gate checkout uses: launch copy never claims more."""
+    on_sale = join_names(value[0] for key, value in REPORTS.items() if not is_coming_soon(key))
+    paused = [value[0] for key, value in REPORTS.items() if is_paused(key)]
+    summary = f'On sale now as one-time purchases: {on_sale}.' if on_sale else 'No Zelda reports are on sale right now.'
+    summary = ' '.join([summary] + [f'New {name} purchases are paused.' for name in paused])
+    others = 'others paused or coming soon' if paused else 'others coming soon'
+    row = f'{on_sale} (one-time); {others}' if on_sale else ('Paused or coming soon' if paused else 'Coming soon')
+    return {'on_sale': on_sale, 'paused': paused, 'summary': summary, 'row': row}
 
 
 def _without_prices(description):
@@ -112,7 +144,8 @@ def _without_prices(description):
 def _entry(key, value):
     coming_soon = is_coming_soon(key)
     return dict(key=key, name=value[0], amount=value[1], price=f'{value[1] / 100:.2f}',
-                description=_without_prices(value[2]) if coming_soon else value[2], coming_soon=coming_soon)
+                description=_without_prices(value[2]) if coming_soon else value[2], coming_soon=coming_soon,
+                paused=is_paused(key), availability=availability_label(key) if coming_soon else '')
 
 
 def available_first(products):
@@ -233,5 +266,5 @@ def catalog_with_purchase_state(user):
             product['cta_label'] = 'Buy package' if product['purchase_kind'] == 'package' else 'Create report'
         if product['coming_soon']:
             # Earlier purchases still show (Purchased + date); a new run cannot start.
-            product['cta_label'] = 'Coming soon · get notified'
+            product['cta_label'] = 'Paused · get notified' if product['paused'] else 'Coming soon · get notified'
     return products

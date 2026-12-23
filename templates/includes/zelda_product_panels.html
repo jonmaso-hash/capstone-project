@@ -12,7 +12,9 @@
 <div id="tab-product-{{ product.key }}" class="tab-content zelda-product-panel{% if product.coming_soon %} zelda-product-coming-soon{% endif %}" data-product="{{ product.key }}"{% if product.coming_soon %} data-coming-soon="true"{% endif %}
      style="display: none; flex-direction: column; gap: 1rem;">
     <div class="zelda-card p-4">
-        {% if product.coming_soon %}
+        {% if product.paused %}
+        <span class="badge bg-secondary-subtle text-secondary border mb-3"><i class="bi bi-pause-circle me-1" aria-hidden="true"></i>Paused</span>
+        {% elif product.coming_soon %}
         <span class="badge bg-secondary-subtle text-secondary border mb-3"><i class="bi bi-hourglass-split me-1" aria-hidden="true"></i>Coming soon · Zelda 2.0</span>
         {% elif product.key == 'truth_delta_credit_pack' %}
         <span class="badge bg-warning-subtle text-dark border mb-3">Reusable credits</span>
@@ -23,18 +25,25 @@
         <p class="small text-muted">{{ product.description }}</p>
         {% if product.coming_soon %}
         <div class="zelda-coming-soon-info border rounded p-3 mt-3 bg-light">
+            {% if product.paused %}
+            <h3 class="h6 fw-bold mb-1">New purchases are paused</h3>
+            <p class="small text-muted mb-2">
+                You can't start a new {{ product.name }} right now. Reports you already bought stay in your Library, and orders you already paid for still finish.
+            </p>
+            {% else %}
             <h3 class="h6 fw-bold mb-1">Not available to buy yet</h3>
             <p class="small text-muted mb-2">
                 We are improving how Zelda reads financial statements before this report goes on sale. New purchases are paused;
                 anything you already bought stays in your Library{% if product.key == 'truth_delta_diligence' %}, and Truth Delta credits you already own can still be used below{% endif %}.
             </p>
+            {% endif %}
             {% if product.key in release_opt_ins %}
-            <p class="small fw-semibold text-success mb-0" role="status"><i class="bi bi-check-circle-fill me-1" aria-hidden="true"></i>You're on the list. We'll notify you in Zelda when it's released.</p>
+            <p class="small fw-semibold text-success mb-0" role="status"><i class="bi bi-check-circle-fill me-1" aria-hidden="true"></i>You're on the list. We'll notify you in Zelda when {% if product.paused %}purchases reopen{% else %}it's released{% endif %}.</p>
             {% else %}
             <form class="zelda-release-opt-in" data-product="{{ product.key }}">
                 {% csrf_token %}
                 <button type="submit" class="btn btn-outline-dark btn-sm">
-                    <i class="bi bi-bell me-1" aria-hidden="true"></i>Notify me when it's released
+                    <i class="bi bi-bell me-1" aria-hidden="true"></i>{% if product.paused %}Notify me when purchases reopen{% else %}Notify me when it's released{% endif %}
                 </button>
             </form>
             <p class="small mt-2 mb-0 zelda-release-status" role="status" aria-live="polite"></p>
