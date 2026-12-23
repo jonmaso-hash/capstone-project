@@ -1030,14 +1030,15 @@ def profile_analysis(request, username):
         events = InvestorInterestEvent.objects.filter(founder=application)
         engagement = {
             'Intro Requests Received': events.filter(event_type='intro_request').count(),
-            'Marked Relevant by Buyers': events.filter(event_type='thumbs_up').count(),
+            # A founder's thumbs-up signals come from investors (InvestorInterestEvent).
+            'Marked relevant by investors': events.filter(event_type='thumbs_up').count(),
             'Memo Views': events.filter(event_type='memo_view').count(),
             'Truth Delta Views': events.filter(event_type='truth_delta_view').count(),
             'Times Analyzed': events.filter(event_type='analyze').count(),
         }
         is_premium_insights = application.is_premium
         free_intro_requests = engagement['Intro Requests Received']
-        free_thumbs_up = engagement['Marked Relevant by Buyers']
+        free_thumbs_up = engagement['Marked relevant by investors']
         if is_premium_insights:
             insights_engine_context = _build_insights_engine_context(events, role='founder', role_profile=application)
     elif seller_application:

@@ -227,18 +227,17 @@
                                 <div>
                                     {# The name opens the founder's read-only profile; introductions stay on this card. #}
                                     <h3 class="fw-bold text-dark mb-1"><a href="{% url 'accounts:profile' match.founder.user.username %}" class="text-reset text-decoration-none recommendation-profile-link" aria-label="View {{ match.founder.company_name }} profile">{{ match.founder.company_name }}</a></h3>
-                                    <div class="d-flex flex-column flex-md-row justify-content-between align-items-start gap-3 border-bottom pb-3 mb-3">
-                            <!-- NEW: Added Intelligence Brief Button Here -->
-                                <button onclick="analyzeFounderWithZelda(this, '{{ match.founder.user.username }}', '{{ match.founder.company_name|escapejs }}', {statusElementId: 'scraper-status-{{ match.founder.id }}', preferredTab: 'intelligence'})"
-                                class="btn btn-sm btn-outline-primary mt-2">
-                            <i class="bi bi-file-earmark-text me-1"></i> Intelligence Brief
-                        </button>
-                        <button onclick="analyzeFounderWithZelda(this, '{{ match.founder.user.username }}', '{{ match.founder.company_name|escapejs }}', {statusElementId: 'scraper-status-{{ match.founder.id }}', preferredTab: 'truth-delta'})"
-                                class="btn btn-sm btn-outline-dark mt-2">
-                            <i class="bi bi-shield-check me-1"></i> Truth Delta Report
-                        </button>
-            <div class="d-flex flex-wrap gap-2 my-2 align-items-center">
-            <!-- ... your existing sector and stage badges ... -->
+                                    {# Each wrapper here closes inside the card, so every match renders as a sibling card. #}
+                                    <div class="d-flex flex-wrap gap-2">
+                                        <button onclick="analyzeFounderWithZelda(this, '{{ match.founder.user.username }}', '{{ match.founder.company_name|escapejs }}', {statusElementId: 'scraper-status-{{ match.founder.id }}', preferredTab: 'intelligence'})"
+                                                class="btn btn-sm btn-outline-primary mt-2">
+                                            <i class="bi bi-file-earmark-text me-1"></i> Intelligence Brief
+                                        </button>
+                                        <button onclick="analyzeFounderWithZelda(this, '{{ match.founder.user.username }}', '{{ match.founder.company_name|escapejs }}', {statusElementId: 'scraper-status-{{ match.founder.id }}', preferredTab: 'truth-delta'})"
+                                                class="btn btn-sm btn-outline-dark mt-2">
+                                            <i class="bi bi-shield-check me-1"></i> Truth Delta Report
+                                        </button>
+                                    </div>
                                     <div class="d-flex flex-wrap gap-2 my-2 align-items-center">
                                         <span class="badge bg-secondary-subtle text-secondary rounded-2 px-2 py-1 small">
                                             <i class="bi bi-tag-fill me-1"></i>{{ match.founder.sector }}

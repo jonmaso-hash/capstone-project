@@ -1752,9 +1752,10 @@ def request_intro(request, application_id, investor_id):
         founder=founder_app
     )
 
-    log_investor_event(request.user, founder_app, 'intro_request')
-
     if created:
+        # One request, one event: a repeat submission (double click, back-button
+        # resubmit) must not count as a second intro in the founder's insights.
+        log_investor_event(request.user, founder_app, 'intro_request')
         from notifications.models import Notification
         try:
             Notification.objects.create(
