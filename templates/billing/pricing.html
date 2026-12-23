@@ -12,7 +12,7 @@
             <h1 class="fw-bold mb-2">Plans and pricing</h1>
             <p class="text-muted mb-4">
                 Discover businesses and build connections with Free membership. Premium plans are optional and priced by marketplace role.
-                {% if 'intelligence_memo'|zelda_coming_soon %}At launch, the Entity Integrity Report is the one Zelda report on sale, as a one-time purchase for founders and sellers; reports marked Coming soon arrive with Zelda 2.0. Included valuation access is listed with each plan.{% else %}Individual Zelda products are one-time purchases; included valuation access is listed with each plan.{% endif %} All prices are in US dollars.
+                {% if 'intelligence_memo'|zelda_coming_soon and 'entity'|zelda_coming_soon %}Reports marked Coming soon, including the Entity Integrity Report, are not on sale now; they arrive with Zelda 2.0. Included valuation access is listed with each plan.{% elif 'intelligence_memo'|zelda_coming_soon %}At launch, the Entity Integrity Report is the one Zelda report on sale, as a one-time purchase for founders and sellers; reports marked Coming soon arrive with Zelda 2.0. Included valuation access is listed with each plan.{% else %}Individual Zelda products are one-time purchases; included valuation access is listed with each plan.{% endif %} All prices are in US dollars.
             </p>
 
             <div class="d-flex flex-wrap gap-2 mb-5">

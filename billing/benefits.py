@@ -34,7 +34,9 @@ def public_benefits():
                     else '; optional paid preview unlock after the allowance'))
     free_valuation = ('Free valuation previews; full reports arrive with Zelda 2.0' if unlock_paused
                       else 'Free valuation previews; full access requires a separate unlock')
-    seller_reports = ('No included full-valuation allowance; Entity Integrity Report available as a one-time purchase, other Zelda reports arrive with Zelda 2.0'
+    seller_reports = ('No included full-valuation allowance; Entity Integrity Report coming soon, other Zelda reports arrive with Zelda 2.0'
+                      if reports_paused and is_coming_soon('entity') else
+                      'No included full-valuation allowance; Entity Integrity Report available as a one-time purchase, other Zelda reports arrive with Zelda 2.0'
                       if reports_paused else 'No included full-valuation allowance; Zelda reports are separate purchases')
     founder_memo = ('Full own-company IC Memo view from existing analyzed evidence; new paid IC Memos arrive with Zelda 2.0'
                     if is_coming_soon('ic_memo') else
