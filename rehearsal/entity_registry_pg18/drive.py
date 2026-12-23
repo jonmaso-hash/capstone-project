@@ -5,7 +5,7 @@ Roles as in production: the owner `postgres` runs migrations and owns every tabl
 `interlink_prod_app` (what web and worker connect as) has USAGE on public, no CREATE, and table DML only.
 It is granted once, before the upgrade, and never again: the release must need no new grant.
 
-For each candidate (the PR head as pushed, and the db_default fix):
+For each candidate (the combined commit, upgraded from each old tree: c6af883 as deployed, and current main):
   F  fresh install: migrate twice, plan order (zelda_api 0047-0050 before billing 0010), no missing migrations,
      the column as created, sqlmigrate
   U  upgrade from c6af883's full migration state:
@@ -27,8 +27,6 @@ import psycopg2
 
 HERE = Path(__file__).resolve().parent
 PROBE = HERE / 'probe.py'
-OLD = Path(os.environ['OLD_TREE']).resolve()
-OLD_SHA = os.environ['OLD_SHA']
 CANDIDATES = json.loads(os.environ['CANDIDATES'])
 OUT = Path(os.environ.get('REHEARSAL_OUT', 'rehearsal-out')).resolve()
 OWNER, OWNER_PW = 'postgres', 'owner-rehearsal-dummy'
@@ -65,8 +63,10 @@ def url(role, db):
     return f'postgres://{role}:{OWNER_PW if role == OWNER else APP_PW}@127.0.0.1:5432/{db}'
 
 
-def env_for(tree, db, role):
+def env_for(tree, db, role, extra=None):
     env = dict(os.environ, PYTHONPATH=str(tree), DATABASE_URL=url(role, db), DJANGO_SETTINGS_MODULE='config.settings')
+    env.pop('ZELDA_ENTITY_PURCHASES_ENABLED', None)
+    env.update(extra or {})
     return env
 
 
@@ -78,8 +78,8 @@ def manage(tree, db, role, *args):
     return r.returncode, r.stdout, r.stderr
 
 
-def probe(tree, db, role, *args):
-    r = subprocess.run([sys.executable, str(PROBE), *args], cwd=tree, env=env_for(tree, db, role),
+def probe(tree, db, role, *args, extra=None):
+    r = subprocess.run([sys.executable, str(PROBE), *args], cwd=tree, env=env_for(tree, db, role, extra),
                        capture_output=True, text=True, timeout=600)
     lines = [ln[len('RESULT '):] for ln in r.stdout.splitlines() if ln.startswith('RESULT ')]
     if not lines:
@@ -113,7 +113,8 @@ def grant_app(db):
         admin(sql, db)
 
 
-def short(res, keys=('ok', 'status', 'error', 'stored_entity_registration', 'db_user')):
+def short(res, keys=('ok', 'status', 'error', 'stored_entity_registration', 'db_user', 'orders_for_evidence',
+                       'stripe_calls', 'order_status', 'report_status', 'switch')):
     return json.dumps({k: res[k] for k in keys if k in res})
 
 
@@ -152,11 +153,12 @@ def fresh(c):
 def upgrade(c):
     label, tree, db = c['label'], Path(c['tree']).resolve(), f"upgrade_{c['label']}"
     expect_old = c['expect_old_writes']
+    OLD, old = Path(c['old_tree']).resolve(), c['old_label']
     createdb(db)
     code, _, _ = manage(OLD, db, OWNER, 'migrate', '--noinput')
-    check(f'U1a-{label}', f'{label}: c6af883 migrates to its full state (production schema)', code == 0)
+    check(f'U1a-{label}', f'{label}: {old} migrates to its full state', code == 0)
     code, rows = plan(OLD, db)
-    check(f'U1b-{label}', f'{label}: c6af883 has nothing pending', code == 0 and rows and all(a for a, _ in rows),
+    check(f'U1b-{label}', f'{label}: {old} has nothing pending', code == 0 and rows and all(a for a, _ in rows),
           f'{sum(a for a, _ in rows)}/{len(rows)} applied')
     check(f'U1c-{label}', f'{label}: entity_registration absent before upgrade', column(db) is None)
     grant_app(db)
@@ -186,7 +188,7 @@ def upgrade(c):
     check(f'U2d-{label}', f'{label}: second migrate is a no-op', code == 0 and 'No migrations to apply' in out)
 
     res = probe(tree, db, APP, 'render', order)
-    check(f'U3a-{label}', f'{label}: candidate (app role) opens the c6af883 report, order page, Library',
+    check(f'U3a-{label}', f'{label}: candidate (app role) opens the {old} report, order page, Library',
           res.get('ok'), json.dumps(res.get('pages') or res.get('error')))
     res = probe(tree, db, APP, 'checkout')
     stored = res.get('stored_entity_registration') or ''
@@ -194,14 +196,29 @@ def upgrade(c):
           bool(res.get('ok')) and '"FL"' in stored, short(res))
 
     res = probe(OLD, db, APP, 'render', order)
-    check(f'U4a-{label}', f'{label}: old c6af883 (app role) opens the report, order page, Library after upgrade',
+    check(f'U4a-{label}', f'{label}: old {old} (app role) opens the report, order page, Library after upgrade',
           res.get('ok'), json.dumps(res.get('pages') or res.get('error')))
     for cid, cmd, what in (('U4b', 'checkout', 'opens an Entity checkout'), ('U4c', 'insert', 'inserts a bare ZeldaOrder')):
         res = probe(OLD, db, APP, cmd)
         got = bool(res.get('ok'))
-        check(f'{cid}-{label}', f"{label}: old c6af883 (app role) {what} after upgrade: "
+        check(f'{cid}-{label}', f"{label}: old {old} (app role) {what} after upgrade: "
               f"{'succeeds' if got else 'fails'} (expected {'success' if expect_old else 'failure'})",
               got == expect_old, short(res))
+
+    # U5: the Entity purchase switch off on the upgraded database (candidate code, app role).
+    off = {'ZELDA_ENTITY_PURCHASES_ENABLED': 'False'}
+    res = probe(tree, db, APP, 'paused_checkout', extra=off)
+    check(f'U5a-{label}', f'{label}: switch off: Entity checkout refused as paused, no order row, no Stripe call',
+          res.get('ok'), short(res))
+    res = probe(tree, db, APP, 'finish', extra=off)
+    check(f'U5b-{label}', f'{label}: switch off: a paid Entity order finishes (ready) and its report opens',
+          res.get('ok'), short(res))
+    res = probe(tree, db, APP, 'render', order, extra=off)
+    check(f'U5c-{label}', f'{label}: switch off: the {old} saved report, order page and Library still open',
+          res.get('ok'), json.dumps(res.get('pages') or res.get('error')))
+    res = probe(tree, db, APP, 'checkout')
+    check(f'U5d-{label}', f'{label}: positive control: switch unset (default on) opens the checkout again',
+          res.get('ok'), short(res))
 
 
 def main():
@@ -210,10 +227,11 @@ def main():
     check('P0', 'PostgreSQL server', None if version.startswith('PostgreSQL 18') else False, version[:80])
     admin(f"do $$ begin if not exists (select from pg_roles where rolname = '{APP}') then "
           f"create role {APP} login password '{APP_PW}' nosuperuser nocreatedb nocreaterole; end if; end $$")
-    check('P1', f'old tree is c6af883', None, OLD_SHA)
     for c in CANDIDATES:
-        log(f"=== candidate {c['label']} {c['sha']}")
-        fresh(c)
+        log(f"=== candidate {c['label']} {c['sha']} upgraded from {c['old_label']} {c['old_sha']}")
+        check(f"P1-{c['label']}", f"{c['label']}: candidate {c['sha'][:7]}, old tree {c['old_label']}", None, c['old_sha'])
+        if c.get('fresh', True):
+            fresh(c)
         upgrade(c)
     fails = [r for r in RESULTS if r['status'] == 'FAIL']
     (OUT / 'results.json').write_text(json.dumps(RESULTS, indent=2), encoding='utf-8')

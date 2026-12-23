@@ -5,7 +5,11 @@ candidate (with it). Stripe is never called: Session.create and the price lookup
   seed               user + product-input evidence + a ready, paid Entity order with a stored report (old rows)
   render <order>     purchased report, order page and Library as the order's owner
   checkout           a fresh evidence row, then POST /billing/zelda/checkout/ for Entity (Stripe patched)
-  insert             a bare ZeldaOrder.objects.create() with no registration (what old code does)"""
+  insert             a bare ZeldaOrder.objects.create() with no registration (what old code does)
+  paused_checkout    (run with ZELDA_ENTITY_PURCHASES_ENABLED=False) fresh evidence, POST Entity checkout: expect the
+                     paused refusal, no order row, no Stripe call
+  finish             a paid Entity order run through billing.tasks.fulfill_zelda_order (registry lookup patched to a
+                     complete report, so no network): expect ready, then the report opens"""
 import json
 import sys
 import uuid
@@ -123,6 +127,53 @@ def checkout():
         stored_entity_registration=stored_registration(order.pk) if order else None)
 
 
+def paused_checkout():
+    from django.conf import settings
+    u = user()
+    doc = evidence(u, f'paused-{uuid.uuid4().hex[:6]}.txt')
+    payload = {'product': 'entity', 'reports': ['entity'], 'document_id': doc.pk}
+    if HAS_FIELD:
+        payload.update(legal_name=COMPANY, jurisdiction='FL', state_file_number='')
+    c = Client()
+    c.force_login(u)
+    with mock.patch('billing.zelda_views.stripe_price', return_value='price_rehearsal') as price, \
+            mock.patch('stripe.checkout.Session.create') as create, \
+            mock.patch('stripe.checkout.Session.retrieve') as retrieve:
+        r = c.post('/billing/zelda/checkout/', data=json.dumps(payload), content_type='application/json', secure=True)
+    body = r.json() if r.headers.get('Content-Type', '').startswith('application/json') else {}
+    orders = ZeldaOrder.objects.filter(source_document=doc).count()
+    stripe_calls = price.call_count + create.call_count + retrieve.call_count
+    ok = (settings.ZELDA_ENTITY_PURCHASES_ENABLED is False and r.status_code == 403 and body.get('coming_soon') is True
+          and 'New Entity Integrity Report purchases are paused' in body.get('error', '') and orders == 0 and stripe_calls == 0)
+    out(ok=ok, status=r.status_code, error=body.get('error'), orders_for_evidence=orders, stripe_calls=stripe_calls,
+        switch=settings.ZELDA_ENTITY_PURCHASES_ENABLED)
+
+
+def finish():
+    from django.conf import settings
+    from billing.tasks import fulfill_zelda_order
+    u = user()
+    doc = evidence(u, f'finish-{uuid.uuid4().hex[:6]}.txt')
+    extra = {'entity_registration': {'legal_name': COMPANY, 'jurisdiction': 'FL', 'state_file_number': ''}} if HAS_FIELD else {}
+    order = ZeldaOrder.objects.create(user=u, source_document=doc, product='entity', reports=['entity'], amount=999,
+                                      status='paid', paid_at=timezone.now(), stripe_session_id=f'cs_rehearsal_{uuid.uuid4().hex[:8]}',
+                                      **extra)
+
+    def build(document, *args, **kwargs):
+        return EntityVerificationReport.objects.create(document=document, status='complete', checked_at=timezone.now(),
+                                                       findings=LEGACY_ROWS)
+
+    with mock.patch('zelda_api.entity_verification.build_document_identity_report', side_effect=build) as built:
+        fulfill_zelda_order(str(order.pk))
+    order.refresh_from_db()
+    c = Client()
+    c.force_login(u)
+    r = c.get(f'/billing/zelda/orders/{order.pk}/reports/entity/', secure=True)
+    ok = order.status == 'ready' and built.call_count == 1 and r.status_code == 200
+    out(ok=ok, order=str(order.pk), order_status=order.status, report_status=r.status_code,
+        switch=settings.ZELDA_ENTITY_PURCHASES_ENABLED)
+
+
 def insert():
     u = user()
     try:
@@ -136,6 +187,7 @@ def insert():
 if __name__ == '__main__':
     cmd, args = sys.argv[1], sys.argv[2:]
     try:
-        {'seed': seed, 'render': render, 'checkout': checkout, 'insert': insert}[cmd](*args)
+        {'seed': seed, 'render': render, 'checkout': checkout, 'insert': insert,
+         'paused_checkout': paused_checkout, 'finish': finish}[cmd](*args)
     except Exception as e:  # noqa: BLE001
         out(ok=False, error=f'{type(e).__name__}: {str(e).strip()[:400]}')

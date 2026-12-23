@@ -1,5 +1,6 @@
 # REHEARSAL ONLY: never merged. Runs the Entity registry release (PR #331) against a disposable PostgreSQL 18
-# on this runner: fresh install, and an upgrade from c6af883's schema with old code kept working.
+# on this runner: fresh install of the combined commit, and upgrades from c6af883 (production) and 27f151c (main)
+# with old code kept working, plus the Entity purchase switch turned off on the upgraded database.
 # Every value below is a dummy for this throwaway database; no live credential is used or needed.
 name: Rehearsal - Entity registry on PostgreSQL 18
 
@@ -35,38 +36,37 @@ jobs:
       STRIPE_SECRET_KEY: sk_test_rehearsal_dummy
       FILED_API_KEY: ""
       ANTHROPIC_API_KEY: ""
-      OLD_SHA: c6af883f3cee3f8ef3961f600f9a5fb530571b0f
-      OLD_TREE: old
       REHEARSAL_OUT: rehearsal-out
       CANDIDATES: >-
-        [{"label": "pr_head_9a1cbc0", "sha": "9a1cbc0028078c57a52cb6a9fcefc16b33fddaa3", "tree": "pr_head",
-          "expect_db_default": false, "expect_old_writes": false},
-         {"label": "fix_b0e16f2", "sha": "b0e16f2421aa7971806743e270bcb3e8fa029123", "tree": "fix",
-          "expect_db_default": true, "expect_old_writes": true}]
+        [{"label": "from_c6af883", "sha": "c318387f3f1f8e83bf4faaa237f379b01b81eb98", "tree": "combined", "old_tree": "prod", "old_label": "c6af883",
+          "old_sha": "c6af883f3cee3f8ef3961f600f9a5fb530571b0f", "expect_db_default": true, "expect_old_writes": true},
+         {"label": "from_27f151c", "sha": "c318387f3f1f8e83bf4faaa237f379b01b81eb98", "tree": "combined", "old_tree": "main", "old_label": "27f151c",
+          "old_sha": "27f151cccd8f2487923fa4362d0e6ef3369bcfc8", "expect_db_default": true, "expect_old_writes": true,
+          "fresh": false}]
     steps:
       - uses: actions/checkout@v4
         with: {path: rehearsal-src}
       - uses: actions/checkout@v4
-        with: {ref: c6af883f3cee3f8ef3961f600f9a5fb530571b0f, path: old}
+        with: {ref: c6af883f3cee3f8ef3961f600f9a5fb530571b0f, path: prod}
       - uses: actions/checkout@v4
-        with: {ref: 9a1cbc0028078c57a52cb6a9fcefc16b33fddaa3, path: pr_head}
+        with: {ref: 27f151cccd8f2487923fa4362d0e6ef3369bcfc8, path: main}
       - uses: actions/checkout@v4
-        with: {ref: b0e16f2421aa7971806743e270bcb3e8fa029123, path: fix}
+        with: {ref: c318387f3f1f8e83bf4faaa237f379b01b81eb98, path: combined}
       - name: Confirm the checked-out commits
         run: |
-          for d in old pr_head fix; do echo "$d $(git -C $d rev-parse HEAD)"; done
-          test "$(git -C old rev-parse HEAD)" = c6af883f3cee3f8ef3961f600f9a5fb530571b0f
-          test "$(git -C pr_head rev-parse HEAD)" = 9a1cbc0028078c57a52cb6a9fcefc16b33fddaa3
-          test "$(git -C fix rev-parse HEAD)" = b0e16f2421aa7971806743e270bcb3e8fa029123
+          for d in prod main combined; do echo "$d $(git -C $d rev-parse HEAD)"; done
+          test "$(git -C prod rev-parse HEAD)" = c6af883f3cee3f8ef3961f600f9a5fb530571b0f
+          test "$(git -C main rev-parse HEAD)" = 27f151cccd8f2487923fa4362d0e6ef3369bcfc8
+          test "$(git -C combined rev-parse HEAD)" = c318387f3f1f8e83bf4faaa237f379b01b81eb98
       - name: One dependency set serves every tree
-        run: cmp old/requirements.txt pr_head/requirements.txt && cmp old/requirements.txt fix/requirements.txt
+        run: cmp prod/requirements.txt main/requirements.txt && cmp prod/requirements.txt combined/requirements.txt
       - uses: actions/setup-python@v5
         with:
           python-version: "3.14"
           cache: pip
-          cache-dependency-path: old/requirements.txt
+          cache-dependency-path: prod/requirements.txt
       - name: Install dependencies
-        run: pip install -r old/requirements.txt
+        run: pip install -r prod/requirements.txt
       - name: Rehearse
         run: python rehearsal-src/rehearsal/entity_registry_pg18/drive.py
       - name: Keep the results
