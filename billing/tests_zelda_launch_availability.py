@@ -451,7 +451,10 @@ class LaunchCopyTests(Base):
              'credit packs are separate purchases', 'Individual Zelda reports are separate purchases',
              'Full reports require a separate purchase', 'A new paid Zelda IC Memo is a separate purchase',
              'The price is the same either way', 'upgrade anytime', 'Zelda reports are separate purchases',
-             'full access requires a separate unlock', 'Individual Zelda products are one-time purchases')
+             'full access requires a separate unlock', 'Individual Zelda products are one-time purchases',
+             # Entity was never the only report on sale once IC Memo opened; the copy names what is on sale instead.
+             'the one Zelda report on sale', 'At launch, the Entity Integrity Report',
+             'The Entity Integrity Report is available as a one-time purchase; other')
 
     def assert_no_stale(self, html, where):
         for phrase in self.STALE:
@@ -460,12 +463,13 @@ class LaunchCopyTests(Base):
 
     def test_pricing_page(self):
         html = self.client.get(reverse('billing:pricing')).content.decode()
-        self.assertIn('the Entity Integrity Report is the one Zelda report on sale', html)  # positive control
+        self.assertIn('On sale now as one-time purchases: Entity Integrity Report. Reports marked Coming soon arrive '
+                      'with Zelda 2.0.', html)  # positive control
         self.assert_no_stale(html, 'pricing')
 
     def test_membership_for_every_role(self):
-        expected = {'founder': 'At launch, the Entity Integrity Report is the one Zelda report on sale',
-                    'seller': 'The Entity Integrity Report is available as a one-time purchase',
+        expected = {'founder': 'On sale now as one-time purchases: Entity Integrity Report. These full reports arrive with Zelda 2.0:',
+                    'seller': 'On sale now as one-time purchases: Entity Integrity Report. Other Zelda reports arrive with Zelda 2.0.',
                     'investor': 'Truth Delta reports and credit packs are coming soon with Zelda 2.0',
                     'buyer': 'Truth Delta reports and credit packs are coming soon with Zelda 2.0'}
         for role, marker in expected.items():

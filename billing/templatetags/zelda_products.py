@@ -3,7 +3,7 @@ from django import template
 from zelda_api import filed_authority
 from zelda_api.jurisdiction import US_STATES
 from zelda_api.registry_links import REGISTRY_LOOKUP_URLS
-from billing.zelda_catalog import catalog, role_catalog, available_first, is_coming_soon, REPORTS
+from billing.zelda_catalog import catalog, role_catalog, available_first, is_coming_soon, is_paused, launch_reports, REPORTS
 
 register = template.Library()
 
@@ -12,6 +12,18 @@ register = template.Library()
 def zelda_coming_soon(product_key):
     """{% if 'valuation'|zelda_coming_soon %} — one source of truth: zelda_catalog."""
     return is_coming_soon(product_key)
+
+
+@register.filter
+def zelda_paused(product_key):
+    """{% if 'entity'|zelda_paused %}: on sale before, new purchases held back now (also Coming Soon)."""
+    return is_paused(product_key)
+
+
+@register.simple_tag
+def zelda_launch_reports():
+    """{% zelda_launch_reports as launch %}: launch copy built from what checkout actually allows."""
+    return launch_reports()
 
 
 @register.simple_tag

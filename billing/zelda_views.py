@@ -17,7 +17,7 @@ from django.views.decorators.http import require_POST
 from .models import ZeldaOrder, TruthDeltaCreditPurchase, TruthDeltaCreditWallet, TruthDeltaCreditRedemption
 from .zelda_catalog import (
     PRODUCTS, REPORTS, ALL_STRIPE_PRODUCTS, DILIGENCE_PRODUCTS, role_catalog, selected_reports,
-    is_coming_soon, coming_soon_message,
+    is_coming_soon, is_paused, coming_soon_message,
 )
 
 logger = logging.getLogger(__name__)
@@ -408,9 +408,10 @@ def release_opt_in(request):
         return JsonResponse({'error': 'Choose a Zelda product that is coming soon.'}, status=400)
     _opt_in, created = ZeldaReleaseOptIn.objects.get_or_create(user=request.user, product=product)
     name = ALL_STRIPE_PRODUCTS[product][0]
+    when = f'{name} purchases reopen' if is_paused(product) else f'{name} is released'
     return JsonResponse({
         'status': 'created' if created else 'already_opted_in',
-        'message': (f"You're on the list. We'll notify you in Zelda when {name} is released." if created
+        'message': (f"You're on the list. We'll notify you in Zelda when {when}." if created
                     else f"You're already on the list for {name}. We'll notify you once."),
     }, status=201 if created else 200)
 

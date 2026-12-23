@@ -304,6 +304,10 @@ AUTH_PASSWORD_VALIDATORS = [
 # (zelda_api/evidence_memo) instead of the generated text. Both off by default; with the renderer off the generated
 # path runs.
 ZELDA_IC_MEMO_ENABLED = env.bool('ZELDA_IC_MEMO_ENABLED', default=False)
+# Entity Integrity purchase switch (web). On by default: Entity Integrity stays on sale. Off puts it on the Coming
+# Soon path with the other paused products: no new checkout starts (no order is written and Stripe is not called),
+# while paid orders, fulfillment, retries and saved reports carry on unchanged.
+ZELDA_ENTITY_PURCHASES_ENABLED = env.bool('ZELDA_ENTITY_PURCHASES_ENABLED', default=True)
 ZELDA_IC_MEMO_EVIDENCE_RENDERER = env.bool('ZELDA_IC_MEMO_EVIDENCE_RENDERER', default=False)
 # The image's release (Dockerfile ARG RELEASE_SHA, full git SHA). Web and every worker must report the same one
 # before IC Memo checkout opens; empty keeps it closed.
