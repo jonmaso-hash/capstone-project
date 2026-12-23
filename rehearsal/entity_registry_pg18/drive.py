@@ -214,8 +214,12 @@ def upgrade(c):
     check(f'U5b-{label}', f'{label}: switch off: a paid Entity order finishes (ready) and its report opens',
           res.get('ok'), short(res))
     res = probe(tree, db, APP, 'render', order, extra=off)
-    check(f'U5c-{label}', f'{label}: switch off: the {old} saved report, order page and Library still open',
+    check(f'U5c-{label}', f'{label}: switch off: the {old} saved report, order page and Library (every page) still open',
           res.get('ok'), json.dumps(res.get('pages') or res.get('error')))
+    on = probe(tree, db, APP, 'render', order)
+    check(f'U5e-{label}', f'{label}: paired control: switch unset gives the same Library placement as switch off',
+          bool(on.get('ok')) and (on.get('pages') or {}).get('library') == (res.get('pages') or {}).get('library'),
+          json.dumps({'off': (res.get('pages') or {}).get('library'), 'on': (on.get('pages') or {}).get('library')}))
     res = probe(tree, db, APP, 'checkout')
     check(f'U5d-{label}', f'{label}: positive control: switch unset (default on) opens the checkout again',
           res.get('ok'), short(res))

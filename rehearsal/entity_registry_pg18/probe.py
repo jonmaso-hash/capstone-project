@@ -95,12 +95,26 @@ def render(order_id):
     c.force_login(user())
     pages = {}
     for key, path in (('report', f'/billing/zelda/orders/{order_id}/reports/entity/'),
-                      ('order_page', f'/billing/zelda/orders/{order_id}/'),
-                      ('library', '/api/v1/zelda/library/')):
+                      ('order_page', f'/billing/zelda/orders/{order_id}/')):
         r = c.get(path, secure=True, follow=False)
         body = r.content.decode('utf-8', 'replace')
         pages[key] = {'status': r.status_code, 'names_company': COMPANY in body or 'PUBLIX' in body,
                       'lists_order': str(order_id) in body or str(order_id).replace('-', '') in body}
+    # The Library pages its combined activity (5 entries a page, newest first), so an older order can sit past
+    # page 1. Walk every page and record where the order is listed.
+    library, page, total_pages = {'status': None, 'names_company': False, 'lists_order': False, 'on_page': None}, 1, 1
+    while page <= total_pages and page <= 50:
+        r = c.get('/api/v1/zelda/library/', {'page': page}, secure=True, follow=False)
+        body = r.content.decode('utf-8', 'replace')
+        library['status'] = r.status_code if library['status'] in (None, 200) else library['status']
+        if r.status_code != 200:
+            break
+        total_pages = (r.json().get('pagination') or {}).get('pages') or 1
+        if str(order_id) in body and not library['lists_order']:
+            library.update(lists_order=True, on_page=page, names_company=COMPANY in body or 'PUBLIX' in body)
+        page += 1
+    library['pages'] = total_pages
+    pages['library'] = library
     ok = (pages['report']['status'] == 200 and pages['report']['names_company']
           and pages['order_page']['status'] == 200 and pages['library']['status'] == 200
           and pages['library']['lists_order'])
