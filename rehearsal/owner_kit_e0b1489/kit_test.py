@@ -185,6 +185,9 @@ def old_release(cid, tag):
                               '/kitreh/probes/old_release.py', tag, f'/tmp/old_{tag}.json'], timeout=600)
     m = re.search(r'OLD PROBE (\d+)/(\d+)', pout)
     (OUT / f'old_release_{tag}.log').write_text(pout + perr, encoding='utf-8')
+    print(f'::group::old release probe {tag} (exit {code_p})', flush=True)
+    print(pout + perr[-3000:], flush=True)
+    print('::endgroup::', flush=True)
     ok = (pages and all(v == 200 for v in pages.values()) and 'ACC [1, 2]' in acc and code_chk == 0
           and code_p == 0 and m is not None and m.group(1) == m.group(2))
     return check(cid, f'old release e0b4389 works ({tag}): pages 200, Celery round trip, migrate --check, '
