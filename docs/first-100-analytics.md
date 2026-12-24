@@ -104,14 +104,41 @@ carries on unchanged.
   with a count of open sessions past their expiry and no Stripe event yet.
 - **Card 21** = signup to the earliest positive live payment Stripe confirmed: a
   paid Checkout session, a delayed payment that succeeded, or a paid membership
-  invoice. For a positive live invoice, the ledger retrieves the invoice with
-  `amount_paid_off_stripe` and counts only the Stripe-collected portion. If the
-  lookup fails or the amounts cannot be verified, the invoice is omitted from
-  the metric and the webhook continues. A $0 trial or fully discounted first
-  month counts from its first positive Stripe-collected payment. Invoices are
-  matched to users when the dashboard reads them, so an invoice that arrives
-  before its `checkout.session.completed` still counts.
-  The card shows payers / members with median and mean time.
+  invoice. A $0 trial or fully discounted first month counts from its first
+  positive Stripe-collected payment. Invoices are matched to users when the
+  dashboard reads them, so an invoice that arrives before its
+  `checkout.session.completed` still counts.
+  The card shows payers / members with median and mean time, and how many of
+  the cohort's invoices still await Stripe verification (not counted yet).
+
+### Invoice verification (card 21)
+
+`invoice.paid` also fires when an invoice is marked paid outside Stripe, and the
+event cannot say so (`amount_paid` includes off-Stripe amounts; `payments` and
+`amount_paid_off_stripe` are not in event payloads). So:
+
+- **The webhook never calls Stripe.** It stores each positive live invoice as
+  *pending*, keyed by the Stripe invoice ID, with Stripe's own payment time. The
+  billing handlers run first; only then is a verification task queued, without
+  broker retries. A slow or unavailable Stripe API cannot delay them.
+- **A background task verifies it.** `billing.tasks.verify_launch_invoice` asks
+  Stripe for the invoice with `amount_paid_off_stripe` expanded, through a client
+  with a 3 s connect / 10 s read timeout and no SDK retries. It stores
+  `amount_collected = amount_paid - amount_paid_off_stripe` and marks the invoice
+  *verified*; only verified invoices with a positive collected amount count, at
+  their original payment time. An invoice paid entirely off Stripe is verified
+  with 0 collected. A Stripe answer for a different, Sandbox or inconsistent
+  invoice marks it *rejected* (not counted). Sandbox and $0 invoices need no lookup.
+- **Failures stay pending, never dropped.** A timeout or API error records the
+  attempt and the task retries with backoff (1, 2, 4, 8, 16 minutes). A pending
+  invoice is verified at most once, however many tasks or duplicate webhooks
+  touch it.
+- **Recovery needs no scheduler** (production runs no Celery beat). A pending
+  invoice not verified within its retry window plus 15 minutes is picked up by
+  the next Stripe webhook of any kind, and by every worker start. After a queue
+  outage it can also be verified directly, without a worker:
+  `python manage.py verify_launch_invoices` (one attempt each; `--include-queued`
+  also takes invoices a queue already holds).
 
 ### When reliable tracking begins
 

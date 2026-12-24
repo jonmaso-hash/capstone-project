@@ -21,7 +21,7 @@ from .disclosures import plan_price_usd, renewal_terms
 from .membership_prices import MembershipPriceMismatch, verify_membership_price
 from .emails import send_subscription_cancelled_email, send_subscription_started_email
 from .models import Subscription, SubscriptionConsent
-from .payment_ledger import record_checkout_opened, record_stripe_event
+from .payment_ledger import queue_invoice_verification, record_checkout_opened, record_stripe_event
 
 logger = logging.getLogger(__name__)
 
@@ -536,10 +536,18 @@ def stripe_webhook(request):
     if isinstance(event, stripe.StripeObject):
         event = event.to_dict()
 
-    # Launch payment analytics. It logs and carries on if it fails, and it never
-    # changes what the billing handlers below do.
-    record_stripe_event(event)
+    # Launch payment analytics: database writes only, never a Stripe call. It logs
+    # and carries on if it fails, and it never changes what the billing handlers do.
+    pending_invoices = record_stripe_event(event)
+    try:
+        return _handle_stripe_event(event)
+    finally:
+        # Only once the billing handlers have run: queue the Stripe lookups.
+        queue_invoice_verification(pending_invoices)
 
+
+def _handle_stripe_event(event):
+    """The billing handlers for one signature-verified event (moved unchanged out of stripe_webhook)."""
     event_type = event['type']
     data_object = event['data']['object']
     User = get_user_model()

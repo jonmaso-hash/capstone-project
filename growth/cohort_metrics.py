@@ -6,7 +6,7 @@ from statistics import mean
 from django.utils import timezone
 
 from billing.models import StripeCheckoutRecord, Subscription, TruthDeltaCreditPurchase, ZeldaOrder
-from billing.payment_ledger import checkout_outcomes, first_live_payments, tracking_started_at
+from billing.payment_ledger import checkout_outcomes, first_live_payments, pending_live_payments, tracking_started_at
 from matchmaking.models import (
     Application, BuyerApplication, InvestorApplication, SellerApplication, PageEvent,
     InvestorInterestEvent, AcquisitionInterestEvent, PitchVideoView,
@@ -41,7 +41,7 @@ GROUPS = [
         ('First-month promo uptake', 'Needs paid invoice discount and promotion-code snapshots; checkout requests alone do not prove redemption.'),
         ('Month 1 → Month 2 renewal', 'Needs paid second invoice at the actual undiscounted price / promo users whose renewal invoice is due.'),
         ('Stripe checkout abandonment', 'Live Checkout sessions (memberships, Zelda products, credit packs) that Stripe expired / sessions that expired or were completed. Completed includes delayed payments still pending or later failed: the customer did not abandon. Open sessions are shown separately and excluded. Sandbox is excluded; counted from when payment tracking began.'),
-        ('Signup → first payment', 'Time from signup to the earliest positive live payment Stripe confirmed: a paid Checkout session, a delayed payment that succeeded, or a paid membership invoice. $0 trials and fully discounted first months count from the later paid invoice. Sandbox is excluded; counted from when payment tracking began.'),
+        ('Signup → first payment', 'Time from signup to the earliest positive live payment Stripe confirmed: a paid Checkout session, a delayed payment that succeeded, or a membership invoice whose Stripe-collected amount Stripe verified (invoices marked paid outside Stripe never count). $0 trials and fully discounted first months count from the later paid invoice. Sandbox is excluded; counted from when payment tracking began.'),
         ('Net MRR & one-time revenue', 'Needs recurring price/interval, discounts and refunds from live invoices. One-time product revenue is shown separately below.'),
         ('Failed payments / involuntary churn', 'Needs invoice.payment_failed and payment-intent failure reasons, deduplicated by invoice/payment ID.'),
         ('Refunds & chargebacks', 'Needs live refund/dispute webhooks and a separate structured user-reported reason; do not infer a cause.'),
@@ -125,13 +125,17 @@ def first_payment(members, cohort):
     joined = {m.user_id: m.joined_at for m in members if m.user_id}
     first = first_live_payments(joined)
     waits = sorted(first[uid] - joined[uid] for uid in first if first[uid] >= joined[uid])
+    pending = pending_live_payments(joined)
+    awaiting = (f' {pending} invoice{"s" if pending != 1 else ""} awaiting Stripe verification, not counted yet.'
+                if pending else '')
     if not waits:
-        return f'No confirmed live payments yet ({percentage(0, len(members))} paid). ' + tracking_note(cohort)
+        return (f'No confirmed live payments yet ({percentage(0, len(members))} paid).{awaiting} '
+                + tracking_note(cohort))
     middle = len(waits) // 2
     median = waits[middle] if len(waits) % 2 else (waits[middle - 1] + waits[middle]) / 2
     average = sum(waits, timedelta(0)) / len(waits)
     return (f'{percentage(len(waits), len(members))} paid; median {duration(median)}, '
-            f'mean {duration(average)}. ' + tracking_note(cohort))
+            f'mean {duration(average)}.{awaiting} ' + tracking_note(cohort))
 
 
 def build_dashboard(cohort, now=None):

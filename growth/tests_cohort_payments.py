@@ -32,6 +32,13 @@ class CohortPaymentMetricTests(TestCase):
     def record(self, user, session_id, state, live=True, **fields):
         return Record.objects.create(stripe_session_id=session_id, livemode=live, user=user, state=state, **fields)
 
+    def invoice(self, invoice_id, subscription, collected, paid_at, verification=StripeInvoicePayment.VERIFIED,
+                amount_paid=None):
+        return StripeInvoicePayment.objects.create(
+            stripe_invoice_id=invoice_id, livemode=True, stripe_subscription_id=subscription,
+            amount_paid=collected if amount_paid is None else amount_paid, paid_at=paid_at, verification=verification,
+            amount_collected=None if verification == StripeInvoicePayment.PENDING else collected)
+
     def metric(self, number):
         return next(card for group in build_dashboard(self.cohort, now=self.now)['groups']
                     for card in group['cards'] if card['id'] == number)
@@ -70,16 +77,13 @@ class CohortPaymentMetricTests(TestCase):
         self.record(a, 'cs_live_a', Record.PAID, amount_total=499, paid_at=a.date_joined + timedelta(hours=2))
         self.record(a, 'cs_live_am', Record.PAID, amount_total=2500, stripe_subscription_id='sub_a',
                     paid_at=a.date_joined + timedelta(hours=3))
-        StripeInvoicePayment.objects.create(stripe_invoice_id='in_a', livemode=True, stripe_subscription_id='sub_a',
-                                            amount_paid=2500, paid_at=a.date_joined + timedelta(hours=1))
+        self.invoice('in_a', 'sub_a', 2500, a.date_joined + timedelta(hours=1))
         # b: $0 trial checkout, first positive invoice 3 days later (subscription known from Subscription).
         self.record(b, 'cs_live_b', Record.NO_PAYMENT, amount_total=0, paid_at=None)
         Subscription.objects.create(user=b, plan='FOUNDER_PREMIUM', stripe_customer_id='cus_b',
                                     stripe_subscription_id='sub_b', status='active')
-        StripeInvoicePayment.objects.create(stripe_invoice_id='in_b0', livemode=True, stripe_subscription_id='sub_b',
-                                            amount_paid=0, paid_at=b.date_joined)
-        StripeInvoicePayment.objects.create(stripe_invoice_id='in_b1', livemode=True, stripe_subscription_id='sub_b',
-                                            amount_paid=2500, paid_at=b.date_joined + timedelta(days=3))
+        self.invoice('in_b0', 'sub_b', 0, b.date_joined, verification=StripeInvoicePayment.NOT_NEEDED)
+        self.invoice('in_b1', 'sub_b', 2500, b.date_joined + timedelta(days=3))
         # c: Sandbox only. d: delayed payment still pending.
         self.record(c, 'cs_test_c', Record.PAID, live=False, amount_total=499, paid_at=c.date_joined)
         self.record(d, 'cs_live_d', Record.PENDING, amount_total=499)
@@ -99,3 +103,27 @@ class CohortPaymentMetricTests(TestCase):
         a = self.members[0]
         self.record(a, 'cs_live_slow', Record.PAID, amount_total=499, paid_at=a.date_joined + timedelta(days=5))
         self.assertIn('median 5.0 days, mean 5.0 days', self.metric(21)['value'])
+
+    def test_pending_and_off_stripe_invoices_are_not_payments_and_pending_ones_are_disclosed(self):
+        a, b, c, _ = self.members
+        for user, sub in ((a, 'sub_a'), (b, 'sub_b'), (c, 'sub_c')):
+            Subscription.objects.create(user=user, plan='FOUNDER_PREMIUM', stripe_customer_id=f'cus_{sub}',
+                                        stripe_subscription_id=sub, status='active')
+        # a: verified as paid entirely outside Stripe. b: still awaiting verification. c: verified, collected.
+        self.invoice('in_off', 'sub_a', 0, a.date_joined + timedelta(hours=1), amount_paid=2500)
+        self.invoice('in_wait', 'sub_b', 2500, b.date_joined + timedelta(hours=1), StripeInvoicePayment.PENDING)
+        self.invoice('in_ok', 'sub_c', 2500, c.date_joined + timedelta(hours=2))
+        self.invoice('in_out', 'sub_x', 2500, self.start, StripeInvoicePayment.PENDING)  # nobody's: not disclosed
+        self.assertEqual(self.metric(21)['value'],
+                         '1/4 (25.0%) paid; median 2.0 hours, mean 2.0 hours. '
+                         '1 invoice awaiting Stripe verification, not counted yet. ' + self.note())
+
+    def test_no_payments_yet_still_discloses_pending_invoices(self):
+        a = self.members[0]
+        Subscription.objects.create(user=a, plan='FOUNDER_PREMIUM', stripe_customer_id='cus_a',
+                                    stripe_subscription_id='sub_a', status='active')
+        self.invoice('in_w1', 'sub_a', 2500, a.date_joined, StripeInvoicePayment.PENDING)
+        self.invoice('in_w2', 'sub_a', 2500, a.date_joined, StripeInvoicePayment.PENDING)
+        self.assertEqual(self.metric(21)['value'],
+                         'No confirmed live payments yet (0/4 (0.0%) paid). '
+                         '2 invoices awaiting Stripe verification, not counted yet. ' + self.note())

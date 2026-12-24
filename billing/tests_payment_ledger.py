@@ -5,20 +5,30 @@ the ledger sees exactly the object type production sends. Times are Stripe event
 times; the earliest wins, so duplicate and out-of-order deliveries are harmless.
 """
 import json
+import time
 from datetime import datetime, timedelta, timezone as dt_timezone
+from io import StringIO
 from unittest import mock
 
 import stripe
+from celery.exceptions import Retry
 from django.contrib.auth import get_user_model
+from django.core.management import call_command
 from django.test import TestCase, override_settings
 from django.urls import reverse
+from django.utils import timezone
+from kombu.exceptions import OperationalError
+
+from config.celery import app as celery_app
 
 from matchmaking.models import Application
 from matchmaking.tests import _mock_embedding_generation
 from zelda_api.vector_models import DocumentSource
 from .models import (StripeCheckoutRecord as Record, StripeInvoicePayment, Subscription,
                      TruthDeltaCreditPurchase, ZeldaOrder)
-from .payment_ledger import checkout_outcomes, first_live_payments, record_checkout_opened
+from .payment_ledger import (LEASE, _retrieve_invoice, checkout_outcomes, claim_overdue_invoices,
+                             first_live_payments, record_checkout_opened, verify_invoice)
+from .tasks import recover_launch_invoices_on_worker_start
 from .tests import FAKE_STRIPE_SETTINGS
 from .tests_webhook_signed import SIGNING_SECRET, _signature_header
 
@@ -26,8 +36,19 @@ User = get_user_model()
 T0 = 1_800_000_000  # a fixed Stripe timestamp
 
 
+PENDING, VERIFIED, REJECTED = StripeInvoicePayment.PENDING, StripeInvoicePayment.VERIFIED, StripeInvoicePayment.REJECTED
+VERIFY_TASK = celery_app.tasks['billing.tasks.verify_launch_invoice']
+RECOVER_TASK = celery_app.tasks['billing.tasks.recover_launch_invoice_verification']
+
+
 def at(seconds):
     return datetime.fromtimestamp(T0 + seconds, tz=dt_timezone.utc)
+
+
+def stripe_invoice(invoice_id, paid, off_stripe=0, livemode=True, **overrides):
+    """Stripe's answer to an invoice lookup with amount_paid_off_stripe expanded."""
+    return stripe.Invoice.construct_from({'id': invoice_id, 'object': 'invoice', 'livemode': livemode,
+                                          'amount_paid': paid, 'amount_paid_off_stripe': off_stripe, **overrides}, None)
 
 
 @override_settings(PASSWORD_HASHERS=['django.contrib.auth.hashers.MD5PasswordHasher'],
@@ -37,6 +58,20 @@ class LedgerWebhookTests(TestCase):
         self.user = User.objects.create_user('ledger_buyer', password='x')
         self.document = DocumentSource.objects.bulk_create([DocumentSource(
             uploaded_by=self.user, filename='deck.pdf', source_entity='Co', is_product_input=True)])[0]
+        # The webhook only queues verification; tests run the queued task themselves.
+        queue = mock.patch.object(VERIFY_TASK, 'apply_async')
+        self.queue = queue.start()
+        self.addCleanup(queue.stop)
+
+    def queued(self):
+        return [call.args[0][0] for call in self.queue.call_args_list]
+
+    def verify(self, invoice_id, answer):
+        """Run one background verification with Stripe's answer (or failure) mocked."""
+        retrieve = mock.Mock(side_effect=answer) if isinstance(answer, Exception) else mock.Mock(return_value=answer)
+        with mock.patch('billing.payment_ledger._retrieve_invoice', retrieve):
+            outcome = VERIFY_TASK.apply(args=(invoice_id,)).get()
+        return outcome, retrieve
 
     def post(self, event_type, obj, created, livemode=True, event_id='evt_1'):
         obj = {'livemode': livemode, **obj}
@@ -77,12 +112,13 @@ class LedgerWebhookTests(TestCase):
         return obj
 
     def post_invoice(self, invoice, created, *, off_stripe=0, livemode=True):
-        verified = stripe.Invoice.construct_from({
-            'id': invoice['id'], 'livemode': livemode, 'amount_paid': invoice['amount_paid'],
-            'amount_paid_off_stripe': off_stripe,
-        }, None)
-        with mock.patch('stripe.Invoice.retrieve', return_value=verified) as retrieve:
-            self.post('invoice.paid', invoice, created=created, livemode=livemode)
+        """invoice.paid through the webhook, then the verification task it queued, if any."""
+        before = len(self.queue.call_args_list)
+        self.post('invoice.paid', invoice, created=created, livemode=livemode)
+        retrieve = mock.Mock(return_value=stripe_invoice(invoice['id'], invoice['amount_paid'], off_stripe, livemode))
+        with mock.patch('billing.payment_ledger._retrieve_invoice', retrieve):
+            for call in self.queue.call_args_list[before:]:
+                VERIFY_TASK.apply(args=call.args[0]).get()
         return retrieve
 
     # ── Duplicates and ordering ─────────────────────────────────────────────
@@ -163,44 +199,48 @@ class LedgerWebhookTests(TestCase):
         self.post_invoice(self.invoice('in_live_first', 2500, paid_offset=14 * 86400), created=14 * 86400 + 5)
         self.assertEqual(first_live_payments([self.user.pk]), {self.user.pk: at(14 * 86400)})
 
-    def test_manually_paid_invoice_after_trial_does_not_count(self):
+    def trial(self):
         self.post('checkout.session.completed',
                   self.membership_session(amount=0, payment_status='no_payment_required'), created=10)
+
+    def test_manually_paid_invoice_after_trial_does_not_count(self):
+        self.trial()
         retrieve = self.post_invoice(self.invoice('in_live_manual', 2500, paid_offset=20), created=21,
                                      off_stripe=2500)
-        retrieve.assert_called_once_with('in_live_manual', expand=['amount_paid_off_stripe'])
-        self.assertEqual(StripeInvoicePayment.objects.get().amount_paid, 0)
+        retrieve.assert_called_once_with('in_live_manual')
+        payment = StripeInvoicePayment.objects.get()
+        self.assertEqual((payment.verification, payment.amount_paid, payment.amount_collected), (VERIFIED, 2500, 0))
         self.assertEqual(first_live_payments([self.user.pk]), {})
         self.post_invoice(self.invoice('in_live_collected', 2500, paid_offset=40), created=41)
         self.assertEqual(first_live_payments([self.user.pk]), {self.user.pk: at(40)})
 
     def test_mixed_invoice_records_only_the_stripe_collected_amount(self):
-        self.post('checkout.session.completed',
-                  self.membership_session(amount=0, payment_status='no_payment_required'), created=10)
+        self.trial()
         self.post_invoice(self.invoice('in_live_mixed', 2500, paid_offset=20), created=21, off_stripe=1500)
-        self.assertEqual(StripeInvoicePayment.objects.get().amount_paid, 1000)
+        self.assertEqual(StripeInvoicePayment.objects.get().amount_collected, 1000)
         self.assertEqual(first_live_payments([self.user.pk]), {self.user.pk: at(20)})
 
-    def test_unverified_invoice_does_not_count(self):
-        invoice = self.invoice('in_live_unverified', 2500, paid_offset=20)
-        base = {'id': invoice['id'], 'livemode': True, 'amount_paid': 2500}
-        for verified in (base, {**base, 'amount_paid_off_stripe': 3000},
-                         {**base, 'livemode': False, 'amount_paid_off_stripe': 0},
-                         {**base, 'id': 'in_wrong', 'amount_paid_off_stripe': 0}):
-            with self.subTest(verified=verified), mock.patch('stripe.Invoice.retrieve', return_value=verified), \
-                    self.assertLogs('billing.payment_ledger', level='WARNING'):
-                self.post('invoice.paid', invoice, created=21)
-                self.assertFalse(StripeInvoicePayment.objects.exists())
+    def test_a_mismatched_stripe_answer_is_rejected_and_never_counts(self):
+        self.trial()
+        answers = {'in_live_bad0': stripe_invoice('in_live_bad0', 2500, livemode=False),
+                   'in_live_bad1': stripe_invoice('in_live_bad1', 2500, id='in_other'),
+                   'in_live_bad2': stripe_invoice('in_live_bad2', 2500, off_stripe=3000)}
+        for invoice_id, answer in answers.items():
+            with self.subTest(invoice_id):
+                self.post('invoice.paid', self.invoice(invoice_id, 2500, paid_offset=20), created=21)
+                with self.assertLogs('billing.payment_ledger', level='WARNING'):
+                    outcome, _ = self.verify(invoice_id, answer)
+                self.assertEqual(outcome, 'rejected')
+                self.assertEqual(StripeInvoicePayment.objects.get(stripe_invoice_id=invoice_id).verification, REJECTED)
+        self.assertEqual(first_live_payments([self.user.pk]), {})
 
-    def test_invoice_lookup_failure_does_not_block_the_webhook(self):
-        self.post('checkout.session.completed',
-                  self.membership_session(amount=0, payment_status='no_payment_required'), created=10)
-        with mock.patch('stripe.Invoice.retrieve', side_effect=stripe.APIConnectionError('unavailable')), \
-                mock.patch('matchmaking.product_analytics.track') as track, \
-                self.assertLogs('billing.payment_ledger', level='WARNING'):
-            self.post('invoice.paid', self.invoice('in_live_unavailable', 2500, paid_offset=20), created=21)
-        self.assertTrue(any(call.args[0] == 'purchase_completed' for call in track.call_args_list))
-        self.assertFalse(StripeInvoicePayment.objects.exists())
+    def test_an_incomplete_stripe_answer_stays_pending(self):
+        self.trial()
+        self.post('invoice.paid', self.invoice('in_live_partial', 2500, paid_offset=20), created=21)
+        answer = stripe.Invoice.construct_from({'id': 'in_live_partial', 'livemode': True, 'amount_paid': 2500}, None)
+        with self.assertLogs('billing.payment_ledger', level='WARNING'):
+            outcome, _ = self.verify('in_live_partial', answer)
+        self.assertEqual((outcome, StripeInvoicePayment.objects.get().verification), ('retry', PENDING))
         self.assertEqual(first_live_payments([self.user.pk]), {})
 
     def test_invoice_before_checkout_completed_is_still_attributed(self):
@@ -233,6 +273,168 @@ class LedgerWebhookTests(TestCase):
         self.assertEqual(Record.objects.get().purpose, 'truth_delta_credit_pack')
         self.assertEqual(first_live_payments([self.user.pk]), {self.user.pk: at(20)})
 
+    # ── Background verification ─────────────────────────────────────────────
+
+    def test_the_webhook_never_waits_for_stripe_and_queues_only_after_billing(self):
+        self.trial()
+        order = []
+        slow_stripe = mock.Mock(side_effect=lambda *a, **k: time.sleep(5))
+        self.queue.side_effect = lambda *a, **k: order.append('queued')
+        with mock.patch('billing.payment_ledger._retrieve_invoice', slow_stripe), \
+                mock.patch('matchmaking.product_analytics.track',
+                           side_effect=lambda name, *a, **k: order.append(name)):
+            started = time.monotonic()
+            self.post('invoice.paid', self.invoice('in_live_slow', 2500, paid_offset=20), created=21)
+            elapsed = time.monotonic() - started
+        slow_stripe.assert_not_called()
+        self.assertLess(elapsed, 2)
+        self.assertEqual(order.count('queued'), 1)
+        self.assertLess(order.index('purchase_completed'), order.index('queued'))  # billing handler first
+        self.assertEqual(self.queue.call_args, mock.call(('in_live_slow',), retry=False))
+        payment = StripeInvoicePayment.objects.get()
+        self.assertEqual((payment.verification, payment.amount_collected, payment.paid_at), (PENDING, None, at(20)))
+        self.assertEqual(first_live_payments([self.user.pk]), {})
+
+    def test_unavailable_stripe_keeps_it_pending_then_it_counts_once_at_its_payment_time(self):
+        self.trial()
+        self.post('invoice.paid', self.invoice('in_live_late', 2500, paid_offset=20), created=21)
+        with self.assertLogs('billing.payment_ledger', level='WARNING'):
+            outcome, _ = self.verify('in_live_late', stripe.APIConnectionError('Request timed out'))
+        payment = StripeInvoicePayment.objects.get()
+        self.assertEqual((outcome, payment.verification, payment.verification_attempts), ('retry', PENDING, 1))
+        self.assertEqual(payment.last_verification_error, 'APIConnectionError')
+        # Recovery waits out the task's own retry (60 s) plus the lease.
+        self.assertGreater(payment.next_verification_at, timezone.now() + LEASE + timedelta(seconds=50))
+        with self.assertLogs('billing.payment_ledger', level='WARNING'):
+            self.verify('in_live_late', stripe.APIConnectionError('Request timed out'))
+        payment.refresh_from_db()
+        self.assertEqual(payment.verification_attempts, 2)
+        self.assertGreater(payment.next_verification_at, timezone.now() + LEASE + timedelta(seconds=110))
+        self.assertEqual(first_live_payments([self.user.pk]), {})
+
+        outcome, retrieve = self.verify('in_live_late', stripe_invoice('in_live_late', 2500))
+        payment.refresh_from_db()
+        self.assertEqual((outcome, payment.verification, payment.amount_collected), ('verified', VERIFIED, 2500))
+        self.assertEqual(payment.paid_at, at(20))  # Stripe's payment time, not the verification time
+        self.assertEqual(first_live_payments([self.user.pk]), {self.user.pk: at(20)})
+
+        # A duplicate task, a redelivered event and a recovery pass change nothing.
+        outcome, retrieve = self.verify('in_live_late', stripe_invoice('in_live_late', 2500, off_stripe=2500))
+        self.assertEqual(outcome, 'done')
+        retrieve.assert_not_called()
+        queued = len(self.queued())
+        self.post('invoice.paid', self.invoice('in_live_late', 2500, paid_offset=20), created=40)
+        self.assertEqual(len(self.queued()), queued)
+        self.assertEqual(claim_overdue_invoices(now=timezone.now() + timedelta(days=30)), [])
+        payment.refresh_from_db()
+        self.assertEqual((StripeInvoicePayment.objects.count(), payment.verification, payment.amount_collected,
+                          payment.verification_attempts), (1, VERIFIED, 2500, 3))
+        self.assertEqual(first_live_payments([self.user.pk]), {self.user.pk: at(20)})
+
+    def test_two_racing_verifications_record_the_first_finished_answer_only(self):
+        self.trial()
+        self.post('invoice.paid', self.invoice('in_live_race', 2500, paid_offset=20), created=21)
+        outcomes = []
+
+        def first_task_waiting_on_stripe(invoice_id):
+            # While this task waits on Stripe (no lock held), a second task verifies the invoice.
+            with mock.patch('billing.payment_ledger._retrieve_invoice',
+                            return_value=stripe_invoice(invoice_id, 2500, off_stripe=2500)):
+                outcomes.append(verify_invoice(invoice_id))
+            return stripe_invoice(invoice_id, 2500)
+
+        with mock.patch('billing.payment_ledger._retrieve_invoice', side_effect=first_task_waiting_on_stripe):
+            outcomes.append(verify_invoice('in_live_race'))
+        payment = StripeInvoicePayment.objects.get()
+        self.assertEqual(outcomes, ['verified', 'done'])
+        self.assertEqual((payment.verification, payment.amount_collected, payment.verification_attempts),
+                         (VERIFIED, 0, 1))
+        self.assertEqual(first_live_payments([self.user.pk]), {})
+
+    def test_the_task_retries_with_backoff_then_leaves_it_to_recovery(self):
+        self.trial()
+        self.post('invoice.paid', self.invoice('in_live_retry', 2500, paid_offset=20), created=21)
+        with mock.patch('billing.payment_ledger._retrieve_invoice', side_effect=stripe.APIConnectionError('down')), \
+                mock.patch.object(VERIFY_TASK, 'retry', side_effect=Retry()) as retry, \
+                self.assertLogs('billing.payment_ledger', level='WARNING'):
+            VERIFY_TASK.push_request(retries=0, is_eager=False)
+            try:
+                with self.assertRaises(Retry):
+                    VERIFY_TASK.run('in_live_retry')
+            finally:
+                VERIFY_TASK.pop_request()
+            retry.assert_called_once_with(countdown=60)
+            VERIFY_TASK.push_request(retries=VERIFY_TASK.max_retries, is_eager=False)
+            try:
+                self.assertEqual(VERIFY_TASK.run('in_live_retry'), 'retry')  # spent: no more retries, no error
+            finally:
+                VERIFY_TASK.pop_request()
+        retry.assert_called_once()
+        payment = StripeInvoicePayment.objects.get()
+        self.assertEqual((payment.verification, payment.verification_attempts), (PENDING, 2))
+
+    def test_the_stripe_lookup_is_bounded_and_requests_the_off_stripe_amount(self):
+        with mock.patch('billing.payment_ledger.stripe.StripeClient') as client_class:
+            _retrieve_invoice('in_live_x')
+        kwargs = client_class.call_args.kwargs
+        self.assertEqual(kwargs['max_network_retries'], 0)
+        self.assertIsInstance(kwargs['http_client'], stripe.RequestsClient)
+        self.assertEqual(kwargs['http_client']._timeout, (3.05, 10))
+        client_class.return_value.v1.invoices.retrieve.assert_called_once_with(
+            'in_live_x', params={'expand': ['amount_paid_off_stripe']})
+
+    def test_a_queue_outage_leaves_it_pending_and_a_later_webhook_recovers_it(self):
+        self.trial()
+        self.queue.side_effect = OperationalError('broker unavailable')
+        with self.assertLogs('billing.payment_ledger', level='WARNING') as logs:
+            started = time.monotonic()
+            self.post('invoice.paid', self.invoice('in_live_outage', 2500, paid_offset=20), created=21)
+            elapsed = time.monotonic() - started
+        self.assertLess(elapsed, 2)
+        self.assertIn('queue unavailable', '\n'.join(logs.output))
+        payment = StripeInvoicePayment.objects.get()
+        self.assertEqual(payment.verification, PENDING)
+        self.assertLessEqual(payment.next_verification_at, timezone.now())  # released for recovery
+        self.queue.side_effect = None
+        self.queue.reset_mock()
+        self.post('checkout.session.expired', self.membership_session(session_id='cs_live_other', subscription='',
+                                                                        payment_status='unpaid'), created=30)
+        self.assertEqual(self.queued(), ['in_live_outage'])
+        self.post('checkout.session.expired', self.membership_session(session_id='cs_live_other2', subscription='',
+                                                                        payment_status='unpaid'), created=31)
+        self.assertEqual(self.queued(), ['in_live_outage'])  # leased: not queued twice
+        outcome, _ = self.verify('in_live_outage', stripe_invoice('in_live_outage', 2500))
+        self.assertEqual(outcome, 'verified')
+        self.assertEqual(first_live_payments([self.user.pk]), {self.user.pk: at(20)})
+
+    def test_a_worker_start_recovers_stranded_invoices(self):
+        self.trial()
+        self.post('invoice.paid', self.invoice('in_live_stranded', 2500, paid_offset=20), created=21)
+        # The queued task was lost (worker killed, broker flushed) and its lease ran out.
+        StripeInvoicePayment.objects.update(next_verification_at=timezone.now() - timedelta(minutes=1))
+        with mock.patch.object(RECOVER_TASK, 'apply_async') as recover:
+            recover_launch_invoices_on_worker_start(sender=None)
+        recover.assert_called_once_with(countdown=15, retry=False)
+        self.queue.reset_mock()
+        self.assertEqual(RECOVER_TASK.apply().get(), 1)
+        self.assertEqual(self.queued(), ['in_live_stranded'])
+        self.assertEqual(RECOVER_TASK.apply().get(), 0)  # leased now
+        outcome, _ = self.verify('in_live_stranded', stripe_invoice('in_live_stranded', 2500))
+        self.assertEqual((outcome, first_live_payments([self.user.pk])), ('verified', {self.user.pk: at(20)}))
+
+    def test_the_recovery_command_verifies_without_a_worker(self):
+        self.trial()
+        self.post('invoice.paid', self.invoice('in_live_cmd', 2500, paid_offset=20), created=21)
+        out = StringIO()
+        with mock.patch('billing.payment_ledger._retrieve_invoice',
+                        return_value=stripe_invoice('in_live_cmd', 2500)) as retrieve:
+            call_command('verify_launch_invoices', stdout=out)
+            retrieve.assert_not_called()  # its queued task still holds it
+            call_command('verify_launch_invoices', '--include-queued', stdout=out)
+        retrieve.assert_called_once_with('in_live_cmd')
+        self.assertIn('1 pending invoice(s) attempted: verified 1, rejected 0, retry 0, done 0.', out.getvalue())
+        self.assertEqual(first_live_payments([self.user.pk]), {self.user.pk: at(20)})
+
     # ── Sandbox ─────────────────────────────────────────────────────────────
 
     def test_sandbox_is_recorded_as_not_live_and_never_counted(self):
@@ -245,8 +447,10 @@ class LedgerWebhookTests(TestCase):
                                                   subscription='sub_test', customer='cus_test'),
                                      created=10, livemode=False)
         retrieve.assert_not_called()
+        self.assertEqual(self.queued(), [])
         self.assertEqual(set(Record.objects.values_list('livemode', flat=True)), {False})
-        self.assertFalse(StripeInvoicePayment.objects.get().livemode)
+        sandbox = StripeInvoicePayment.objects.get()
+        self.assertEqual((sandbox.livemode, sandbox.verification), (False, StripeInvoicePayment.NOT_NEEDED))
         counts, _ = checkout_outcomes([self.user.pk], at(10))
         self.assertEqual(sum(counts.values()), 0)
         self.assertEqual(first_live_payments([self.user.pk]), {})

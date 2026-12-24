@@ -4,14 +4,21 @@ Recording never raises into checkout or the webhook: a failure is logged and the
 billing flow carries on exactly as before. Nothing here grants access or touches
 an order. Live mode comes from Stripe's own `livemode` flag; Sandbox sessions are
 recorded as not live and excluded by every reader.
+
+A positive live invoice is stored as pending and verified in the background (see
+verify_invoice): the webhook never calls Stripe, so a slow or unavailable Stripe
+API cannot delay the billing handlers.
 """
 import logging
-from datetime import datetime, timezone as dt_timezone
+from datetime import datetime, timedelta, timezone as dt_timezone
 
 import stripe
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.db import IntegrityError, transaction
 from django.db.migrations.recorder import MigrationRecorder
+from django.db.models import Q
+from django.utils import timezone
 
 from .models import StripeCheckoutRecord as Record, StripeInvoicePayment, Subscription
 
@@ -25,6 +32,16 @@ CHECKOUT_EVENTS = (
 # A terminal state is never replaced; only open/pending move forward.
 TERMINAL = {Record.PAID, Record.NO_PAYMENT, Record.FAILED, Record.EXPIRED}
 FINISHED = TERMINAL | {Record.PENDING}  # the customer completed or abandoned Checkout
+
+# One verification attempt waits at most this long on Stripe (connect, read), with no SDK retries;
+# the background task retries with backoff instead.
+STRIPE_TIMEOUT = (3.05, 10)
+RETRY_BASE_SECONDS, RETRY_MAX_SECONDS = 60, 6 * 3600
+# An invoice handed to the queue is not handed over again for this long; after that, recovery
+# (worker start, later webhooks, the verify_launch_invoices command) treats it as stranded.
+LEASE = timedelta(minutes=15)
+RECOVERY_BATCH = 25
+Invoice = StripeInvoicePayment
 
 
 def _plain(obj):
@@ -152,14 +169,20 @@ def record_checkout_opened(session):
 
 
 def record_stripe_event(event):
-    """Called by the webhook after signature verification, before any billing handler."""
+    """Called by the webhook after signature verification, before any billing handler.
+
+    Database writes only; it never calls Stripe. Returns the IDs of live invoices
+    that now await verification, for queue_invoice_verification() to hand to the
+    background task once the billing handlers have run. Never raises.
+    """
+    pending = []
     try:
         event = _plain(event) or {}
         event_type = event.get('type')
         obj = _plain((event.get('data') or {}).get('object')) or {}
         at = _time(event.get('created'))
         if at is None:
-            return
+            return pending
         if event_type in CHECKOUT_EVENTS and str(obj.get('id') or '').startswith('cs_'):
             with transaction.atomic():
                 record = _locked_record(obj, event)
@@ -167,9 +190,10 @@ def record_stripe_event(event):
                 _apply(record, event_type, obj, at)
                 record.save()
         elif event_type == 'invoice.paid' and obj.get('id'):
-            _record_invoice(event, obj, at)
+            pending = _record_invoice(event, obj, at)
     except Exception:
         logger.warning('Checkout session ledger unavailable for a Stripe event', exc_info=True)
+    return pending
 
 
 def _invoice_subscription(invoice):
@@ -179,39 +203,148 @@ def _invoice_subscription(invoice):
 
 
 def _record_invoice(event, invoice, at):
+    """Store the invoice keyed by its Stripe ID. A positive live amount is pending until
+    verified; a Sandbox or $0 invoice needs no lookup. Stripe's own payment time is kept,
+    and a redelivery can only move it earlier."""
     amount = _amount(invoice.get('amount_paid'))
     if amount is None:
-        return
+        return []
     live = _live(invoice, event)
-    if live and amount > 0:
-        # invoice.paid also fires when payment is recorded outside Stripe.
-        verified = _plain(stripe.Invoice.retrieve(invoice['id'], expand=['amount_paid_off_stripe'])) or {}
-        paid = _amount(verified.get('amount_paid'))
-        off_stripe = _amount(verified.get('amount_paid_off_stripe'))
-        if (verified.get('id') != invoice['id'] or verified.get('livemode') is not True
-                or paid is None or off_stripe is None or off_stripe > paid):
-            logger.warning('Stripe invoice payment could not be verified for the launch ledger')
-            return
-        amount = paid - off_stripe
+    needs_lookup = live and amount > 0
     paid_at = _time((invoice.get('status_transitions') or {}).get('paid_at')) or at
+    invoice_id = _text(invoice['id'], 255)
     with transaction.atomic():
         try:
             with transaction.atomic():
-                payment, created = StripeInvoicePayment.objects.get_or_create(
-                    stripe_invoice_id=_text(invoice['id'], 255), defaults={
-                        'livemode': live, 'amount_paid': amount, 'paid_at': paid_at,
-                        'stripe_customer_id': _text(invoice.get('customer'), 255),
-                        'stripe_subscription_id': _invoice_subscription(invoice),
-                        'currency': _text(invoice.get('currency'), 3).lower(),
-                        'billing_reason': _text(invoice.get('billing_reason'), 40),
-                    })
+                payment, created = Invoice.objects.get_or_create(stripe_invoice_id=invoice_id, defaults={
+                    'livemode': live, 'amount_paid': amount, 'paid_at': paid_at,
+                    'stripe_customer_id': _text(invoice.get('customer'), 255),
+                    'stripe_subscription_id': _invoice_subscription(invoice),
+                    'currency': _text(invoice.get('currency'), 3).lower(),
+                    'billing_reason': _text(invoice.get('billing_reason'), 40),
+                    'verification': Invoice.PENDING if needs_lookup else Invoice.NOT_NEEDED,
+                    'amount_collected': None if needs_lookup or not live else 0,
+                    # The webhook hands it to the queue itself; recovery waits out this lease.
+                    'next_verification_at': timezone.now() + LEASE if needs_lookup else None,
+                })
         except IntegrityError:
             created = False
         if not created:
-            payment = StripeInvoicePayment.objects.select_for_update().get(stripe_invoice_id=invoice['id'])
+            payment = Invoice.objects.select_for_update().get(stripe_invoice_id=invoice_id)
             if paid_at < payment.paid_at:
                 payment.paid_at = paid_at
                 payment.save(update_fields=['paid_at'])
+    return [invoice_id] if created and needs_lookup else []
+
+
+# ── Background verification ──────────────────────────────────────────────────
+
+def queue_invoice_verification(invoice_ids=()):
+    """Called by the webhook after its billing handlers have run. Hands new pending
+    invoices to the background task, plus any whose verification is overdue (a queue
+    outage, a worker that stopped), so ordinary webhook traffic recovers them without
+    a scheduler. Gives up on the first queue failure and never raises."""
+    try:
+        ids = list(invoice_ids)
+        ids += [i for i in claim_overdue_invoices() if i not in ids]
+        enqueue_verification(ids)
+    except Exception:
+        logger.warning('Launch invoice verification could not be queued', exc_info=True)
+
+
+def claim_overdue_invoices(limit=RECOVERY_BATCH, now=None, include_leased=False):
+    """Pending live invoices due for another attempt, leased so concurrent callers do not
+    queue the same invoice twice. include_leased also takes ones a queue already holds."""
+    now = now or timezone.now()
+    due = Q(next_verification_at__isnull=True) | Q(next_verification_at__lte=now)
+    with transaction.atomic():
+        rows = Invoice.objects.select_for_update(skip_locked=True).filter(verification=Invoice.PENDING, livemode=True)
+        if not include_leased:
+            rows = rows.filter(due)
+        ids = list(rows.order_by('next_verification_at', 'pk').values_list('stripe_invoice_id', flat=True)[:limit])
+        if ids:
+            Invoice.objects.filter(stripe_invoice_id__in=ids).update(next_verification_at=now + LEASE)
+    return ids
+
+
+def enqueue_verification(invoice_ids):
+    """Queue one verification task per invoice. The broker is not retried: on the first
+    failure the remaining invoices are released for the next recovery pass."""
+    from .tasks import verify_launch_invoice
+    invoice_ids = list(invoice_ids)
+    for index, invoice_id in enumerate(invoice_ids):
+        try:
+            verify_launch_invoice.apply_async((invoice_id,), retry=False)
+        except Exception:
+            logger.warning('Launch invoice verification queue unavailable; %d invoice(s) left for recovery',
+                           len(invoice_ids) - index, exc_info=True)
+            Invoice.objects.filter(stripe_invoice_id__in=invoice_ids[index:], verification=Invoice.PENDING).update(
+                next_verification_at=timezone.now())
+            return index
+    return len(invoice_ids)
+
+
+def retry_delay(attempts):
+    """Seconds before attempt number attempts + 1."""
+    return min(RETRY_BASE_SECONDS * 2 ** max(attempts - 1, 0), RETRY_MAX_SECONDS)
+
+
+def _retrieve_invoice(invoice_id):
+    """Stripe's view of the invoice, with the off-Stripe amount (API 2026-05-27 and later).
+    A dedicated client: bounded timeouts and no SDK retries, whatever the global settings."""
+    client = stripe.StripeClient(settings.STRIPE_SECRET_KEY, max_network_retries=0,
+                                 http_client=stripe.RequestsClient(timeout=STRIPE_TIMEOUT))
+    return client.v1.invoices.retrieve(invoice_id, params={'expand': ['amount_paid_off_stripe']})
+
+
+def verify_invoice(invoice_id):
+    """One verification attempt; the background task and the recovery command call it.
+
+    Returns 'verified', 'rejected', 'retry' (Stripe unavailable or incomplete; stays
+    pending) or 'done' (nothing to do). Idempotent: an invoice is verified at most once.
+    No row lock is held while Stripe is called.
+    """
+    if not Invoice.objects.filter(stripe_invoice_id=invoice_id, verification=Invoice.PENDING, livemode=True).exists():
+        return 'done'
+    try:
+        found = _plain(_retrieve_invoice(invoice_id)) or {}
+    except Exception as exc:  # timeouts, connection and API errors: try again later
+        return _attempt_failed(invoice_id, type(exc).__name__)
+    paid, off_stripe = _amount(found.get('amount_paid')), _amount(found.get('amount_paid_off_stripe'))
+    if paid is None or off_stripe is None:
+        return _attempt_failed(invoice_id, 'Stripe returned no amount_paid / amount_paid_off_stripe')
+    matches = found.get('id') == invoice_id and found.get('livemode') is True and off_stripe <= paid
+    with transaction.atomic():
+        payment = Invoice.objects.select_for_update().filter(stripe_invoice_id=invoice_id).first()
+        if payment is None or payment.verification != Invoice.PENDING:
+            return 'done'
+        payment.verification_attempts += 1
+        payment.next_verification_at = None
+        payment.verified_at = timezone.now()
+        if matches:
+            payment.verification, payment.amount_collected = Invoice.VERIFIED, paid - off_stripe
+            payment.last_verification_error = ''
+        else:
+            payment.verification = Invoice.REJECTED
+            payment.last_verification_error = 'Stripe returned a different, Sandbox or inconsistent invoice'
+            logger.warning('Stripe invoice %s did not match its invoice.paid event; not counted', invoice_id)
+        payment.save()
+        return 'verified' if matches else 'rejected'
+
+
+def _attempt_failed(invoice_id, reason):
+    with transaction.atomic():
+        payment = Invoice.objects.select_for_update().filter(stripe_invoice_id=invoice_id).first()
+        if payment is None or payment.verification != Invoice.PENDING:
+            return 'done'
+        payment.verification_attempts += 1
+        payment.last_verification_error = reason[:200]
+        # The task retries after retry_delay(); recovery steps in only if that retry never runs.
+        payment.next_verification_at = timezone.now() + timedelta(
+            seconds=retry_delay(payment.verification_attempts)) + LEASE
+        payment.save(update_fields=['verification_attempts', 'last_verification_error', 'next_verification_at'])
+    logger.warning('Stripe invoice verification attempt failed (%s); it stays pending', reason)
+    return 'retry'
 
 
 # ── Readers ──────────────────────────────────────────────────────────────────
@@ -234,13 +367,35 @@ def checkout_outcomes(user_ids, now):
     return counts, overdue
 
 
+def _invoice_owner():
+    """Maps an invoice's subscription or customer ID to a user, at read time."""
+    by_subscription, by_customer = {}, {}
+    for sub_id, customer_id, user_id in Subscription.objects.values_list(
+            'stripe_subscription_id', 'stripe_customer_id', 'user_id'):
+        by_subscription[sub_id] = user_id
+        by_customer.setdefault(customer_id, user_id)
+    for sub_id, customer_id, user_id in Record.objects.filter(user__isnull=False, livemode=True).values_list(
+            'stripe_subscription_id', 'stripe_customer_id', 'user_id'):
+        if sub_id:
+            by_subscription.setdefault(sub_id, user_id)
+        if customer_id:
+            by_customer.setdefault(customer_id, user_id)
+
+    def owner(sub_id, customer_id):
+        if sub_id and sub_id in by_subscription:
+            return by_subscription[sub_id]
+        return by_customer.get(customer_id) if customer_id else None
+    return owner
+
+
 def first_live_payments(user_ids):
     """Earliest confirmed positive live payment per user, membership or product.
 
     Product, credit-pack and legacy valuation payments are Checkout sessions
     Stripe reported paid. Membership payments are the Checkout session's first
-    charge or any later invoice with a positive Stripe-collected amount. Invoices
-    are matched to users at read time.
+    charge or any later invoice whose Stripe-collected amount was verified as
+    positive, at the invoice's own payment time. Invoices are matched to users at
+    read time.
     """
     user_ids = set(user_ids)
     first = {}
@@ -254,22 +409,22 @@ def first_live_payments(user_ids):
     ).values_list('user_id', 'paid_at'):
         note(user_id, paid_at)
 
-    invoices = list(StripeInvoicePayment.objects.filter(livemode=True, amount_paid__gt=0).values_list(
-        'stripe_subscription_id', 'stripe_customer_id', 'paid_at'))
+    invoices = list(Invoice.objects.filter(
+        livemode=True, verification=Invoice.VERIFIED, amount_collected__gt=0,
+    ).values_list('stripe_subscription_id', 'stripe_customer_id', 'paid_at'))
     if invoices:
-        by_subscription, by_customer = {}, {}
-        for sub_id, customer_id, user_id in Subscription.objects.values_list(
-                'stripe_subscription_id', 'stripe_customer_id', 'user_id'):
-            by_subscription[sub_id] = user_id
-            by_customer.setdefault(customer_id, user_id)
-        for sub_id, customer_id, user_id in Record.objects.filter(user__isnull=False, livemode=True).values_list(
-                'stripe_subscription_id', 'stripe_customer_id', 'user_id'):
-            if sub_id:
-                by_subscription.setdefault(sub_id, user_id)
-            if customer_id:
-                by_customer.setdefault(customer_id, user_id)
+        owner = _invoice_owner()
         for sub_id, customer_id, paid_at in invoices:
-            note(by_subscription.get(sub_id) if sub_id else None, paid_at)
-            if not (sub_id and sub_id in by_subscription):
-                note(by_customer.get(customer_id) if customer_id else None, paid_at)
+            note(owner(sub_id, customer_id), paid_at)
     return first
+
+
+def pending_live_payments(user_ids):
+    """How many of these users' live invoices still await Stripe verification (not counted yet)."""
+    user_ids = set(user_ids)
+    pending = list(Invoice.objects.filter(livemode=True, verification=Invoice.PENDING).values_list(
+        'stripe_subscription_id', 'stripe_customer_id'))
+    if not pending:
+        return 0
+    owner = _invoice_owner()
+    return sum(1 for sub_id, customer_id in pending if owner(sub_id, customer_id) in user_ids)
