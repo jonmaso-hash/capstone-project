@@ -1,0 +1,85 @@
+name: Rehearsal - owner kit for billing 0010 + growth 0002
+
+# REHEARSAL ONLY: never merged. Runs the exact owner kit (sha256 manifest pinned below) on disposable PostgreSQL 18
+# with TLS, upgraded from production's 234 applied migrations with the production owner/app role split, while the old
+# release e0b4389 runs under the production container names. No secrets, no deploy, no production access: every
+# password and key is a dummy for throwaway containers.
+"on":
+  push:
+    branches: ["rehearsal/owner-kit-e0b1489"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CAND_SHA: e0b14896eba8e2a30d0cd08260a1db3434852fcb
+  OLD_SHA: e0b4389de5ca8bc587b94c6dc337a62ee94ef4ed
+  KIT_DIR: rehearsal/owner_kit_e0b1489/kit
+  KIT_MANIFEST_SHA256: 3d1d0b348369ba1ef27dae61d487c33ff1230bfcc17bd467a6c6bb6e62b37d82
+
+jobs:
+  owner-kit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - name: This branch is e0b1489 plus rehearsal files only, and the kit is the reviewed one
+        run: |
+          set -euo pipefail
+          git merge-base --is-ancestor "$CAND_SHA" HEAD
+          changed=$(git diff --name-only "$CAND_SHA" HEAD | grep -v -e '^rehearsal/owner_kit_e0b1489/' \
+                    -e '^.github/workflows/owner-kit-rehearsal.yml$' || true)
+          test -z "$changed" || { echo "unexpected changes outside the rehearsal: $changed"; exit 1; }
+          echo "manifest $(sha256sum rehearsal/owner_kit_e0b1489/kit.sha256)"
+          test "$(sha256sum rehearsal/owner_kit_e0b1489/kit.sha256 | cut -d' ' -f1)" = "$KIT_MANIFEST_SHA256"
+          (cd "$KIT_DIR" && sha256sum -c ../kit.sha256)
+          test "$(ls "$KIT_DIR" | sort | tr '\n' ' ')" = "README.md admin_db.sh admin_migrate.py env_from_container.py test_classify.py "
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
+          df -h / | tail -1
+      - name: Build the release image and the production image from their trees
+        run: |
+          set -euo pipefail
+          build() {  # sha
+            local sha=$1 tag="interlink-foundry:${1:0:7}"
+            local ctx="$RUNNER_TEMP/ctx-${sha:0:7}"
+            mkdir -p "$ctx"
+            git archive "$sha" | tar -x -C "$ctx"
+            test "$(tr -cd '\r' < "$ctx/docker-entrypoint.sh" | wc -c)" = 0
+            docker build -q --pull --label "org.opencontainers.image.revision=$sha" --build-arg "RELEASE_SHA=$sha" \
+              -t "$tag" "$ctx"
+            echo "$tag $(docker image inspect "$tag" --format '{{.Id}}')" | tee -a "$RUNNER_TEMP/image_ids.txt"
+            rm -rf "$ctx"
+          }
+          build "$CAND_SHA"
+          build "$OLD_SHA"
+          docker builder prune -af > /dev/null
+          df -h / | tail -1
+      - name: Disposable PostgreSQL 18 (pgvector) and Redis
+        run: |
+          if docker pull -q pgvector/pgvector:pg18; then echo "PG_IMAGE=pgvector/pgvector:pg18" >> "$GITHUB_ENV"
+          else
+            printf 'FROM postgres:18\nRUN apt-get update && apt-get install -y --no-install-recommends postgresql-18-pgvector && rm -rf /var/lib/apt/lists/*\n' > "$RUNNER_TEMP/Dockerfile.pg"
+            docker build -q -t kit-pg18-pgvector -f "$RUNNER_TEMP/Dockerfile.pg" "$RUNNER_TEMP"
+            echo "PG_IMAGE=kit-pg18-pgvector" >> "$GITHUB_ENV"
+          fi
+          docker pull -q redis:7-alpine
+      - name: Rehearse the owner kit
+        env:
+          REHEARSAL_OUT: ${{ runner.temp }}/kit-out
+        run: |
+          pip install -q pexpect
+          export CAND_IMAGE="interlink-foundry:${CAND_SHA:0:7}" OLD_IMAGE="interlink-foundry:${OLD_SHA:0:7}"
+          python3 rehearsal/owner_kit_e0b1489/kit_test.py
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: owner-kit-e0b1489-${{ github.run_id }}
+          retention-days: 14
+          path: |
+            ${{ runner.temp }}/image_ids.txt
+            ${{ runner.temp }}/kit-out/
