@@ -1,5 +1,6 @@
 import logging
 from celery import shared_task
+from celery.signals import worker_ready
 from django.db import transaction
 from django.utils import timezone
 from .models import ZeldaOrder
@@ -103,3 +104,33 @@ def monitor_zelda_order(self, order_id):
         ZeldaOrder.objects.filter(pk=order.pk, status='processing').update(status='failed', finished_at=timezone.now())
         order.refresh_from_db()
         notify(order)
+
+
+# ── Launch payment analytics: verifying invoices with Stripe ──────────────────
+# The webhook stores a positive live invoice as pending and queues this task; it
+# never calls Stripe itself. Each attempt waits at most payment_ledger.STRIPE_TIMEOUT.
+
+@shared_task(bind=True, max_retries=5, soft_time_limit=30, time_limit=45, ignore_result=True)
+def verify_launch_invoice(self, invoice_id):
+    from .payment_ledger import retry_delay, verify_invoice
+    outcome = verify_invoice(invoice_id)
+    if outcome == 'retry' and not self.request.is_eager and self.request.retries < self.max_retries:
+        # Stays pending either way; once these retries are spent, recovery picks it up.
+        raise self.retry(countdown=retry_delay(self.request.retries + 1))
+    return outcome
+
+
+@shared_task(soft_time_limit=30, time_limit=45, ignore_result=True)
+def recover_launch_invoice_verification():
+    """Re-queue pending invoices whose verification is overdue (a queue outage, a lost task)."""
+    from .payment_ledger import claim_overdue_invoices, enqueue_verification
+    return enqueue_verification(claim_overdue_invoices())
+
+
+@worker_ready.connect(dispatch_uid='billing.launch_invoice_verification.worker_ready')
+def recover_launch_invoices_on_worker_start(sender=None, **kwargs):
+    """A restarted worker recovers what an outage left pending. Production runs no beat."""
+    try:
+        recover_launch_invoice_verification.apply_async(countdown=15, retry=False)
+    except Exception:
+        logger.warning('Could not queue launch invoice recovery at worker start', exc_info=True)

@@ -234,3 +234,96 @@ class ZeldaReleaseOptIn(models.Model):
 
     def __str__(self):
         return f"{self.user.username} → {self.product}"
+
+
+class StripeCheckoutRecord(models.Model):
+    """What happened to one Stripe Checkout session, for launch payment analytics.
+
+    Written when a session is opened and from signed Stripe webhooks. It never
+    grants access or changes an order: the billing handlers stay the source of
+    truth for fulfilment. Times are Stripe's event times, never processing times,
+    and the earliest time wins so duplicate or out-of-order deliveries are harmless.
+    """
+
+    OPEN, PENDING, PAID, NO_PAYMENT, FAILED, EXPIRED = (
+        'open', 'pending', 'paid', 'no_payment_required', 'payment_failed', 'expired')
+    STATES = [
+        (OPEN, 'Open'), (PENDING, 'Completed, awaiting delayed payment'), (PAID, 'Paid'),
+        (NO_PAYMENT, 'Completed, no payment required'), (FAILED, 'Completed, delayed payment failed'),
+        (EXPIRED, 'Expired'),
+    ]
+
+    stripe_session_id = models.CharField(max_length=255, unique=True)
+    livemode = models.BooleanField()
+    mode = models.CharField(max_length=20, blank=True)
+    purpose = models.CharField(max_length=40, blank=True)
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+                             related_name='stripe_checkout_records')
+    stripe_customer_id = models.CharField(max_length=255, blank=True)
+    stripe_subscription_id = models.CharField(max_length=255, blank=True)
+    amount_total = models.PositiveIntegerField(null=True, blank=True)
+    currency = models.CharField(max_length=3, blank=True)
+    state = models.CharField(max_length=24, choices=STATES, default=OPEN)
+    opened_at = models.DateTimeField(null=True, blank=True)
+    expires_at = models.DateTimeField(null=True, blank=True)
+    completed_at = models.DateTimeField(null=True, blank=True)
+    paid_at = models.DateTimeField(null=True, blank=True)
+    failed_at = models.DateTimeField(null=True, blank=True)
+    expired_at = models.DateTimeField(null=True, blank=True)
+    recorded_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        indexes = [models.Index(fields=['user', 'livemode'])]
+
+    def __str__(self):
+        return f"{self.stripe_session_id} ({self.state})"
+
+
+class StripeInvoicePayment(models.Model):
+    """One paid Stripe invoice, keyed by invoice ID, for launch payment analytics.
+
+    The customer and subscription IDs are stored as Stripe sent them and matched
+    to a user when the dashboard reads them, so an invoice that arrives before
+    its checkout.session.completed event is still attributed.
+
+    invoice.paid also fires when an invoice is marked paid outside Stripe, and
+    the event cannot say so. A positive live invoice is therefore stored as
+    pending and verified later by a background task that asks Stripe for
+    amount_paid_off_stripe; only a verified, positive amount_collected counts.
+    """
+
+    PENDING = 'pending'
+    VERIFIED = 'verified'
+    REJECTED = 'rejected'
+    NOT_NEEDED = 'not_needed'
+    VERIFICATION_STATES = [
+        (PENDING, 'Awaiting Stripe verification'),
+        (VERIFIED, 'Verified with Stripe'),
+        (REJECTED, "Stripe's answer did not match the event"),
+        (NOT_NEEDED, 'No lookup needed (Sandbox or $0)'),
+    ]
+
+    stripe_invoice_id = models.CharField(max_length=255, unique=True)
+    livemode = models.BooleanField()
+    stripe_customer_id = models.CharField(max_length=255, blank=True)
+    stripe_subscription_id = models.CharField(max_length=255, blank=True)
+    amount_paid = models.PositiveIntegerField(help_text='amount_paid as the invoice.paid event reported it')
+    amount_collected = models.PositiveIntegerField(
+        null=True, blank=True, help_text='Paid through Stripe (amount_paid minus amount_paid_off_stripe), once verified')
+    currency = models.CharField(max_length=3, blank=True)
+    billing_reason = models.CharField(max_length=40, blank=True)
+    paid_at = models.DateTimeField(help_text="Stripe's own payment time; verification never changes it")
+    verification = models.CharField(max_length=12, choices=VERIFICATION_STATES, default=PENDING)
+    verification_attempts = models.PositiveIntegerField(default=0)
+    next_verification_at = models.DateTimeField(null=True, blank=True)
+    last_verification_error = models.CharField(max_length=200, blank=True)
+    verified_at = models.DateTimeField(null=True, blank=True)
+    recorded_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        indexes = [models.Index(fields=['stripe_customer_id']), models.Index(fields=['stripe_subscription_id']),
+                   models.Index(fields=['verification', 'next_verification_at'])]
+
+    def __str__(self):
+        return f"{self.stripe_invoice_id} ({self.amount_paid} {self.currency}, {self.verification})"

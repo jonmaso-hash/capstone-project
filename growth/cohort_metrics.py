@@ -5,7 +5,8 @@ from statistics import mean
 
 from django.utils import timezone
 
-from billing.models import Subscription, TruthDeltaCreditPurchase, ZeldaOrder
+from billing.models import StripeCheckoutRecord, Subscription, TruthDeltaCreditPurchase, ZeldaOrder
+from billing.payment_ledger import checkout_outcomes, first_live_payments, pending_live_payments, tracking_started_at
 from matchmaking.models import (
     Application, BuyerApplication, InvestorApplication, SellerApplication, PageEvent,
     InvestorInterestEvent, AcquisitionInterestEvent, PitchVideoView,
@@ -39,8 +40,8 @@ GROUPS = [
         ('Free → paid conversion by role', 'Needs a live subscription payment ledger; is_premium can reflect gifts/referrals and is not cash payment.'),
         ('First-month promo uptake', 'Needs paid invoice discount and promotion-code snapshots; checkout requests alone do not prove redemption.'),
         ('Month 1 → Month 2 renewal', 'Needs paid second invoice at the actual undiscounted price / promo users whose renewal invoice is due.'),
-        ('Stripe checkout abandonment', 'Needs checkout-created and Stripe expired/completed events for products and subscriptions; open sessions remain pending.'),
-        ('Signup → first payment', 'Needs live paid subscription invoices alongside product payments to identify the first payment accurately.'),
+        ('Stripe checkout abandonment', 'Live Checkout sessions (memberships, Zelda products, credit packs) that Stripe expired / sessions that expired or were completed. Completed includes delayed payments still pending or later failed: the customer did not abandon. Open sessions are shown separately and excluded. Sandbox is excluded; counted from when payment tracking began.'),
+        ('Signup → first payment', 'Time from signup to the earliest positive live payment Stripe confirmed: a paid Checkout session, a delayed payment that succeeded, or a membership invoice whose Stripe-collected amount Stripe verified (invoices marked paid outside Stripe never count). $0 trials and fully discounted first months count from the later paid invoice. Sandbox is excluded; counted from when payment tracking began.'),
         ('Net MRR & one-time revenue', 'Needs recurring price/interval, discounts and refunds from live invoices. One-time product revenue is shown separately below.'),
         ('Failed payments / involuntary churn', 'Needs invoice.payment_failed and payment-intent failure reasons, deduplicated by invoice/payment ID.'),
         ('Refunds & chargebacks', 'Needs live refund/dispute webhooks and a separate structured user-reported reason; do not infer a cause.'),
@@ -84,6 +85,57 @@ GROUPS = [
 
 def percentage(numerator, denominator):
     return f'{numerator}/{denominator} ({100 * numerator / denominator:.1f}%)' if denominator else 'N/A (no eligible users)'
+
+
+def duration(td):
+    hours = td.total_seconds() / 3600
+    return f'{hours:.1f} hours' if hours < 48 else f'{hours / 24:.1f} days'
+
+
+def tracking_note(cohort):
+    """When payment tracking began, and whether the cohort started before it."""
+    started = tracking_started_at()
+    if started is None:
+        return 'Payment tracking has not started (ledger migration not applied).'
+    note = f'Tracked from {started:%Y-%m-%d %H:%M} UTC.'
+    if cohort.starts_at < started:
+        note += ' Incomplete: the cohort started before payment tracking, so earlier sessions and payments are missing.'
+    return note
+
+
+def abandonment(user_ids, cohort, now):
+    counts, overdue = checkout_outcomes(user_ids, now)
+    expired = counts[StripeCheckoutRecord.EXPIRED]
+    completed = sum(counts[s] for s in (StripeCheckoutRecord.PAID, StripeCheckoutRecord.PENDING,
+                                        StripeCheckoutRecord.NO_PAYMENT, StripeCheckoutRecord.FAILED))
+    rate = (f'{expired}/{expired + completed} ({100 * expired / (expired + completed):.1f}%) expired'
+            if expired + completed else 'No finished live Checkout sessions yet')
+    open_note = f'{counts[StripeCheckoutRecord.OPEN]} still open'
+    if overdue:
+        open_note += f' ({overdue} past their expiry with no Stripe event yet)'
+    parts = [rate, open_note]
+    if counts[StripeCheckoutRecord.PENDING]:
+        parts.append(f'{counts[StripeCheckoutRecord.PENDING]} completed, awaiting delayed payment')
+    if counts[StripeCheckoutRecord.FAILED]:
+        parts.append(f'{counts[StripeCheckoutRecord.FAILED]} completed, delayed payment failed')
+    return '; '.join(parts) + '. ' + tracking_note(cohort)
+
+
+def first_payment(members, cohort):
+    joined = {m.user_id: m.joined_at for m in members if m.user_id}
+    first = first_live_payments(joined)
+    waits = sorted(first[uid] - joined[uid] for uid in first if first[uid] >= joined[uid])
+    pending = pending_live_payments(joined)
+    awaiting = (f' {pending} invoice{"s" if pending != 1 else ""} awaiting Stripe verification, not counted yet.'
+                if pending else '')
+    if not waits:
+        return (f'No confirmed live payments yet ({percentage(0, len(members))} paid).{awaiting} '
+                + tracking_note(cohort))
+    middle = len(waits) // 2
+    median = waits[middle] if len(waits) % 2 else (waits[middle - 1] + waits[middle]) / 2
+    average = sum(waits, timedelta(0)) / len(waits)
+    return (f'{percentage(len(waits), len(members))} paid; median {duration(median)}, '
+            f'mean {duration(average)}.{awaiting} ' + tracking_note(cohort))
 
 
 def build_dashboard(cohort, now=None):
@@ -217,6 +269,8 @@ def build_dashboard(cohort, now=None):
         40: '; '.join(retention), 42: '; '.join(power) or 'No observed actions yet',
         43: f'{len(risk)} users: ' + ', '.join(f'#{m.position}' for m in risk),
         47: f'{percentage(referrals.values("inviter_id").distinct().count(), size)} inviters; {referrals.count()} sent; {referrals.filter(status="ACCEPTED").count()} accepted',
+        20: abandonment(ids, cohort, now),
+        21: first_payment(members, cohort),
     }
     groups, ordinal = [], 0
     for title, rows in GROUPS:
