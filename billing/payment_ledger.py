@@ -182,13 +182,24 @@ def _record_invoice(event, invoice, at):
     amount = _amount(invoice.get('amount_paid'))
     if amount is None:
         return
+    live = _live(invoice, event)
+    if live and amount > 0:
+        # invoice.paid also fires when payment is recorded outside Stripe.
+        verified = _plain(stripe.Invoice.retrieve(invoice['id'], expand=['amount_paid_off_stripe'])) or {}
+        paid = _amount(verified.get('amount_paid'))
+        off_stripe = _amount(verified.get('amount_paid_off_stripe'))
+        if (verified.get('id') != invoice['id'] or verified.get('livemode') is not True
+                or paid is None or off_stripe is None or off_stripe > paid):
+            logger.warning('Stripe invoice payment could not be verified for the launch ledger')
+            return
+        amount = paid - off_stripe
     paid_at = _time((invoice.get('status_transitions') or {}).get('paid_at')) or at
     with transaction.atomic():
         try:
             with transaction.atomic():
                 payment, created = StripeInvoicePayment.objects.get_or_create(
                     stripe_invoice_id=_text(invoice['id'], 255), defaults={
-                        'livemode': _live(invoice, event), 'amount_paid': amount, 'paid_at': paid_at,
+                        'livemode': live, 'amount_paid': amount, 'paid_at': paid_at,
                         'stripe_customer_id': _text(invoice.get('customer'), 255),
                         'stripe_subscription_id': _invoice_subscription(invoice),
                         'currency': _text(invoice.get('currency'), 3).lower(),
@@ -228,8 +239,8 @@ def first_live_payments(user_ids):
 
     Product, credit-pack and legacy valuation payments are Checkout sessions
     Stripe reported paid. Membership payments are the Checkout session's first
-    charge or any later positive invoice (a $0 trial or fully discounted first
-    month pays on a later invoice). Invoices are matched to users at read time.
+    charge or any later invoice with a positive Stripe-collected amount. Invoices
+    are matched to users at read time.
     """
     user_ids = set(user_ids)
     first = {}

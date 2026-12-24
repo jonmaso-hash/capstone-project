@@ -104,9 +104,13 @@ carries on unchanged.
   with a count of open sessions past their expiry and no Stripe event yet.
 - **Card 21** = signup to the earliest positive live payment Stripe confirmed: a
   paid Checkout session, a delayed payment that succeeded, or a paid membership
-  invoice. A $0 trial or fully discounted first month counts from its first
-  positive invoice. Invoices are matched to users when the dashboard reads them,
-  so an invoice that arrives before its `checkout.session.completed` still counts.
+  invoice. For a positive live invoice, the ledger retrieves the invoice with
+  `amount_paid_off_stripe` and counts only the Stripe-collected portion. If the
+  lookup fails or the amounts cannot be verified, the invoice is omitted from
+  the metric and the webhook continues. A $0 trial or fully discounted first
+  month counts from its first positive Stripe-collected payment. Invoices are
+  matched to users when the dashboard reads them, so an invoice that arrives
+  before its `checkout.session.completed` still counts.
   The card shows payers / members with median and mean time.
 
 ### When reliable tracking begins

@@ -76,6 +76,15 @@ class LedgerWebhookTests(TestCase):
             obj['subscription'] = subscription
         return obj
 
+    def post_invoice(self, invoice, created, *, off_stripe=0, livemode=True):
+        verified = stripe.Invoice.construct_from({
+            'id': invoice['id'], 'livemode': livemode, 'amount_paid': invoice['amount_paid'],
+            'amount_paid_off_stripe': off_stripe,
+        }, None)
+        with mock.patch('stripe.Invoice.retrieve', return_value=verified) as retrieve:
+            self.post('invoice.paid', invoice, created=created, livemode=livemode)
+        return retrieve
+
     # ── Duplicates and ordering ─────────────────────────────────────────────
 
     def test_duplicate_completed_events_record_one_paid_session_at_the_first_time(self):
@@ -146,15 +155,56 @@ class LedgerWebhookTests(TestCase):
     def test_zero_dollar_trial_counts_from_the_first_positive_invoice(self):
         self.post('checkout.session.completed',
                   self.membership_session(amount=0, payment_status='no_payment_required'), created=10)
-        self.post('invoice.paid', self.invoice('in_live_trial', 0, paid_offset=10), created=11)
+        retrieve = self.post_invoice(self.invoice('in_live_trial', 0, paid_offset=10), created=11)
+        retrieve.assert_not_called()
         record = Record.objects.get()
         self.assertEqual((record.state, record.paid_at), (Record.NO_PAYMENT, None))
         self.assertEqual(first_live_payments([self.user.pk]), {})
-        self.post('invoice.paid', self.invoice('in_live_first', 2500, paid_offset=14 * 86400), created=14 * 86400 + 5)
+        self.post_invoice(self.invoice('in_live_first', 2500, paid_offset=14 * 86400), created=14 * 86400 + 5)
         self.assertEqual(first_live_payments([self.user.pk]), {self.user.pk: at(14 * 86400)})
 
+    def test_manually_paid_invoice_after_trial_does_not_count(self):
+        self.post('checkout.session.completed',
+                  self.membership_session(amount=0, payment_status='no_payment_required'), created=10)
+        retrieve = self.post_invoice(self.invoice('in_live_manual', 2500, paid_offset=20), created=21,
+                                     off_stripe=2500)
+        retrieve.assert_called_once_with('in_live_manual', expand=['amount_paid_off_stripe'])
+        self.assertEqual(StripeInvoicePayment.objects.get().amount_paid, 0)
+        self.assertEqual(first_live_payments([self.user.pk]), {})
+        self.post_invoice(self.invoice('in_live_collected', 2500, paid_offset=40), created=41)
+        self.assertEqual(first_live_payments([self.user.pk]), {self.user.pk: at(40)})
+
+    def test_mixed_invoice_records_only_the_stripe_collected_amount(self):
+        self.post('checkout.session.completed',
+                  self.membership_session(amount=0, payment_status='no_payment_required'), created=10)
+        self.post_invoice(self.invoice('in_live_mixed', 2500, paid_offset=20), created=21, off_stripe=1500)
+        self.assertEqual(StripeInvoicePayment.objects.get().amount_paid, 1000)
+        self.assertEqual(first_live_payments([self.user.pk]), {self.user.pk: at(20)})
+
+    def test_unverified_invoice_does_not_count(self):
+        invoice = self.invoice('in_live_unverified', 2500, paid_offset=20)
+        base = {'id': invoice['id'], 'livemode': True, 'amount_paid': 2500}
+        for verified in (base, {**base, 'amount_paid_off_stripe': 3000},
+                         {**base, 'livemode': False, 'amount_paid_off_stripe': 0},
+                         {**base, 'id': 'in_wrong', 'amount_paid_off_stripe': 0}):
+            with self.subTest(verified=verified), mock.patch('stripe.Invoice.retrieve', return_value=verified), \
+                    self.assertLogs('billing.payment_ledger', level='WARNING'):
+                self.post('invoice.paid', invoice, created=21)
+                self.assertFalse(StripeInvoicePayment.objects.exists())
+
+    def test_invoice_lookup_failure_does_not_block_the_webhook(self):
+        self.post('checkout.session.completed',
+                  self.membership_session(amount=0, payment_status='no_payment_required'), created=10)
+        with mock.patch('stripe.Invoice.retrieve', side_effect=stripe.APIConnectionError('unavailable')), \
+                mock.patch('matchmaking.product_analytics.track') as track, \
+                self.assertLogs('billing.payment_ledger', level='WARNING'):
+            self.post('invoice.paid', self.invoice('in_live_unavailable', 2500, paid_offset=20), created=21)
+        self.assertTrue(any(call.args[0] == 'purchase_completed' for call in track.call_args_list))
+        self.assertFalse(StripeInvoicePayment.objects.exists())
+        self.assertEqual(first_live_payments([self.user.pk]), {})
+
     def test_invoice_before_checkout_completed_is_still_attributed(self):
-        self.post('invoice.paid', self.invoice('in_live_race', 1250, paid_offset=8), created=9)
+        self.post_invoice(self.invoice('in_live_race', 1250, paid_offset=8), created=9)
         self.assertFalse(Subscription.objects.exists())
         self.assertEqual(first_live_payments([self.user.pk]), {})
         self.post('checkout.session.completed', self.membership_session(amount=1250), created=10)
@@ -163,14 +213,14 @@ class LedgerWebhookTests(TestCase):
     def test_duplicate_invoice_is_one_payment_and_legacy_invoice_shape_works(self):
         self.post('checkout.session.completed', self.membership_session(), created=100)
         for _ in range(2):
-            self.post('invoice.paid', self.invoice('in_live_legacy', 2500, paid_offset=50, nested=False), created=60)
+            self.post_invoice(self.invoice('in_live_legacy', 2500, paid_offset=50, nested=False), created=60)
         self.assertEqual(StripeInvoicePayment.objects.get().stripe_subscription_id, 'sub_live_1')
         self.assertEqual(first_live_payments([self.user.pk]), {self.user.pk: at(50)})
 
     def test_earliest_payment_across_membership_and_products(self):
         self.post('checkout.session.completed', self.order_session(), created=7200)
         self.post('checkout.session.completed', self.membership_session(), created=3600)
-        self.post('invoice.paid', self.invoice('in_live_m1', 2500, paid_offset=3590), created=3601)
+        self.post_invoice(self.invoice('in_live_m1', 2500, paid_offset=3590), created=3601)
         self.assertEqual(first_live_payments([self.user.pk]), {self.user.pk: at(3590)})
 
     def test_credit_pack_payment_counts(self):
@@ -191,8 +241,10 @@ class LedgerWebhookTests(TestCase):
         self.post('checkout.session.completed', self.membership_session(session_id='cs_test_m', subscription='sub_test',
                                                                          customer='cus_test'), created=10, livemode=False)
         # Invoice IDs look the same in both modes; only livemode marks this one as Sandbox.
-        self.post('invoice.paid', self.invoice('in_1SandboxShaped', 2500, 5, subscription='sub_test', customer='cus_test'),
-                  created=10, livemode=False)
+        retrieve = self.post_invoice(self.invoice('in_1SandboxShaped', 2500, 5,
+                                                  subscription='sub_test', customer='cus_test'),
+                                     created=10, livemode=False)
+        retrieve.assert_not_called()
         self.assertEqual(set(Record.objects.values_list('livemode', flat=True)), {False})
         self.assertFalse(StripeInvoicePayment.objects.get().livemode)
         counts, _ = checkout_outcomes([self.user.pk], at(10))
@@ -201,7 +253,7 @@ class LedgerWebhookTests(TestCase):
 
     def test_a_sandbox_invoice_for_a_live_subscription_is_not_a_payment(self):
         self.post('checkout.session.completed', self.membership_session(), created=100)
-        self.post('invoice.paid', self.invoice('in_1SandboxShaped', 2500, 50), created=60, livemode=False)
+        self.post_invoice(self.invoice('in_1SandboxShaped', 2500, 50), created=60, livemode=False)
         self.assertFalse(StripeInvoicePayment.objects.get().livemode)
         self.assertEqual(first_live_payments([self.user.pk]), {self.user.pk: at(100)})
 
