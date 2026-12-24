@@ -120,7 +120,12 @@ event cannot say so (`amount_paid` includes off-Stripe amounts; `payments` and
 - **The webhook never calls Stripe.** It stores each positive live invoice as
   *pending*, keyed by the Stripe invoice ID, with Stripe's own payment time. The
   billing handlers run first; only then is a verification task queued, without
-  broker retries. A slow or unavailable Stripe API cannot delay them.
+  broker retries, on a broker connection of its own with 2 s connect and socket
+  timeouts (the shared producer pool's Redis connections have none, so a broker
+  that accepts connections but never answers would otherwise hold the request
+  open). A slow or unavailable Stripe API cannot delay the webhook; a broker that
+  is down or hung costs it at most a few seconds, and the invoice is released for
+  recovery.
 - **A background task verifies it.** `billing.tasks.verify_launch_invoice` asks
   Stripe for the invoice with `amount_paid_off_stripe` expanded, through a client
   with a 3 s connect / 10 s read timeout and no SDK retries. It stores

@@ -36,6 +36,10 @@ FINISHED = TERMINAL | {Record.PENDING}  # the customer completed or abandoned Ch
 # One verification attempt waits at most this long on Stripe (connect, read), with no SDK retries;
 # the background task retries with backoff instead.
 STRIPE_TIMEOUT = (3.05, 10)
+# Seconds for each broker connect, read and write while the webhook queues verification. The
+# shared producer pool's Redis connections have no socket timeout, so a broker that accepts
+# connections but never answers would hold the webhook request open indefinitely.
+BROKER_TIMEOUT = 2
 RETRY_BASE_SECONDS, RETRY_MAX_SECONDS = 60, 6 * 3600
 # An invoice handed to the queue is not handed over again for this long; after that, recovery
 # (worker start, later webhooks, the verify_launch_invoices command) treats it as stranded.
@@ -268,20 +272,28 @@ def claim_overdue_invoices(limit=RECOVERY_BATCH, now=None, include_leased=False)
 
 
 def enqueue_verification(invoice_ids):
-    """Queue one verification task per invoice. The broker is not retried: on the first
-    failure the remaining invoices are released for the next recovery pass."""
+    """Queue one verification task per invoice on a connection of its own with BROKER_TIMEOUT
+    socket timeouts. The broker is not retried: on the first failure the invoices not yet queued
+    are released for the next recovery pass."""
     from .tasks import verify_launch_invoice
     invoice_ids = list(invoice_ids)
-    for index, invoice_id in enumerate(invoice_ids):
-        try:
-            verify_launch_invoice.apply_async((invoice_id,), retry=False)
-        except Exception:
-            logger.warning('Launch invoice verification queue unavailable; %d invoice(s) left for recovery',
-                           len(invoice_ids) - index, exc_info=True)
-            Invoice.objects.filter(stripe_invoice_id__in=invoice_ids[index:], verification=Invoice.PENDING).update(
-                next_verification_at=timezone.now())
-            return index
-    return len(invoice_ids)
+    if not invoice_ids:
+        return 0
+    queued = 0
+    try:
+        with verify_launch_invoice.app.connection_for_write(
+                connect_timeout=BROKER_TIMEOUT,
+                transport_options={'socket_timeout': BROKER_TIMEOUT, 'socket_connect_timeout': BROKER_TIMEOUT},
+        ) as connection:
+            for invoice_id in invoice_ids:
+                verify_launch_invoice.apply_async((invoice_id,), retry=False, connection=connection)
+                queued += 1
+    except Exception:
+        logger.warning('Launch invoice verification queue unavailable; %d invoice(s) left for recovery',
+                       len(invoice_ids) - queued, exc_info=True)
+        Invoice.objects.filter(stripe_invoice_id__in=invoice_ids[queued:], verification=Invoice.PENDING).update(
+            next_verification_at=timezone.now())
+    return queued
 
 
 def retry_delay(attempts):

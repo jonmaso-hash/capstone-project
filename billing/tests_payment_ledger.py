@@ -5,6 +5,8 @@ the ledger sees exactly the object type production sends. Times are Stripe event
 times; the earliest wins, so duplicate and out-of-order deliveries are harmless.
 """
 import json
+import socket
+import threading
 import time
 from datetime import datetime, timedelta, timezone as dt_timezone
 from io import StringIO
@@ -290,7 +292,9 @@ class LedgerWebhookTests(TestCase):
         self.assertLess(elapsed, 2)
         self.assertEqual(order.count('queued'), 1)
         self.assertLess(order.index('purchase_completed'), order.index('queued'))  # billing handler first
-        self.assertEqual(self.queue.call_args, mock.call(('in_live_slow',), retry=False))
+        self.assertEqual(self.queue.call_args.args, (('in_live_slow',),))
+        self.assertIs(self.queue.call_args.kwargs['retry'], False)
+        self.assertIn('connection', self.queue.call_args.kwargs)  # its own connection, with socket timeouts
         payment = StripeInvoicePayment.objects.get()
         self.assertEqual((payment.verification, payment.amount_collected, payment.paid_at), (PENDING, None, at(20)))
         self.assertEqual(first_live_payments([self.user.pk]), {})
@@ -406,6 +410,53 @@ class LedgerWebhookTests(TestCase):
         outcome, _ = self.verify('in_live_outage', stripe_invoice('in_live_outage', 2500))
         self.assertEqual(outcome, 'verified')
         self.assertEqual(first_live_payments([self.user.pk]), {self.user.pk: at(20)})
+
+    def test_a_broker_that_accepts_but_never_answers_cannot_hold_the_webhook(self):
+        self.trial()
+        listener = socket.create_server(('127.0.0.1', 0))
+        listener.settimeout(0.2)
+        held, stop = [], threading.Event()
+
+        def hang_every_connection():
+            # Accept and never answer; drop each connection after 8 s so a regression fails, not hangs.
+            while not stop.is_set():
+                try:
+                    held.append((time.monotonic(), listener.accept()[0]))
+                except OSError:
+                    pass
+                for opened, conn in list(held):
+                    if time.monotonic() - opened > 8:
+                        conn.close()
+
+        thread = threading.Thread(target=hang_every_connection, daemon=True)
+        thread.start()
+        conf = celery_app.conf
+        saved = conf.broker_write_url, conf.task_always_eager
+
+        def restore():
+            # Under the CELERY_ namespace the prefixed key wins over the plain one.
+            conf.broker_write_url, conf.CELERY_TASK_ALWAYS_EAGER = saved
+            stop.set()
+            thread.join(2)
+            for _, conn in held:
+                conn.close()
+            listener.close()
+
+        self.addCleanup(restore)
+        conf.broker_write_url = f'redis://127.0.0.1:{listener.getsockname()[1]}/0'
+        conf.CELERY_TASK_ALWAYS_EAGER = False
+        self.assertFalse(conf.task_always_eager)
+        self.queue.side_effect = lambda *args, **kwargs: type(VERIFY_TASK).apply_async(VERIFY_TASK, *args, **kwargs)
+        with self.assertLogs('billing.payment_ledger', level='WARNING') as logs:
+            started = time.monotonic()
+            self.post('invoice.paid', self.invoice('in_live_hung', 2500, paid_offset=20), created=21)
+            elapsed = time.monotonic() - started
+        self.assertTrue(held)  # it really reached the hung broker
+        self.assertLess(elapsed, 6)
+        self.assertIn('queue unavailable', '\n'.join(logs.output))
+        payment = StripeInvoicePayment.objects.get()
+        self.assertEqual((payment.verification, payment.paid_at), (PENDING, at(20)))
+        self.assertLessEqual(payment.next_verification_at, timezone.now())  # released for recovery
 
     def test_a_worker_start_recovers_stranded_invoices(self):
         self.trial()
