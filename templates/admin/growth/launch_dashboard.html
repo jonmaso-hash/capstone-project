@@ -1,0 +1,32 @@
+{% extends 'admin/base_site.html' %}
+{% block content %}
+<p><a href="{% url 'admin:growth_launchcohort_changelist' %}">Launch cohorts</a> / {{ cohort.name }}</p>
+<h1>{{ size }} / 100 launch users</h1>
+<p>Launch starts {{ cohort.starts_at }}. Enrollment is {{ cohort.enabled|yesno:'enabled,paused' }}. As of {{ as_of }}.</p>
+<p>{{ measured_count }} of 50 questions have measurements. Unconnected sources say “Needs tracking”.
+    Browser observations can be blocked or lost; missing records are not proof of inactivity.
+    Percentages use enrolled users or the stated eligible denominator, never 100 before the cohort fills.</p>
+<p><strong>Gross one-time Zelda cash sales:</strong> {{ gross_revenue }}.
+    Includes live Stripe product and credit-pack payments before refunds. Excludes Sandbox, recurring revenue and credit redemptions.</p>
+{% if unpriced_sales %}<p>{{ unpriced_sales }} legacy valuation sales have no saved charge amount and are excluded from this cash total.</p>{% endif %}
+<nav aria-label="Metric sections"><ul>
+{% for group in groups %}<li><a href="#group-{{ forloop.counter }}">{{ group.title }}</a></li>{% endfor %}
+<li><a href="#roster">User roster</a></li>
+</ul></nav>
+{% for group in groups %}
+<section id="group-{{ forloop.counter }}" class="module">
+    <h2>{{ group.title }}</h2>
+    <table><thead><tr><th scope="col">Metric</th><th scope="col">Result</th><th scope="col">Definition / coverage</th></tr></thead>
+    <tbody>{% for card in group.cards %}
+    <tr><th scope="row">{{ card.id }}. {{ card.label }}</th><td>{{ card.value }}</td><td>{{ card.definition }}</td></tr>
+    {% endfor %}</tbody></table>
+</section>
+{% endfor %}
+<section id="roster" class="module"><h2>Permanent launch roster</h2>
+<table><thead><tr><th>#</th><th>User</th><th>Role</th><th>Signup</th><th>Source</th><th>Zelda buyer</th><th>Last observed login</th></tr></thead>
+<tbody>{% for member in roster %}<tr>
+<td>{{ member.position }}</td><td>{{ member.user.username|default:'Deleted account' }}</td><td>{{ member.role }}</td>
+<td>{{ member.joined_at }}</td><td>{{ member.source }}</td><td>{{ member.buyer|yesno:'Yes,No' }}</td><td>{{ member.last_login|default:'No observed login' }}</td>
+</tr>{% empty %}<tr><td colspan="7">Waiting for eligible launch signups. Staff, designated QA accounts and internal profiles are excluded.</td></tr>{% endfor %}</tbody>
+</table></section>
+{% endblock %}

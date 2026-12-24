@@ -1,5 +1,7 @@
 import secrets
 
+from .cohort_models import LaunchCohort, LaunchMember, LaunchEvent  # noqa: F401
+
 from django.conf import settings
 from django.db import models
 

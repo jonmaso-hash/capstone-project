@@ -1,4 +1,9 @@
 <!-- Zelda Intelligence Pipeline UI - Main Assistant Sidebar -->
+{% load static %}
+{% if launch_tracking_enabled %}
+<span hidden id="launch-telemetry" data-url="{% url 'growth:launch_event' %}" data-csrf="{{ csrf_token }}"></span>
+<script nonce="{{ csp_nonce }}" src="{% static 'js/launch_telemetry.js' %}" defer></script>
+{% endif %}
 <!-- Integrates with /api/v1/zelda/ endpoints -->
 <style>
     /* ──────────────────────────────────────────────────────────────────────── */
