@@ -317,6 +317,8 @@ def product_checkout(request):
         ))
         if not session.get('id') or not session.get('url'):
             raise ProductPaymentConfigurationError('Stripe did not return a hosted Checkout session')
+        from .payment_ledger import record_checkout_opened
+        record_checkout_opened(session)
         order.stripe_session_id, order.checkout_url = session['id'], session['url']
         order.save(update_fields=['stripe_session_id', 'checkout_url'])
     except Http404:
@@ -457,6 +459,8 @@ def truth_delta_credit_pack_checkout(request):
         ))
         if not session.get('id') or not session.get('url'):
             raise ProductPaymentConfigurationError('Stripe did not return a hosted Checkout session')
+        from .payment_ledger import record_checkout_opened
+        record_checkout_opened(session)
         purchase.stripe_session_id = session['id']
         purchase.checkout_url = session['url']
         purchase.save(update_fields=['stripe_session_id', 'checkout_url'])

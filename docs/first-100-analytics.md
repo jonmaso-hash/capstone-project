@@ -8,12 +8,12 @@ subscription price, checkout behavior, or existing product availability changes.
 ## What is available
 
 The dashboard has exactly 50 numbered questions in seven sections. It displays
-23 measurements from existing business records and new observations. The other
-27 display **Needs tracking** with the precise missing source or integration.
+25 measurements from existing business records and new observations. The other
+25 display **Needs tracking** with the precise missing source or integration.
 These placeholders are an explicit implementation backlog, not completed analytics.
 
 Implemented measurements:
-**1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 14, 15, 16, 29, 34, 36, 39, 40, 42, 43, 47.**
+**1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 14, 15, 16, 20, 21, 29, 34, 36, 39, 40, 42, 43, 47.**
 
 Each card states its denominator and coverage. Icon purchase conversion uses
 ordered events and a matured seven-day attribution window. Retention uses exact
@@ -34,6 +34,27 @@ as dollars; other currencies show their stored minor units). Legacy valuation
 unlocks count toward buyer/product metrics; their charge amounts were not stored,
 so their number is disclosed separately and excluded from the cash total.
 One-time gross sales are not MRR or net revenue.
+
+## Cohort definition
+
+The cohort is **the first 100 eligible accounts enrolled after successfully
+completing signup**. Enrollment runs when a signup's database transaction
+commits, and it sees only committed accounts. Positions follow that order.
+
+This is not the same as "the first 100 by signup timestamp". `date_joined` is
+stamped when the request creates the account, before it commits. Under
+simultaneous signups the two orders can differ:
+
+- Before the cap, only positions change. The same accounts are enrolled, but a
+  signup stamped earlier can hold a later position. A PostgreSQL 18 rehearsal of
+  150 simultaneous signups had 87 of 100 positions in timestamp order.
+- At the cap, membership can change. A signup stamped before the 100th member
+  but committed after slot 100 was filled stays out permanently; admin recovery
+  adds nobody once 100 positions exist. The difference is at most the signups
+  still committing when slot 100 fills.
+
+When enrollment catches up in one pass (the admin recovery action, or several
+committed signups enrolled together), it uses `(date_joined, pk)` order.
 
 ## Enrollment and launch
 
@@ -56,6 +77,56 @@ One-time gross sales are not MRR or net revenue.
    access and permission to view Launch cohorts. The member roster is read-only.
    No production cohort has been created or enabled by this implementation.
 
+## Checkout abandonment and first payment (cards 20 and 21)
+
+Both cards read a payment ledger in `billing` (`StripeCheckoutRecord`, one row per
+Checkout session, and `StripeInvoicePayment`, one row per paid invoice). The
+ledger is written when a Checkout session is opened (memberships, Investor Firm,
+Zelda products, credit packs and legacy valuation unlocks) and from signed Stripe
+webhooks. It never grants access or changes an order; the billing handlers stay
+the source of truth for fulfilment. A ledger failure is logged and billing
+carries on unchanged.
+
+- **Live only.** Stripe's own `livemode` flag decides, and a `cs_test_` Checkout
+  ID is never live. Invoice IDs carry no mode prefix, so for invoices the flag is
+  the only signal. Sandbox rows are recorded as not live and every reader
+  excludes them.
+- **Stripe's times.** Times come from Stripe event `created` (and an invoice's
+  `status_transitions.paid_at`), never from when the webhook was processed. The
+  earliest time wins, so duplicate and out-of-order deliveries are harmless.
+- **Outcomes.** Open, completed (paid; delayed payment pending; delayed payment
+  failed; no payment required) or expired. A completed session never becomes
+  expired and an expired one never becomes completed. A failed delayed payment
+  is never replaced by a later success event.
+- **Card 20** = expired / (expired + completed) for the cohort's live sessions.
+  Completed includes delayed payments that are pending or later failed: the
+  customer finished Checkout. Open sessions are shown separately and excluded,
+  with a count of open sessions past their expiry and no Stripe event yet.
+- **Card 21** = signup to the earliest positive live payment Stripe confirmed: a
+  paid Checkout session, a delayed payment that succeeded, or a paid membership
+  invoice. A $0 trial or fully discounted first month counts from its first
+  positive invoice. Invoices are matched to users when the dashboard reads them,
+  so an invoice that arrives before its `checkout.session.completed` still counts.
+  The card shows payers / members with median and mean time.
+
+### When reliable tracking begins
+
+Nothing before the ledger migration (`billing.0010_launch_payment_ledger`) was
+recorded, and the dashboard shows that migration's applied time on both cards.
+During a release the old web containers keep serving webhooks for a short window
+after the migration, so create and enable the cohort only after the release that
+contains this ledger is live. If a cohort's start is earlier than the applied
+time, both cards say **Incomplete**.
+
+The ledger relies on the live webhook endpoint sending `checkout.session.completed`,
+`checkout.session.expired`, `checkout.session.async_payment_succeeded`,
+`checkout.session.async_payment_failed` and `invoice.paid`. Confirm that event
+list in the Stripe Dashboard before activation; without the expiry event, open
+sessions never resolve, and the card counts them as past expiry. Sessions only
+reconciled by polling Stripe (no webhook) are not in the ledger.
+The ledger's user link is cleared if an account is deleted, so that account's
+sessions and payments drop out of both cards.
+
 ## Event handling
 
 - Existing signup, purchase and report-ready events are saved locally after
@@ -75,12 +146,12 @@ One-time gross sales are not MRR or net revenue.
 - The dashboard is private/no-store. The privacy page explains first-party cohort
   usage and the retention of anonymized positions after account deletion.
 
-## Remaining integrations (27 cards)
+## Remaining integrations (25 cards)
 
 | Cards | Required work |
 | --- | --- |
 | 13, 25–28, 32 | Tool invocation/job lifecycle, actual match/room views, authorized report reads/downloads/shares, retries and failure/timeout states, with stable occurrence IDs. |
-| 17–24 | Live-mode invoice/payment ledger, actual discounts and recurring intervals, checkout terminal states, payment failures, refunds and disputes. Store source Stripe IDs and `livemode`; do not use membership flags as proof of cash payment. |
+| 17–19, 22–24 | Extend the live payment ledger with actual discounts, promotion codes and recurring intervals, renewal invoices at the undiscounted price, payment failures, refunds and disputes. Do not use membership flags as proof of cash payment. |
 | 30 | Reviewed upload-quality labels; do not infer legitimacy from an unvalidated AI output. |
 | 31, 49 | Provider request usage, token/cache counts, effective rate versions, registry/compute costs and entitlement at request time. Missing usage is unknown, not free. |
 | 33, 35, 37, 38 | Match impressions/clicks, room lifecycle across chat paths, listing-to-request attribution and message/request-to-reply links with matured 72-hour windows. |
@@ -108,5 +179,5 @@ and constraints; PostgreSQL concurrency/locking needs a separate staging run.
 
 Before rollout, also verify the real admin layout and sidebar in staging and
 check that the event endpoint is reachable under the production CSP/CSRF settings.
-The remaining 27 integrations are required before this can be called a fully
+The remaining 25 integrations are required before this can be called a fully
 instrumented 50-metric dashboard.
