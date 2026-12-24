@@ -58,7 +58,9 @@ def scalar(sql):
         return k.fetchone()[0]
 
 
-client = Client(**{'wsgi.url_scheme': 'https'})  # DEBUG off: SECURE_SSL_REDIRECT is on
+# DEBUG off, so SECURE_SSL_REDIRECT is on: say HTTPS the way Caddy does in production (SECURE_PROXY_SSL_HEADER).
+# A 'wsgi.url_scheme' default is overwritten by the test client on every request.
+client = Client(HTTP_X_FORWARDED_PROTO='https')
 
 
 def post(event_type, obj, livemode=True):
