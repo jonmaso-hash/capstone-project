@@ -46,10 +46,14 @@ def manage(name, tree, *args, **kw):
 def sql(query, params=None, db=DB):
     conn = psycopg2.connect(**{**ADMIN, 'dbname': db})
     conn.autocommit = True
-    with conn, conn.cursor() as cur:
-        cur.execute(query, params)
-        rows = cur.fetchall() if cur.description else None
-    conn.close()
+    # Not "with conn": since psycopg2 2.9 that opens a transaction even in autocommit,
+    # and DROP/CREATE DATABASE cannot run inside one.
+    try:
+        with conn.cursor() as cur:
+            cur.execute(query, params)
+            rows = cur.fetchall() if cur.description else None
+    finally:
+        conn.close()
     return rows
 
 
