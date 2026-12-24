@@ -1,0 +1,265 @@
+# REHEARSAL ONLY: never merged. Upgrades production e0b4389 (two pending migrations) and main a655210
+# (ledger migration only) to the payment-metrics candidate on a disposable PostgreSQL 18, migrating as
+# the owner and running as a production-like app role, and runs CI's blocking job unchanged at the
+# candidate. Every value below is a dummy for throwaway services; no live credential is used.
+name: Rehearsal - Payment metrics 20/21 on PostgreSQL 18
+
+"on":
+  push:
+    branches: ["rehearsal/first-100-pay-pg18-*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  BASE_SHA: e0b4389de5ca8bc587b94c6dc337a62ee94ef4ed
+  MAIN_SHA: a655210b7c5565168d7f5af2f5a9b9ca882051c3
+  CAND_SHA: 22d13cc75f06e23d7e19303714e8277f3e3ca86b
+  # CI's top-level values, copied from ci.yml, for the ci_blocking job.
+  SECRET_KEY: ci-only-placeholder-key-not-for-production-use
+  DEBUG: "True"
+  ALLOWED_HOSTS: localhost,127.0.0.1
+  EMAIL_HOST_USER: ci@example.invalid
+  CELERY_TASK_ALWAYS_EAGER: "True"
+  CELERY_BROKER_URL: "memory://"
+  CELERY_RESULT_BACKEND: "cache+memory://"
+
+jobs:
+  pg18:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    services:
+      postgres:
+        image: pgvector/pgvector:pg18
+        env:
+          POSTGRES_PASSWORD: owner-rehearsal-dummy
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 30
+    env:
+      PGPASSWORD: owner-rehearsal-dummy
+      SECRET_KEY: rehearsal-only-placeholder-key
+      DEBUG: "True"
+      ALLOWED_HOSTS: testserver,localhost,127.0.0.1
+      EMAIL_HOST_USER: rehearsal@example.invalid
+      CELERY_TASK_ALWAYS_EAGER: "True"
+      CELERY_BROKER_URL: "memory://"
+      CELERY_RESULT_BACKEND: "cache+memory://"
+      MIXPANEL_TOKEN: ""
+      ANTHROPIC_API_KEY: ""
+      STRIPE_SECRET_KEY: sk_test_rehearsal_dummy_never_used
+      STRIPE_WEBHOOK_SECRET: whsec_rehearsal_dummy
+      STRIPE_FOUNDER_PRICE_ID: price_rehearsal_founder
+      REHEARSAL_OUT: rehearsal-out
+    steps:
+      - uses: actions/checkout@v4
+        with: {path: rehearsal-src}
+      - uses: actions/checkout@v4
+        with: {ref: e0b4389de5ca8bc587b94c6dc337a62ee94ef4ed, path: base}
+      - uses: actions/checkout@v4
+        with: {ref: a655210b7c5565168d7f5af2f5a9b9ca882051c3, path: main}
+      - uses: actions/checkout@v4
+        with: {ref: 22d13cc75f06e23d7e19303714e8277f3e3ca86b, path: cand}
+      - name: Confirm the checked-out commits
+        run: |
+          for d in base main cand; do echo "$d $(git -C $d rev-parse HEAD)"; done
+          test "$(git -C base rev-parse HEAD)" = "$BASE_SHA"
+          test "$(git -C main rev-parse HEAD)" = "$MAIN_SHA"
+          test "$(git -C cand rev-parse HEAD)" = "$CAND_SHA"
+      - name: One dependency set serves both trees
+        run: cmp base/requirements.txt cand/requirements.txt && cmp main/requirements.txt cand/requirements.txt
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+          cache: pip
+          cache-dependency-path: base/requirements.txt
+      - name: Install dependencies
+        run: pip install -r base/requirements.txt
+      - name: Rehearse
+        run: python rehearsal-src/rehearsal/first_100_pay_pg18/drive.py
+      - name: Keep the results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: payment-metrics-pg18
+          path: rehearsal-out
+
+  # CI's blocking job, copied from the candidate's .github/workflows/ci.yml with only the checkout
+  # pinned to the candidate commit, plus the telemetry JavaScript tests CI does not run.
+  # ── Blocking: fast, hermetic suites. Every local app, and every zelda_api
+  # test module enumerated by label. Keep the app list in sync with
+  # INSTALLED_APPS; pages/tests_ci_manifest.py fails if a zelda_api module is
+  # neither listed here nor a named, reasoned exclusion.
+  ci_blocking:
+    runs-on: ubuntu-latest
+    env:
+      # One cache location for the producer and the consumer. The
+      # default happens to coincide today; that is not a contract.
+      HF_HOME: ${{ github.workspace }}/.hf-cache
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v4
+        with: {ref: 22d13cc75f06e23d7e19303714e8277f3e3ca86b}
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      # The test runner forces HF_HUB_OFFLINE, so the weights must already
+      # be on disk. Before this, CI downloaded them live on every run --
+      # EmbeddingSemanticOrderingTests deliberately uses a real model, and
+      # was quietly depending on huggingface.co being up. One declared
+      # fetch, cached between runs, and the test run itself reaches nothing.
+      # The model identity comes from the app, never from a literal here.
+      # CI pinning a SHA while the loader asked for `main` is what broke the
+      # build: a SHA fetch writes no refs/main, so an offline `main` lookup
+      # finds nothing. One source of truth removes the disagreement.
+      - name: Resolve the embedding model identity
+        run: >-
+          python -c "from matchmaking.services.ai_utils import
+          EMBEDDING_MODEL, EMBEDDING_REVISION;
+          print(f'EMBEDDING_MODEL={EMBEDDING_MODEL}');
+          print(f'EMBEDDING_REVISION={EMBEDDING_REVISION}')"
+          >> "$GITHUB_ENV"
+
+      - name: Cache the embedding model
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.HF_HOME }}
+          key: hf-${{ env.EMBEDDING_REVISION }}
+          restore-keys: hf-${{ env.EMBEDDING_REVISION }}
+
+      - name: Put the embedding model on disk
+        run: >-
+          python -c "from matchmaking.services.ai_utils import
+          EMBEDDING_MODEL, EMBEDDING_REVISION;
+          from sentence_transformers import SentenceTransformer;
+          SentenceTransformer(EMBEDDING_MODEL, revision=EMBEDDING_REVISION)"
+
+      # Observable evidence for the cache-hit path: a restored cache must
+      # contain the snapshot already, so a green second run cannot be
+      # explained by a silent re-download.
+      - name: Show what the cache restored
+        run: >-
+          python -c "import os, pathlib;
+          root = pathlib.Path(os.environ['HF_HOME']);
+          files = list(root.rglob('*')) if root.exists() else [];
+          print(f'HF_HOME={root} entries={len(files)}');
+          print(*[str(p.relative_to(root)) for p in files
+          if p.is_dir() and p.name.startswith('1110') or
+          p.name == 'snapshots'], sep='\n')"
+
+      - name: Django system check
+        run: python manage.py check
+
+      - name: Check for missing migrations
+        run: python manage.py makemigrations --check --dry-run
+
+      - name: Browser CSP enforcement smoke test
+        run: python tools/browser_policy_smoke.py
+
+      - name: Run test suite
+        run: >-
+          python manage.py test --verbosity=2
+          accounts blog billing growth jobs matchmaking
+          notifications ops pages sharing usersettings
+          zelda_api.tests
+          zelda_api.tests_library
+          zelda_api.tests_truth_delta_visibility
+          zelda_api.tests_claims_analyzed_count
+          zelda_api.tests_assistant_panel_escaping
+          zelda_api.tests_claim_counts_per_claim
+          zelda_api.tests_verify_button
+          zelda_api.tests_no_sandbox_scan
+          zelda_api.tests_no_investment_advice
+          zelda_api.tests_finding_disputes
+          zelda_api.tests_verification_grounding
+          zelda_api.tests_memo_persistence
+          zelda_api.tests_memo_list_rendering
+          zelda_api.tests_claim_extraction_scoring
+          zelda_api.tests_three_state_grounding
+          zelda_api.tests_source_unavailable
+          zelda_api.tests_claim_field_binding
+          zelda_api.tests_claim_extraction_recall
+          zelda_api.tests_claim_attribution
+          zelda_api.tests_claim_periods
+          zelda_api.tests_usage_basis
+          zelda_api.tests_output_fidelity
+          zelda_api.tests_claim_context_dates
+          zelda_api.tests_funding_fidelity
+          zelda_api.tests_claim_currency
+          zelda_api.tests_source_failure_reaches_the_report
+          zelda_api.tests_source_naming
+          zelda_api.tests_report_semantics
+          zelda_api.tests_source_capabilities
+          zelda_api.tests_sec_company_identity
+          zelda_api.tests_identity_authority
+          zelda_api.tests_selected_identity
+          zelda_api.tests_observation_registrant
+          zelda_api.tests_identity_chain_of_custody
+          zelda_api.tests_verification_failure_is_visible
+          zelda_api.tests_verification_no_claims
+          zelda_api.tests_profile_reconciliation
+          zelda_api.tests_dashboard_authorization
+          zelda_api.tests_terminal_notifications
+          zelda_api.tests_valuation_disclosure
+          zelda_api.tests_financial_fact_semantics
+          zelda_api.tests_companyenrich
+          zelda_api.tests_verification_starts_together
+          zelda_api.tests_principal
+          zelda_api.tests_authorization
+          zelda_api.tests_retrieval
+          zelda_api.tests_chunk_boundary
+          zelda_api.tests_grounded_context
+          zelda_api.tests_corroboration
+          zelda_api.tests_dataforb2b
+          zelda_api.tests_dataforb2b_adapter
+          zelda_api.tests_boundary_closeout
+          zelda_api.tests_page_provenance
+          zelda_api.tests_canonical_presentation
+          zelda_api.tests_observation_idempotence
+          zelda_api.tests_extraction_failures
+          zelda_api.tests_summary_follows_verdict
+          zelda_api.tests_score_follows_verdict
+          zelda_api.tests_private_company_presentation
+          zelda_api.tests_peer_benchmark
+          zelda_api.tests_peer_benchmark_evidence
+          zelda_api.tests_valuation_paywall
+          pages.tests_no_network_in_tests
+          zelda_api.tests_filed
+          zelda_api.tests_jurisdiction
+          zelda_api.tests_filed_authority
+          zelda_api.tests_filed_outcomes
+          zelda_api.tests_registry_source
+          zelda_api.tests_ask_document
+          zelda_api.tests_assistant_panel_ask
+          zelda_api.tests_document_retrieval_ranking
+          zelda_api.tests_financial_statements
+          zelda_api.tests_valuation_range_disclosure
+          zelda_api.tests_evidence_memo
+          zelda_api.tests_ic_memo_readiness
+          zelda_api.tests_interlink_deck_extraction
+          zelda_api.tests_interlink_memo_synthesis
+          zelda_api.tests_memo_claim_citations
+          zelda_api.tests_memo_deck_grounding
+          zelda_api.tests_memo_figure_labels
+          zelda_api.tests_memo_harborline
+          zelda_api.tests_memo_role_wording
+          zelda_api.tests_memo_scenario_text
+          zelda_api.tests_prose_deck_extraction
+          zelda_api.tests_slide_title_deck
+          zelda_api.tests_sparse_deck_extraction
+          zelda_api.tests_use_of_funds_allocations
+          zelda_api.tests_stated_source_db_default
+
+
+      - name: Telemetry JavaScript tests
+        run: node --test tools/tests/launch_telemetry.test.cjs
