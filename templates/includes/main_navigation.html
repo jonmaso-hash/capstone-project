@@ -72,6 +72,7 @@
             {% if user.is_staff %}
             <li><hr class="dropdown-divider"></li>
             <li><h6 class="dropdown-header">Administration</h6></li>
+            <li><a class="dropdown-item" href="{% url 'ops:report_feedback' %}"><i class="bi bi-chat-square-text me-2" aria-hidden="true"></i>Report feedback</a></li>
             <li><a class="dropdown-item" href="{% url 'matchmaking:platform_metrics' %}"><i class="bi bi-speedometer2 me-2" aria-hidden="true"></i>Platform Metrics</a></li>
             <li><a class="dropdown-item" href="{% url 'ops:dashboard' %}"><i class="bi bi-tools me-2" aria-hidden="true"></i>Operations</a></li>
             {% endif %}

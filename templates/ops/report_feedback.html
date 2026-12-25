@@ -1,0 +1,76 @@
+{% extends "ops/_ops_base.html" %}
+{% block ops_content %}
+<h2 class="fw-bold mb-2">Report feedback</h2>
+<p class="text-muted">Responses to “Will you use this report?” Review comments for recurring needs and use them to prioritize report improvements.</p>
+
+<form method="get" class="card card-body border-0 shadow-sm mb-4">
+    <div class="row g-3 align-items-end">
+        <div class="col-md-4">
+            <label for="feedback-report" class="form-label">Report type</label>
+            <select id="feedback-report" name="report" class="form-select">
+                <option value="">All reports</option>
+                {% for key, label in report_choices %}<option value="{{ key }}" {% if key == selected_report %}selected{% endif %}>{{ label }}</option>{% endfor %}
+            </select>
+        </div>
+        <div class="col-md-3">
+            <label for="feedback-answer" class="form-label">Response</label>
+            <select id="feedback-answer" name="answer" class="form-select">
+                <option value="">Yes and No</option>
+                <option value="yes" {% if selected_answer == 'yes' %}selected{% endif %}>Yes</option>
+                <option value="no" {% if selected_answer == 'no' %}selected{% endif %}>No</option>
+            </select>
+        </div>
+        <div class="col-md-5">
+            <label for="feedback-search" class="form-label">Search comments or users</label>
+            <input type="search" id="feedback-search" name="q" value="{{ query }}" maxlength="200" class="form-control">
+        </div>
+        <div class="col-12 d-flex flex-wrap align-items-center gap-3">
+            <label class="form-check-label"><input type="checkbox" name="comments" value="1" class="form-check-input me-2" {% if comments_only %}checked{% endif %}>With comments only</label>
+            <button type="submit" class="btn btn-primary">Apply filters</button>
+            <a href="{% url 'ops:report_feedback' %}">Clear filters</a>
+        </div>
+    </div>
+</form>
+
+<p><strong>{{ totals.total }} response{{ totals.total|pluralize }}</strong> matching filters · Yes: {{ totals.yes }} · No: {{ totals.no }}{% if totals.total %} · {{ totals.yes_percent }}% Yes{% endif %}</p>
+<p class="small text-muted">Percentages reflect submitted responses, not all report readers. Closing or skipping feedback does not count as No. Each user’s latest answer is counted once per report.</p>
+
+{% if summaries %}
+<div class="table-responsive card border-0 shadow-sm mb-4">
+    <table class="table mb-0">
+        <caption class="px-3">Responses by report type, matching the current filters</caption>
+        <thead><tr><th scope="col">Report type</th><th scope="col">Responses</th><th scope="col">Yes</th><th scope="col">No</th><th scope="col">Yes %</th></tr></thead>
+        <tbody>{% for row in summaries %}<tr><th scope="row">{{ row.label }}</th><td>{{ row.total }}</td><td>{{ row.yes }}</td><td>{{ row.no }}</td><td>{{ row.yes_percent }}%</td></tr>{% endfor %}</tbody>
+    </table>
+</div>
+{% endif %}
+
+<div class="table-responsive card border-0 shadow-sm">
+    <table class="table mb-0 align-middle">
+        <caption class="px-3">Individual responses, most recently updated first</caption>
+        <thead><tr><th scope="col">User</th><th scope="col">Report</th><th scope="col">Response</th><th scope="col">Optional comment</th><th scope="col">Updated</th></tr></thead>
+        <tbody>
+            {% for feedback in feedback_page %}
+            <tr>
+                <td>{{ feedback.user.username }}</td>
+                <td>
+                    {{ feedback.get_report_key_display }}
+                    {% if feedback.order_id %}<small class="d-block text-muted">{{ feedback.order.source_document.source_entity }} · Order {{ feedback.order_id }}</small>
+                    {% else %}<small class="d-block text-muted">{{ feedback.document.source_entity }} · Document {{ feedback.document_id }}</small>{% endif %}
+                </td>
+                <td>{{ feedback.will_use|yesno:"Yes,No" }}</td>
+                <td class="text-break">{{ feedback.comment|default:"—"|linebreaksbr }}</td>
+                <td class="small">{{ feedback.updated_at|date:"M j, Y, g:i a" }}</td>
+            </tr>
+            {% empty %}<tr><td colspan="5" class="text-muted text-center py-4">No feedback matches these filters yet.</td></tr>{% endfor %}
+        </tbody>
+    </table>
+</div>
+{% if feedback_page.has_other_pages %}
+<nav aria-label="Feedback pages" class="d-flex align-items-center gap-3 mt-3">
+    {% if feedback_page.has_previous %}<a href="?{{ filter_query }}&amp;page={{ feedback_page.previous_page_number }}">Previous</a>{% endif %}
+    <span>Page {{ feedback_page.number }} of {{ feedback_page.paginator.num_pages }}</span>
+    {% if feedback_page.has_next %}<a href="?{{ filter_query }}&amp;page={{ feedback_page.next_page_number }}">Next</a>{% endif %}
+</nav>
+{% endif %}
+{% endblock ops_content %}

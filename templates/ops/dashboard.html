@@ -6,6 +6,14 @@
 
 <div class="row g-3">
     <div class="col-6 col-md-4">
+        <a href="{% url 'ops:report_feedback' %}" class="text-decoration-none">
+            <div class="card p-3 shadow-sm border-0 h-100">
+                <small class="text-muted text-uppercase">Report feedback</small>
+                <p class="mb-0 mt-2">Review responses and comments</p>
+            </div>
+        </a>
+    </div>
+    <div class="col-6 col-md-4">
         <a href="{% url 'ops:verification_queue' %}" class="text-decoration-none">
             <div class="card p-3 shadow-sm border-0 h-100">
                 <small class="text-muted text-uppercase">Pending Review</small>

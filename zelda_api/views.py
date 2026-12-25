@@ -1132,6 +1132,8 @@ def truth_delta_ui_view(request, document_id):
     from .report_nav import build_report_nav, EVIDENCE as REPORT_EVIDENCE
     context['disclaimer'] = DUE_DILIGENCE_DISCLAIMER
     context['report_nav'] = build_report_nav(request.user, document.uploaded_by, REPORT_EVIDENCE)
+    from billing.report_feedback import feedback_url
+    context['report_feedback_url'] = feedback_url(document=document, report_key='truth_delta')
 
     # Entity Integrity is shown to whoever may view that report -- the business
     # owner, staff, or someone granted it -- and never depends on the founder's
@@ -1699,9 +1701,11 @@ def valuation_report_view(request, document_id):
         raise Http404("Not found.")
 
     from .report_nav import build_report_nav, VALUATION as REPORT_VALUATION
+    from billing.report_feedback import feedback_url
     return render(request, 'zelda_valuation_report.html', {
         'document': document,
         'report_nav': build_report_nav(request.user, document.uploaded_by, REPORT_VALUATION),
+        'report_feedback_url': feedback_url(document=document, report_key='valuation'),
     })
 
 
@@ -1821,6 +1825,9 @@ def ic_memo_view(request, document_id):
     # so the Markdown export stays a pure document.
     from .report_nav import build_report_nav, ANALYSIS as REPORT_ANALYSIS
     context['report_nav'] = build_report_nav(request.user, document.uploaded_by, REPORT_ANALYSIS)
+    from billing.report_feedback import feedback_url
+    if context.get('memo_meta') and context.get('pitch_deck_doc'):
+        context['report_feedback_url'] = feedback_url(document=context['pitch_deck_doc'], report_key='ic_memo')
     return render(request, 'zelda_api/ic_memo.html', context)
 
 

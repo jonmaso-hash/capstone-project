@@ -1,10 +1,12 @@
 from django.urls import path
 from . import views
+from .report_feedback_views import report_feedback
 
 app_name = 'ops'
 
 urlpatterns = [
     path('', views.dashboard, name='dashboard'),
+    path('report-feedback/', report_feedback, name='report_feedback'),
 
     path('verification/', views.verification_queue, name='verification_queue'),
     path('verification/<str:role>/<int:profile_id>/action/', views.review_action, name='review_action'),

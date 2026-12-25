@@ -2,10 +2,13 @@ from django.urls import path
 from . import views
 from . import zelda_views
 from . import reassessment_views
+from . import report_feedback
 
 app_name = 'billing'
 
 urlpatterns = [
+    path('zelda/orders/<uuid:order_id>/reports/<str:report_key>/feedback/', report_feedback.order_feedback, name='zelda_report_feedback'),
+    path('zelda/documents/<int:document_id>/reports/<str:report_key>/feedback/', report_feedback.document_feedback, name='document_report_feedback'),
     path('zelda/orders/<uuid:order_id>/reassessment/', reassessment_views.index, name='bundle_reassessment'),
     path('zelda/orders/<uuid:order_id>/reassessment/prepare/', reassessment_views.create, name='bundle_reassessment_create'),
     path('zelda/orders/<uuid:order_id>/reassessment/<int:pk>/', reassessment_views.detail, name='bundle_reassessment_detail'),

@@ -1,5 +1,17 @@
 from django.contrib import admin
 from .models import Subscription
+from .models import ReportFeedback
+
+
+@admin.register(ReportFeedback)
+class ReportFeedbackAdmin(admin.ModelAdmin):
+    list_display = ('user', 'report_key', 'will_use', 'order', 'document', 'updated_at')
+    list_filter = ('report_key', 'will_use', 'created_at')
+    search_fields = ('user__username', 'user__email', 'comment')
+    readonly_fields = ('user', 'report_key', 'will_use', 'comment', 'order', 'document', 'created_at', 'updated_at')
+
+    def has_add_permission(self, request):
+        return False
 
 
 @admin.register(Subscription)

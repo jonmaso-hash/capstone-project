@@ -52,6 +52,7 @@
     <div id="valuation-error" class="alert alert-danger d-none"></div>
 
     <div id="valuation-content" class="d-none"></div>
+    <div id="valuation-feedback" hidden>{% include 'includes/report_feedback.html' %}</div>
 </div>
 {% endblock %}
 
@@ -468,6 +469,7 @@ async function loadReport() {
 
         document.getElementById('valuation-loading').classList.add('d-none');
         document.getElementById('valuation-content').classList.remove('d-none');
+        document.getElementById('valuation-feedback').hidden = data.valuation_tier !== 'full';
 
     } catch (err) {
         showError(err.message);

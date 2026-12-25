@@ -3,6 +3,34 @@ from django.db import models
 import uuid
 
 
+class ReportFeedback(models.Model):
+    """One editable answer per viewer and report, including optional comments."""
+
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    order = models.ForeignKey('ZeldaOrder', null=True, blank=True, on_delete=models.CASCADE)
+    document = models.ForeignKey('zelda_api.DocumentSource', null=True, blank=True, on_delete=models.CASCADE)
+    report_key = models.CharField(max_length=32, choices=[
+        ('entity', 'Entity Integrity'), ('ic_memo', 'IC Memo'),
+        ('intelligence_memo', 'Intelligence Memo'), ('truth_delta', 'Truth Delta'),
+        ('valuation', 'Business Valuation'),
+    ])
+    will_use = models.BooleanField(verbose_name='Will use this report')
+    comment = models.TextField(blank=True, max_length=2000)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['-updated_at']
+        constraints = [
+            models.CheckConstraint(condition=(
+                models.Q(order__isnull=False, document__isnull=True)
+                | models.Q(order__isnull=True, document__isnull=False)
+            ), name='report_feedback_one_target'),
+            models.UniqueConstraint(fields=['user', 'order', 'report_key'], name='report_feedback_unique_order'),
+            models.UniqueConstraint(fields=['user', 'document', 'report_key'], name='report_feedback_unique_doc'),
+        ]
+
+
 class ZeldaOrder(models.Model):
     """One paid evidence set; report access never transfers another user's files."""
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
