@@ -101,6 +101,13 @@ jobs:
       - name: Django system check
         run: python manage.py check
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Report feedback browser logic
+        run: node --test tools/tests/report_feedback.test.cjs
+
       - name: Check for missing migrations
         run: python manage.py makemigrations --check --dry-run
 

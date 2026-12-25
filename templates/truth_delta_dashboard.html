@@ -920,6 +920,7 @@
     </div>
 </div>
 
+{% include 'includes/report_feedback.html' %}
 {{ details|json_script:"truth-delta-details-json" }}
 {{ summary|default:"Verification pending."|json_script:"truth-delta-summary-json" }}
 {{ credibility_risk|default:"pending"|json_script:"truth-delta-risk-json" }}

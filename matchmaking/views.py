@@ -2704,6 +2704,9 @@ def _company_overview(request, founder_app):
         'disclaimer': DUE_DILIGENCE_DISCLAIMER,
     }
 
+    if memo is not None and pitch_deck_doc:
+        from billing.report_feedback import feedback_url
+        context['report_feedback_url'] = feedback_url(document=pitch_deck_doc, report_key='intelligence_memo')
     return render(request, 'matchmaking/memo_detail.html', context)
 
 def _can_view_pitch_deck(request, application):

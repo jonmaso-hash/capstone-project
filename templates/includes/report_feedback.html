@@ -1,0 +1,22 @@
+{% load static %}
+{% if report_feedback_url %}
+<link rel="stylesheet" href="{% static 'css/report_feedback.css' %}">
+<section class="report-feedback report-actions no-print" data-report-feedback data-url="{{ report_feedback_url }}" hidden aria-label="Report feedback">
+    <h2 class="report-feedback-question">Will you use this report?</h2>
+    <form>
+        {% csrf_token %}
+        <div class="report-feedback-votes" role="group" aria-label="Will you use this report?">
+            <button type="button" data-vote="yes" aria-pressed="false">👍 Yes</button>
+            <button type="button" data-vote="no" aria-pressed="false">👎 No</button>
+        </div>
+        <div data-follow-up hidden>
+            <label><span data-follow-up-question>What stood out?</span> <span class="report-feedback-optional">(optional)</span>
+                <textarea name="comment" maxlength="2000" rows="3"></textarea>
+            </label>
+            <button type="submit">Save comment</button>
+        </div>
+        <p data-feedback-status role="status" aria-live="polite"></p>
+    </form>
+</section>
+<script nonce="{{ csp_nonce }}" src="{% static 'js/report_feedback.js' %}" defer></script>
+{% endif %}

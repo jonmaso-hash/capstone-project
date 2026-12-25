@@ -701,6 +701,7 @@ def report_dates(order, report_key):
 @login_required
 def purchased_report(request, order_id, report_key):
     from .fulfillment import report_sections
+    from .report_feedback import feedback_url
     order = get_object_or_404(ZeldaOrder, pk=order_id, user=request.user, status='ready', paid_at__isnull=False)
     if report_key not in order.reports:
         raise Http404()
@@ -714,6 +715,7 @@ def purchased_report(request, order_id, report_key):
         'order': order, 'report_name': REPORTS[report_key][0], **report_dates(order, report_key),
         'sections': report_sections(order, report_key, Principal.from_request(request, 'purchased Zelda report')),
         'printable_bundle_report': printable_bundle_report, 'printable_report': printable_report, 'download': download,
+        'report_feedback_url': feedback_url(order=order, report_key=report_key) if not download else '',
     })
     response['Cache-Control'] = 'private, no-store'
     if download:
