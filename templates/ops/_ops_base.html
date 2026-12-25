@@ -9,6 +9,9 @@
                 <a href="{% url 'ops:dashboard' %}" class="list-group-item list-group-item-action fw-semibold {% if ops_section == 'dashboard' %}active{% endif %}">
                     <i class="bi bi-speedometer2 me-2"></i>Overview
                 </a>
+                <a href="{% url 'ops:report_feedback' %}" class="list-group-item list-group-item-action fw-semibold {% if ops_section == 'report_feedback' %}active{% endif %}">
+                    <i class="bi bi-chat-square-text me-2"></i>Report feedback
+                </a>
                 <a href="{% url 'ops:verification_queue' %}" class="list-group-item list-group-item-action fw-semibold {% if ops_section == 'verification' %}active{% endif %}">
                     <i class="bi bi-patch-check me-2"></i>Verification Queue
                 </a>

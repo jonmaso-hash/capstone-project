@@ -97,6 +97,8 @@ class ReportFeedbackTests(TestCase):
         self.assertContains(response, 'Will you use this report?')
         self.assertContains(response, '👍 Yes')
         self.assertContains(response, '👎 No')
+        self.assertContains(response, 'aria-label="Close feedback"')
+        self.assertContains(response, 'Skip feedback')
         self.assertContains(response, 'csrfmiddlewaretoken')
         self.assertContains(response, self.url)
 

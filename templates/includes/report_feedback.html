@@ -1,13 +1,15 @@
 {% load static %}
 {% if report_feedback_url %}
 <link rel="stylesheet" href="{% static 'css/report_feedback.css' %}">
-<section class="report-feedback report-actions no-print" data-report-feedback data-url="{{ report_feedback_url }}" hidden aria-label="Report feedback">
+<section class="report-feedback report-actions no-print" data-report-feedback data-url="{{ report_feedback_url }}" data-viewer="{{ request.user.pk }}" hidden aria-label="Report feedback">
+    <button type="button" class="report-feedback-close" data-dismiss-feedback aria-label="Close feedback">×</button>
     <h2 class="report-feedback-question">Will you use this report?</h2>
     <form>
         {% csrf_token %}
         <div class="report-feedback-votes" role="group" aria-label="Will you use this report?">
             <button type="button" data-vote="yes" aria-pressed="false">👍 Yes</button>
             <button type="button" data-vote="no" aria-pressed="false">👎 No</button>
+            <button type="button" data-dismiss-feedback>Skip feedback</button>
         </div>
         <div data-follow-up hidden>
             <label><span data-follow-up-question>What stood out?</span> <span class="report-feedback-optional">(optional)</span>

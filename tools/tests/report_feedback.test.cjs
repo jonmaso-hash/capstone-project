@@ -7,21 +7,26 @@ const path = require('node:path');
 const source = fs.readFileSync(path.join(__dirname, '../../static/js/report_feedback.js'), 'utf8');
 const flush = () => new Promise(resolve => setImmediate(resolve));
 
-function fixture(initial = {ready: true, will_use: null, comment: ''}) {
+function fixture(initial = {ready: true, will_use: null, comment: ''}, options = {}) {
     const handlers = new Map(), requests = [], timers = [];
+    const storage = options.storage || new Map();
     let fail = false, current = initial;
     const button = value => ({dataset: {vote: value}, attrs: {}, disabled: false,
         setAttribute(name, value) { this.attrs[name] = value; },
         addEventListener(event, handler) { handlers.set(`${value}:${event}`, handler); }});
-    const yes = button('yes'), no = button('no'), submit = {disabled: false};
+    const yes = button('yes'), no = button('no'), close = button('close'), skip = button('skip'), submit = {disabled: false};
     const comment = {value: ''}, followUp = {hidden: true}, question = {}, status = {};
-    const form = {elements: {comment}, querySelectorAll: () => [yes, no, submit], reportValidity: () => true,
+    const form = {elements: {comment}, querySelectorAll: () => [yes, no, skip, submit], reportValidity: () => true,
         addEventListener(event, handler) { handlers.set(`form:${event}`, handler); }};
-    const widget = {dataset: {url: '/report/feedback/'}, hidden: true,
-        querySelectorAll: () => [yes, no],
+    const widget = {dataset: {url: options.url || '/report/feedback/', viewer: options.viewer || 'user1'}, hidden: true,
+        querySelectorAll: selector => selector === '[data-dismiss-feedback]' ? [close, skip] : [yes, no],
         querySelector: selector => ({form, '[data-follow-up]': followUp,
             '[data-follow-up-question]': question, '[data-feedback-status]': status}[selector])};
     const context = {document: {querySelectorAll: () => [widget]},
+        sessionStorage: {
+            getItem(key) { if (options.blockStorage) throw new Error('Storage disabled'); return storage.get(key); },
+            setItem(key, value) { if (options.blockStorage) throw new Error('Storage disabled'); storage.set(key, value); },
+        },
         FormData: class extends Map {
             constructor() {
                 super([['csrfmiddlewaretoken', 'csrf-test']]);
@@ -39,7 +44,7 @@ function fixture(initial = {ready: true, will_use: null, comment: ''}) {
         },
     };
     vm.runInNewContext(source, context);
-    return {widget, yes, no, comment, followUp, question, status, requests, timers,
+    return {widget, yes, no, comment, followUp, question, status, requests, timers, storage,
         click: value => handlers.get(`${value}:click`)(),
         submit: () => handlers.get('form:submit')({preventDefault() {}}),
         fail: () => { fail = true; }, ready: () => { current = {...current, ready: true}; },
@@ -108,4 +113,47 @@ test('duplicate script execution and fast double-clicks do not duplicate saves',
     f.click('yes');
     await flush();
     assert.equal(f.requests.filter(r => r.options.method === 'POST').length, 1);
+});
+
+for (const control of ['close', 'skip']) {
+    test(`${control} dismisses without submitting a vote and persists on a revisit in the same tab`, async () => {
+        const f = fixture();
+        await flush();
+        f.click(control);
+        assert.equal(f.widget.hidden, true);
+        assert.equal(f.requests.filter(r => r.options.method === 'POST').length, 0);
+        const revisit = fixture(undefined, {storage: f.storage});
+        await flush();
+        assert.equal(revisit.widget.hidden, true);
+        assert.equal(revisit.requests.length, 0);
+    });
+}
+
+test('a dismissal is scoped to the current viewer and report', async () => {
+    const f = fixture();
+    await flush();
+    f.click('skip');
+    const otherReport = fixture(undefined, {storage: f.storage, url: '/another/report/feedback/'});
+    const otherViewer = fixture(undefined, {storage: f.storage, viewer: 'user2'});
+    await flush();
+    assert.equal(otherReport.widget.hidden, false);
+    assert.equal(otherViewer.widget.hidden, false);
+});
+
+test('closing a saved Yes does not delete or change the saved response', async () => {
+    const f = fixture({ready: true, will_use: 'yes', comment: 'Clear next steps'});
+    await flush();
+    f.click('close');
+    assert.equal(f.requests.filter(r => r.options.method === 'POST').length, 0);
+    assert.equal(f.yes.attrs['aria-pressed'], 'true');
+    assert.equal(f.comment.value, 'Clear next steps');
+});
+
+test('dismissal still works when browser storage is disabled', async () => {
+    const f = fixture(undefined, {blockStorage: true});
+    await flush();
+    assert.equal(f.widget.hidden, false);
+    f.click('close');
+    assert.equal(f.widget.hidden, true);
+    assert.equal(f.requests.filter(r => r.options.method === 'POST').length, 0);
 });

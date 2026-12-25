@@ -3,6 +3,10 @@
     document.querySelectorAll('[data-report-feedback]').forEach(widget => {
         if (widget.dataset.initialized) return;
         widget.dataset.initialized = 'true';
+        const dismissalKey = `interlink-report-feedback:${widget.dataset.viewer}:${widget.dataset.url}`;
+        let dismissed = false;
+        try { dismissed = sessionStorage.getItem(dismissalKey) === '1'; } catch (_) { /* Storage may be disabled. */ }
+        if (dismissed) return;
         const form = widget.querySelector('form');
         const buttons = [...widget.querySelectorAll('[data-vote]')];
         const comment = form.elements.comment;
@@ -13,6 +17,12 @@
         let saving = false;
         let polls = 0;
 
+        widget.querySelectorAll('[data-dismiss-feedback]').forEach(button => button.addEventListener('click', () => {
+            dismissed = true;
+            widget.hidden = true;
+            try { sessionStorage.setItem(dismissalKey, '1'); } catch (_) { /* Still dismiss on this page. */ }
+        }));
+
         function showVote(value) {
             vote = value;
             buttons.forEach(button => button.setAttribute('aria-pressed', String(button.dataset.vote === vote)));
@@ -21,10 +31,12 @@
         }
 
         async function load() {
+            if (dismissed) return;
             try {
                 const response = await fetch(widget.dataset.url, {credentials: 'same-origin', headers: {Accept: 'application/json'}});
                 if (!response.ok) return;
                 const data = await response.json();
+                if (dismissed) return;
                 if (!data.ready) {
                     if (++polls < 60) setTimeout(load, 5000);
                     return;

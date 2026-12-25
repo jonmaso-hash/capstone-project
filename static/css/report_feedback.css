@@ -1,9 +1,10 @@
-.report-feedback { margin: 24px 0; padding: 20px; border: 1px solid #dbe2ea; border-radius: 12px; background: #fff; color: #1e293b; }
+.report-feedback { position: relative; margin: 24px 0; padding: 20px; border: 1px solid #dbe2ea; border-radius: 12px; background: #fff; color: #1e293b; }
 .report-feedback[hidden], .report-feedback [hidden] { display: none !important; }
-.report-feedback-question { margin: 0 0 12px; font-size: 1.05rem; font-weight: 600; }
-.report-feedback-votes { display: flex; gap: 10px; margin-bottom: 14px; }
+.report-feedback-question { margin: 0 40px 12px 0; font-size: 1.05rem; font-weight: 600; }
+.report-feedback-votes { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 14px; }
 .report-feedback button { min-height: 44px; padding: 8px 16px; border: 1px solid #94a3b8; border-radius: 8px; background: #fff; color: #1e293b; cursor: pointer; }
 .report-feedback button[aria-pressed="true"] { background: #e0f2fe; border-color: #0369a1; }
+.report-feedback .report-feedback-close { position: absolute; right: 8px; top: 8px; min-width: 44px; border: 0; font-size: 1.4rem; }
 .report-feedback button:disabled { opacity: .6; cursor: wait; }
 .report-feedback button:focus-visible, .report-feedback textarea:focus-visible { outline: 3px solid #0369a1; outline-offset: 2px; }
 .report-feedback label { display: block; font-size: .9rem; }
