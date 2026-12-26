@@ -87,9 +87,12 @@ class TheFixtureIsCompleteAndShapedTests(SimpleTestCase):
 class OnlyMeasuredRegistrarsAreAuthoritativeTests(SimpleTestCase):
 
     def test_the_thirteen_measured_sources_are_accepted(self):
+        # Thirteen registrars; California's under two measured labels (its
+        # bulk-release label was measured 2026-12-10, tests_california_registry).
         expected = {
             'Alaska Division of Corporations, Business and Professional Licensing',
-            'California SOS', 'Colorado Secretary of State',
+            'California SOS', 'California SOS BE Master Unload (bulk, Oct 2026) + weekly delta',
+            'Colorado Secretary of State',
             'Connecticut Secretary of State',
             'DC Department of Licensing and Consumer Protection',
             'Delaware DOS', 'Florida Division of Corporations (Sunbiz)',

@@ -132,6 +132,18 @@ class ZeldaProductTests(TestCase):
         generate.assert_not_called()
         self.assertEqual(ZeldaOrder.objects.get().amount,499)
 
+    @mock.patch('stripe.checkout.Session.create')
+    def test_entity_checkout_requires_legal_name_and_incorporation_jurisdiction(self, create):
+        for details in (
+            {'legal_name': 'External Example Inc', 'state_file_number': '00123'},
+            {'jurisdiction': 'DE', 'state_file_number': '00123'},
+            {'legal_name': 'External Example Inc', 'jurisdiction': 'XX'},
+        ):
+            with self.subTest(details=details):
+                self.assertEqual(self.checkout(product='entity', **details).status_code, 422)
+        create.assert_not_called()
+        self.assertFalse(ZeldaOrder.objects.exists())
+
     @mock.patch('billing.zelda_views.stripe_price', return_value='price_entity')
     @mock.patch('stripe.checkout.Session.create', return_value={'id':'cs_replacement','url':'https://checkout.stripe.com/c/new'})
     def test_expired_entity_checkout_can_resume_with_same_uploaded_evidence(self, create, price):
@@ -139,12 +151,15 @@ class ZeldaProductTests(TestCase):
                          checkout_url='https://checkout.stripe.com/c/expired')
         with mock.patch('stripe.checkout.Session.retrieve', return_value=self.event(
                 old, status='expired', payment_status='unpaid')):
-            response = self.checkout(product='entity')
+            response = self.checkout(product='entity', legal_name='External Example Inc', jurisdiction='DE')
         self.assertEqual(response.json()['checkout_url'], 'https://checkout.stripe.com/c/new')
         old.refresh_from_db()
         self.assertEqual(old.status, 'canceled')
         replacement = ZeldaOrder.objects.exclude(pk=old.pk).get()
         self.assertEqual(replacement.source_document_id, self.source.pk)
+        self.assertEqual(replacement.entity_registration, {
+            'legal_name': 'External Example Inc', 'jurisdiction': 'DE', 'state_file_number': '',
+        })
         self.assertEqual(create.call_args.kwargs['idempotency_key'], f'zelda-order-{replacement.pk}')
 
     def test_complete_checkout_does_not_start_another_payment(self):

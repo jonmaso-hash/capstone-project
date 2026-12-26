@@ -60,7 +60,9 @@ def fulfill_zelda_order(order_id):
             order.status, order.finished_at = 'processing', None
             order.save()
         if 'entity' in order.reports:
-            order.entity_report = build_document_identity_report(order.source_document)
+            order.entity_report = build_document_identity_report(
+                order.source_document, registration=order.entity_registration,
+            )
             order.save(update_fields=['entity_report'])
         for doc, task in ((order.analysis_document, process_document_pipeline),
                           (order.valuation_document, process_valuation_document_task)):
