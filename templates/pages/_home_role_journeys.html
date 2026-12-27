@@ -3,9 +3,10 @@
   <div class="container">
     <div class="role-journey-surface">
       <header class="text-center mb-4">
-        <p class="role-journey-eyebrow">{% if home_journey_signed_in %}Your role. Your path forward.{% else %}Four roles. Four paths forward.{% endif %}</p>
-        <h2 class="fw-bold" id="home-role-heading">{% if home_journey_signed_in %}Your path forward{% else %}Select your role{% endif %}</h2>
-        <p class="text-muted mb-0">{% if home_journey_signed_in %}See what comes next.{% else %}Sign up. See what comes next.{% endif %}</p>
+        <h2 class="fw-bold" id="home-role-heading">{% if home_journey_signed_in %}Your path forward{% else %}Matchmaking{% endif %}</h2>
+        {% if not home_journey_signed_in %}
+        <p class="text-muted mb-0">Founders meet investors. Sellers meet buyers.</p>
+        {% endif %}
       </header>
 
       {% if not home_journey_signed_in %}
