@@ -44,6 +44,11 @@ def zelda_role_products(context):
     return available_first(role_catalog(context.get('user')))
 
 
+@register.filter
+def zelda_upcoming_products(products):
+    return [product for product in products if product['coming_soon']]
+
+
 @register.simple_tag(takes_context=True)
 def zelda_release_opt_ins(context):
     """Product keys the signed-in user already asked to hear about."""

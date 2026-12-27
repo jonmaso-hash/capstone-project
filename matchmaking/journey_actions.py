@@ -30,7 +30,7 @@ ACTION_INFO = {
     'Post a 30-second elevator pitch to Explore': {
         'why_it_matters': "A 30-second clip puts you on Explore, the one page anyone can browse without an account — it's how someone who isn't looking for you yet finds you.",
         'estimated_minutes': 3,
-        'action_label': 'Record Elevator Pitch',
+        'action_label': 'Upload a 30-second pitch',
     },
     'Publish a blog post to boost visibility': {
         'why_it_matters': "A blog post gives investors more context on your thinking and helps you show up in search.",

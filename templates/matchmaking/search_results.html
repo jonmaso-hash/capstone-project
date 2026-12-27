@@ -40,7 +40,7 @@
                 <span class="badge bg-white text-dark border px-3 py-2 rounded-pill shadow-sm">Location: <strong>{{ filters.location }}</strong></span>
             {% endif %}
             {% if filters.state %}
-                <span class="badge bg-white text-dark border px-3 py-2 rounded-pill shadow-sm">Location keyword: <strong>"{{ filters.state }}"</strong></span>
+                <span class="badge bg-white text-dark border px-3 py-2 rounded-pill shadow-sm">Keywords: <strong>"{{ filters.state }}"</strong></span>
             {% endif %}
             {% if filters.capital %}
                 <span class="badge bg-white text-dark border px-3 py-2 rounded-pill shadow-sm">Max Raising: <strong>{{ filters.capital }} {{ filters.currency|default:"(currency unknown)" }}</strong></span>

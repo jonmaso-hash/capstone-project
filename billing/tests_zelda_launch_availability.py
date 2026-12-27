@@ -364,9 +364,11 @@ class RenderedSurfacesTests(Base):
                     self.assertNotIn('zelda-product-checkout', panel)
                     self.assertNotIn('zelda-product-upload', panel)
                     self.assertNotIn(f'${PRODUCTS[key][1] / 100:.2f}', panel)
-                # Purchasable tab first.
+                # The strip leads with the product on sale and one route to upcoming reports.
                 self.assertLess(html.index('data-tab="product-entity"'), html.index('data-tab="product-intelligence_memo"'))
-                self.assertIn('Soon</span></button>', html)  # nav menu badge
+                self.assertIn('data-zelda-tab="coming-soon"', html)
+                self.assertIn('data-zelda-product="entity"', html)
+                self.assertNotIn('data-zelda-product="valuation"', html)
 
     def test_investor_and_buyer_see_coming_soon_and_credit_holders_keep_redeem(self):
         for role in ('investor', 'buyer'):

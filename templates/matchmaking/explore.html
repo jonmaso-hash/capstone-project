@@ -110,8 +110,15 @@
         @keyframes epbob { 0%,100% { transform: translateX(-50%) translateY(0); } 50% { transform: translateX(-50%) translateY(-5px); } }
 
         /* Empty state */
-        .ep-empty { height: 100dvh; display: flex; flex-direction: column; align-items: center;
-            justify-content: center; text-align: center; padding: 2rem; }
+        .ep-demo { min-height: 100dvh; display: flex; flex-direction: column; align-items: center;
+            justify-content: center; text-align: center; padding: 6rem 1rem 2rem; background: #102524; }
+        .ep-demo video { display: block; width: min(100%, 640px); height: auto; border-radius: 12px; }
+        .ep-demo p { max-width: 34rem; }
+        .ep-demo details { max-width: 34rem; }
+        @media (max-width: 575px) {
+            .ep-topbar { flex-wrap: wrap; gap: 0.4rem; }
+            .ep-topbar-actions { flex-wrap: wrap; flex-shrink: 1; }
+        }
 
         @media (min-width: 600px) {
             .ep-stage { border-radius: 14px; margin: 0 auto; height: calc(100dvh - 24px); align-self: center; }
@@ -125,15 +132,18 @@
     <div class="ep-topbar-actions">
         {# Explore is the 30 sec side of Pitch Videos; this switches to the full-length pitches. #}
         <a class="btn btn-outline-light" href="{% url 'matchmaking:pitch_videos' %}">Full Pitch</a>
-        {% if request.user.is_authenticated %}
+        {% if cards and not show_demo %}
+            <a class="btn btn-outline-light" href="{% url 'explore' %}?demo=1">Watch demo</a>
+        {% endif %}
+        {% if user.match_founder_profile or user.match_seller_profile %}
             <a class="btn btn-light" href="{% url 'matchmaking:manage_elevator_pitch' %}"><i class="bi bi-plus-lg"></i> Your pitch</a>
-        {% else %}
+        {% elif not request.user.is_authenticated %}
             <a class="btn btn-light" href="{% url 'accounts:signup' %}?next=/explore/">Create free account</a>
         {% endif %}
     </div>
 </div>
 
-{% if cards %}
+{% if not show_demo %}
 <div class="ep-feed" id="epFeed">
     {% for c in cards %}
     <section class="ep-slide" data-video-id="{{ c.id }}" data-index="{{ forloop.counter0 }}">
@@ -177,20 +187,25 @@
     {% endfor %}
 </div>
 {% else %}
-<div class="ep-empty">
-    <i class="bi bi-camera-video" style="font-size: 3rem; opacity: 0.5;"></i>
-    <h1 class="h4 mt-3">No elevator pitches yet</h1>
-    <p class="text-secondary" style="max-width: 22rem;">
-        Founders and businesses-for-sale post 30-second pitches here. Check back soon —
-        or if you're building something, be the first.
-    </p>
-    {% if request.user.is_authenticated %}
-        <a class="btn btn-light rounded-pill px-4 mt-2" href="{% url 'matchmaking:manage_elevator_pitch' %}">Post your elevator pitch</a>
-    {% else %}
-        <a class="btn btn-light rounded-pill px-4 mt-2" href="{% url 'accounts:signup' %}?next=/explore/">Create a free account</a>
-    {% endif %}
-    <a class="btn btn-link text-light mt-2" href="{% url 'pages:home' %}">Back to Interlink Foundry</a>
-</div>
+<main class="ep-demo" aria-labelledby="interlink-demo-heading">
+    <h1 id="interlink-demo-heading" class="h3">Interlink product demo</h1>
+    {% if not cards %}<p>There are no public member pitches to watch right now. Start with this 24-second introduction.</p>{% endif %}
+    {% include "includes/interlink_demo_pitch.html" with video_class="ep-demo-video" only %}
+    <details class="mt-3">
+        <summary>Read the demo transcript</summary>
+        <p class="mt-2">Interlink Foundry brings discovery, matchmaking, and research together. Watch short pitches from founders and sellers, explore profiles to find people to connect with, and use Zelda to review business evidence and find questions to ask.</p>
+    </details>
+    <div class="d-flex flex-wrap justify-content-center gap-2 mt-3">
+        {% if cards %}
+        <a class="btn btn-light rounded-pill" href="{% url 'explore' %}">Browse member pitches</a>
+        {% elif user.match_founder_profile or user.match_seller_profile %}
+        <a class="btn btn-light rounded-pill" href="{% url 'matchmaking:manage_elevator_pitch' %}">Upload a 30-second pitch</a>
+        {% elif not user.is_authenticated %}
+        <a class="btn btn-light rounded-pill" href="{% url 'accounts:signup' %}?next=/explore/">Create a free account</a>
+        {% endif %}
+        <a class="btn btn-outline-light rounded-pill" href="{% url 'pages:home' %}">Interlink homepage</a>
+    </div>
+</main>
 {% endif %}
 
 <!-- Report modal -->

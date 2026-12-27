@@ -605,7 +605,8 @@
                 {% if request.GET.q or selected_sector %}
                     No pitches match your search. <a href="{% url 'matchmaking:bulletin_board' %}" style="color:#8b0000;">Clear filters</a>
                 {% else %}
-                    No pitches have been pinned yet.
+                    No public founder listings are available right now.
+                    <a href="{% url 'explore' %}">Explore 30-second pitches</a>.
                 {% endif %}
             </p>
         </div>

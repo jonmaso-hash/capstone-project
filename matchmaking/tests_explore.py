@@ -54,6 +54,21 @@ class ExploreFeedTests(TestCase):
         self.assertContains(resp, 'Acme AI')
         self.assertContains(resp, 'AI estimating in 10 minutes.')
 
+    def test_empty_explore_has_a_playable_demo_with_no_member_actions(self):
+        self.pv.quarantine()
+        response = self.client.get(reverse('explore'))
+        self.assertContains(response, 'Interlink product demo')
+        self.assertContains(response, 'interlink-demo-pitch.mp4')
+        self.assertNotContains(response, 'id="epFeed"')
+        self.assertNotContains(response, f'data-video-id="{self.pv.pk}"')
+
+    def test_demo_is_separate_from_the_member_feed(self):
+        page = self.client.get(reverse('explore'), {'demo': '1'})
+        self.assertContains(page, 'Interlink product demo')
+        self.assertContains(page, 'Browse member pitches')
+        self.assertNotContains(page, f'data-video-id="{self.pv.pk}"')
+        self.assertContains(self.client.get(reverse('explore')), f'data-video-id="{self.pv.pk}"')
+
     def test_private_owner_excluded(self):
         self.founder.is_private = True
         self.founder.save(update_fields=['is_private'])

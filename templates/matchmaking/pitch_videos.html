@@ -132,7 +132,10 @@
             </div>
         </div>
         {% empty %}
-        <div class="pv-empty-state"><i class="bi bi-camera-video display-4 d-block mb-3"></i>No founder pitch videos yet.</div>
+        <div class="pv-empty-state">
+            <p>No full founder pitches yet.</p>
+            <a href="{% url 'explore' %}">Explore 30-second pitches</a>
+        </div>
         {% endfor %}
     </div>
 
@@ -206,7 +209,10 @@
             </div>
         </div>
         {% empty %}
-        <div class="pv-empty-state"><i class="bi bi-camera-video display-4 d-block mb-3"></i>No business-for-sale pitch videos yet.</div>
+        <div class="pv-empty-state">
+            <p>No full business-for-sale pitches yet.</p>
+            <a href="{% url 'explore' %}">Explore 30-second pitches</a>
+        </div>
         {% endfor %}
     </div>
 </div>

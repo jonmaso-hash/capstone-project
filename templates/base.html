@@ -185,45 +185,47 @@
             <form method="GET" action="{% url 'matchmaking:global_search' %}">
 
                 <div class="mb-3">
-                    <label class="form-label fw-bold small text-muted">Keywords</label>
-                    <input type="text" name="state" class="form-control rounded-3"
-                        placeholder="e.g. healthcare, AI, fintech...">
+                    <label class="form-label fw-bold small text-muted" for="smart-filter-keywords">Keywords</label>
+                    <input type="text" name="state" id="smart-filter-keywords" class="form-control rounded-3"
+                        value="{{ smart_filters.state|default:'' }}" aria-describedby="smart-filter-keywords-help"
+                        placeholder="e.g. healthcare, AI, fintech">
+                    <div id="smart-filter-keywords-help" class="form-text">Searches founder descriptions and additional information.</div>
                 </div>
 
                 <div class="mb-3">
-                    <label class="form-label fw-bold small text-muted">Industry</label>
-                    <input type="text" name="industry" class="form-control rounded-3"
+                    <label class="form-label fw-bold small text-muted" for="smart-filter-industry">Industry</label>
+                    <input type="text" name="industry" id="smart-filter-industry" class="form-control rounded-3" value="{{ smart_filters.industry|default:'' }}"
                         placeholder="e.g. SaaS, FinTech, AI">
                 </div>
 
                 <div class="mb-3">
-                    <label class="form-label fw-bold small text-muted">Location</label>
-                    <input type="text" name="location" class="form-control rounded-3"
+                    <label class="form-label fw-bold small text-muted" for="smart-filter-location">Location</label>
+                    <input type="text" name="location" id="smart-filter-location" class="form-control rounded-3" value="{{ smart_filters.location|default:'' }}"
                         placeholder="e.g. San Diego, CA">
                 </div>
 
                 <div class="mb-3">
-                    <label class="form-label fw-bold small text-muted">Stage</label>
-                    <select name="stage" class="form-select rounded-3">
+                    <label class="form-label fw-bold small text-muted" for="smart-filter-stage">Stage</label>
+                    <select name="stage" id="smart-filter-stage" class="form-select rounded-3">
                         <option value="">All Stages</option>
-                        <option value="Pre-Seed">Pre-Seed</option>
-                        <option value="Seed">Seed</option>
-                        <option value="Series A">Series A</option>
-                        <option value="Series B">Series B</option>
-                        <option value="Series C">Series C</option>
-                        <option value="Growth">Growth</option>
+                        <option value="Pre-Seed"{% if smart_filters.stage == 'Pre-Seed' %} selected{% endif %}>Pre-Seed</option>
+                        <option value="Seed"{% if smart_filters.stage == 'Seed' %} selected{% endif %}>Seed</option>
+                        <option value="Series A"{% if smart_filters.stage == 'Series A' %} selected{% endif %}>Series A</option>
+                        <option value="Series B"{% if smart_filters.stage == 'Series B' %} selected{% endif %}>Series B</option>
+                        <option value="Series C"{% if smart_filters.stage == 'Series C' %} selected{% endif %}>Series C</option>
+                        <option value="Growth"{% if smart_filters.stage == 'Growth' %} selected{% endif %}>Growth</option>
                     </select>
                 </div>
 
                 <div class="mb-3">
-                    <label class="form-label fw-bold small text-muted">Max Capital Raising</label>
-                    <input type="number" name="capital" class="form-control rounded-3"
+                    <label class="form-label fw-bold small text-muted" for="smart-filter-capital">Max Capital Raising</label>
+                    <input type="number" name="capital" id="smart-filter-capital" class="form-control rounded-3" value="{{ smart_filters.capital|default:'' }}"
                         placeholder="e.g. 5000000">
                 </div>
 
                 <div class="mb-3">
-                    <label class="form-label fw-bold small text-muted">Min Revenue</label>
-                    <input type="number" name="revenue" class="form-control rounded-3"
+                    <label class="form-label fw-bold small text-muted" for="smart-filter-revenue">Min Revenue</label>
+                    <input type="number" name="revenue" id="smart-filter-revenue" class="form-control rounded-3" value="{{ smart_filters.revenue|default:'' }}"
                         placeholder="e.g. 100000">
                 </div>
 

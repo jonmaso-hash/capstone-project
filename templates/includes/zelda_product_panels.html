@@ -11,6 +11,11 @@
 {% for product in products %}
 <div id="tab-product-{{ product.key }}" class="tab-content zelda-product-panel{% if product.coming_soon %} zelda-product-coming-soon{% endif %}" data-product="{{ product.key }}"{% if product.coming_soon %} data-coming-soon="true"{% endif %}
      style="display: none; flex-direction: column; gap: 1rem;">
+    {% if product.coming_soon %}
+    <button type="button" class="btn btn-link align-self-start px-0" data-zelda-open-tab="coming-soon">
+        <i class="bi bi-arrow-left me-1" aria-hidden="true"></i>All upcoming reports
+    </button>
+    {% endif %}
     <div class="zelda-card p-4">
         {% if product.paused %}
         <span class="badge bg-secondary-subtle text-secondary border mb-3"><i class="bi bi-pause-circle me-1" aria-hidden="true"></i>Paused</span>

@@ -1180,7 +1180,9 @@ def get_stream_token(request):
 
 @login_required
 def ai_search_page(request):
-    return render(request, "accounts/ai_search.html")
+    return render(request, "accounts/ai_search.html", {
+        "investor_search": request.GET.get("scope") == "investors",
+    })
 
 
 @require_POST
