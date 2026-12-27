@@ -10,10 +10,12 @@
     <div class="row justify-content-center">
         <div class="col-lg-10">
             <h1 class="fw-bold mb-2">Plans and pricing</h1>
-            <p class="text-muted mb-4">
-                Discover businesses and build connections with Free membership. Premium plans are optional and priced by marketplace role.
-                {% if 'intelligence_memo'|zelda_coming_soon %}{% zelda_launch_reports as launch %}Zelda reports for founders and sellers are one-time purchases. {{ launch.summary }} Reports marked Coming soon arrive with Zelda 2.0. Included valuation access is listed with each plan.{% else %}Individual Zelda products are one-time purchases; included valuation access is listed with each plan.{% endif %} All prices are in US dollars.
-            </p>
+            <p class="text-muted mb-3">Start free. Premium is a monthly subscription for your marketplace role. Zelda reports have separate one-time prices. All prices are in US dollars.</p>
+
+            <nav class="d-flex flex-wrap gap-3 mb-4 small fw-semibold" aria-label="Pricing sections">
+                <a href="#membership">Compare membership plans</a>
+                <a href="#zelda-reports">See one-time report prices</a>
+            </nav>
 
             <div class="d-flex flex-wrap gap-2 mb-5">
                 {% if user.is_authenticated %}
@@ -80,30 +82,34 @@
                         </div>
                     </div>
                 </div>
-                <div class="col">
-                    <div class="card h-100 border-0 shadow-sm rounded-4" data-plan="firm" data-firm-status="{% if firm_open %}open{% else %}closed{% endif %}">
-                        <div class="card-body p-4">
-                            <h3 class="h6 fw-bold mb-1">Investor Firm</h3>
-                            {% if firm_open and firm_price %}
-                            <p class="h4 fw-bold mb-2">${{ firm_price|intcomma }}/mo</p>
-                            {% else %}
-                            <p class="h6 fw-semibold text-secondary mb-2">Unavailable for new subscriptions</p>
-                            {% endif %}
-                            <p class="small text-muted mb-0">One flat subscription for up to {{ firm_max_seats }} verified teammates at your firm's email domain, each with Investor Premium's access.{% if not firm_open %} Teammates can still join a firm that already has a plan.{% endif %}</p>
-                            <ul class="small mt-3 mb-0">{% for benefit in plan_benefits.firm %}<li>{{ benefit }}</li>{% endfor %}</ul>
-                        </div>
+            </div>
+            <details class="mb-3">
+                <summary class="small fw-semibold">Investor Firm plan</summary>
+                <div class="card border-0 shadow-sm rounded-4 mt-2" data-plan="firm" data-firm-status="{% if firm_open %}open{% else %}closed{% endif %}">
+                    <div class="card-body p-4">
+                        <h3 class="h6 fw-bold mb-1">Investor Firm</h3>
+                        {% if firm_open and firm_price %}
+                        <p class="h4 fw-bold mb-2">${{ firm_price|intcomma }}/mo</p>
+                        {% else %}
+                        <p class="h6 fw-semibold text-secondary mb-2">Unavailable for new subscriptions</p>
+                        {% endif %}
+                        <p class="small text-muted mb-0">One flat subscription for up to {{ firm_max_seats }} verified teammates at your firm's email domain, each with Investor Premium's access.{% if not firm_open %} Teammates can still join a firm that already has a plan.{% endif %}</p>
+                        <ul class="small mt-3 mb-0">{% for benefit in plan_benefits.firm %}<li>{{ benefit }}</li>{% endfor %}</ul>
                     </div>
                 </div>
-            </div>
+            </details>
             <p class="small text-muted mb-5">
                 Premium plans renew automatically until you cancel. {{ cancel_instructions }}
-                Zelda reports are purchased separately unless a plan says otherwise.
             </p>
 
-            <h2 class="h4 fw-bold mb-1" id="zelda-reports">Zelda reports</h2>
-            <p class="text-muted small mb-3">One-time purchases. Payment is through Stripe Checkout after you sign in; a report is created only after payment is confirmed.</p>
+            <h2 class="h4 fw-bold mb-1" id="zelda-reports">One-time Zelda reports</h2>
+            <p class="text-muted small mb-2">Each purchased report is generated after Stripe confirms payment. The price and availability are listed below.</p>
+            <p class="text-muted small mb-4"><strong>For founders:</strong> Founder Premium includes a full IC Memo view of evidence already analyzed for your company. A Zelda IC Memo purchase generates a new analysis of the evidence you select.</p>
 
             <h3 class="h6 fw-bold mb-2">For founders and sellers</h3>
+            {% if 'intelligence_memo'|zelda_coming_soon %}{% zelda_launch_reports as launch %}
+            <p class="text-muted small">Zelda reports for founders and sellers are one-time purchases. {{ launch.summary }} Reports marked Coming soon arrive with Zelda 2.0.</p>
+            {% endif %}
             <div class="table-responsive mb-4">
                 <table class="table table-sm align-middle" data-catalog="founder-seller">
                     <thead><tr><th scope="col">Report</th><th scope="col">What it covers</th><th scope="col" class="text-end">Price</th></tr></thead>

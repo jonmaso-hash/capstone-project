@@ -113,14 +113,11 @@
                     </div>
 
                     <div class="bg-body-tertiary border rounded-3 p-3 mb-4">
-                        <h3 class="h6 fw-bold mb-2">Zelda Intelligence: what's included?</h3>
-                        <p class="small text-secondary mb-2">Zelda Lite previews are free. Founder Premium includes the full own-company IC Memo view from existing evidence, subject to sharing and access controls. {% if 'intelligence_memo'|zelda_coming_soon %}{% zelda_launch_reports as launch %}{{ launch.summary }} These full reports arrive with Zelda 2.0:{% else %}A new paid Zelda IC Memo is a separate purchase. Other full reports are optional, separate purchases:{% endif %}</p>
-                        <ul class="small text-secondary mb-0">
-                            <li>Full Intelligence Memo — {% if 'intelligence_memo'|zelda_coming_soon %}coming soon with Zelda 2.0{% else %}purchased separately{% endif %}</li>
-                            <li>Truth Delta verification — {% if 'truth_delta'|zelda_coming_soon %}coming soon with Zelda 2.0{% else %}purchased separately{% endif %}</li>
-                            <li>Business valuation report from Zelda — {% if 'valuation'|zelda_coming_soon %}coming soon with Zelda 2.0{% else %}${{ zelda_valuation_price }}, one-time purchase{% endif %} (not included in your subscription)</li>
-                            <li>Unlocking the full version of a free valuation preview — {% if 'valuation'|zelda_coming_soon %}coming soon with Zelda 2.0{% else %}a separate purchase; the price is shown at Stripe Checkout before you pay{% endif %}</li>
-                        </ul>
+                        <h3 class="h6 fw-bold mb-2">Membership and one-time Zelda reports</h3>
+                        <p class="small text-secondary mb-2"><strong>Included with Founder Premium.</strong> Open the full IC Memo view for your company using evidence Zelda already analyzed. Sharing and access controls apply.</p>
+                        <p class="small text-secondary mb-2"><strong>Separate purchase.</strong> A Zelda IC Memo purchase runs a new analysis from the evidence you select.</p>
+                        {% if 'intelligence_memo'|zelda_coming_soon %}{% zelda_launch_reports as launch %}<p class="small text-secondary mb-2">{{ launch.summary }}</p>{% endif %}
+                        <a class="small fw-semibold" href="{% url 'billing:pricing' %}#zelda-reports">See report prices and availability</a>
                     </div>
 
                     <form method="post" action="{% url 'billing:create_checkout_session' %}">

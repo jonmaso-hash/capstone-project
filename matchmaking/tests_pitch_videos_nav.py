@@ -1,15 +1,8 @@
 """
 One "Pitch Videos" destination for two established video experiences.
 
-The navigation used to carry two items -- Explore (<=30s elevator pitches) and
-Pitch Videos (1-3 min pitch videos). It now carries one, pointing at
-pitch_videos_entry, which only redirects: signed-out visitors start on 30 sec
-(Explore), signed-in users on Full Pitch, and ?tab=30sec / ?tab=full choose
-explicitly. Each page links to the other.
-
-Both underlying pages keep their routes, data, ranking, visibility, moderation
-and tracking; the existing suites (tests_explore, PitchVideosSectionTests) pin
-those. These tests pin only the navigation layer.
+Signed-out visitors start on Explore. Signed-in visitors start on Full Pitch
+when there's a video available to them. An explicit tab can open either page.
 """
 import re
 
@@ -46,19 +39,27 @@ class PitchVideosEntryTests(TestCase):
         user = User.objects.create_user('pvn_investor', password='x')
         InvestorApplication.objects.create(user=user, full_name='I', company_name='Fund', email='i@t.test',
                                            investment_focus='SaaS', investment_stage='Seed')
+        Application.objects.bulk_create([
+            Application(user=User.objects.create_user('pitch-owner'), company_name='Public pitch',
+                        pitch_video='pitch_videos/pitch.mp4', pitch_video_visibility='ROLE_ONLY'),
+        ])
         self.client.force_login(user)
         self._lands_on(FULL)
 
-    def test_signed_in_founders_start_on_full_pitch(self):
+    def test_signed_in_founders_skip_an_empty_full_pitch(self):
         user = User.objects.create_user('pvn_founder', password='x')
         Application.objects.create(user=user, company_name='Co', founder_name='F', email='f@t.test',
                                    description='d', sector='SaaS', stage='Seed')
         self.client.force_login(user)
-        self._lands_on(FULL)
+        self._lands_on(EXPLORE)
 
-    def test_signed_in_users_without_a_role_start_on_full_pitch(self):
+    def test_signed_in_users_skip_a_role_only_pitch_they_cannot_see(self):
+        Application.objects.bulk_create([
+            Application(user=User.objects.create_user('pitch-owner'), company_name='Limited pitch',
+                        pitch_video='pitch_videos/pitch.mp4', pitch_video_visibility='ROLE_ONLY'),
+        ])
         self.client.force_login(User.objects.create_user('pvn_roleless', password='x'))
-        self._lands_on(FULL)
+        self._lands_on(EXPLORE)
 
     def test_a_tab_parameter_opens_either_experience_on_purpose(self):
         self._lands_on(FULL, '?tab=full')
@@ -102,6 +103,10 @@ class PitchLengthSwitchTests(TestCase):
         self.assertRegex(switch, rf'<a class="pv-length-btn active" href="{FULL}" aria-current="page">Full Pitch</a>')
 
     def test_explore_switches_to_full_pitch(self):
+        Application.objects.bulk_create([
+            Application(user=User.objects.create_user('pitch-owner'), company_name='Public pitch',
+                        pitch_video='pitch_videos/pitch.mp4', pitch_video_visibility='SITE_WIDE'),
+        ])
         html = self.client.get(reverse('explore')).content.decode()
         topbar = re.search(r'<div class="ep-topbar">(.*?)\n</div>', html, re.S).group(1)
         self.assertRegex(topbar, rf'href="{FULL}"[^>]*>\s*Full Pitch')

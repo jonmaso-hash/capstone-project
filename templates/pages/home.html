@@ -35,47 +35,19 @@
             </figcaption>
             {% else %}
             {% include "includes/interlink_demo_pitch.html" with video_class="home-pitch-media" only %}
-            <figcaption><a href="{% url 'explore' %}?demo=1">Interlink product demo</a> · 24 seconds</figcaption>
+            <figcaption><a href="{% url 'explore' %}?demo=1">Interlink product demo</a> · 24 seconds
+                {% include "includes/interlink_demo_transcript.html" %}
+            </figcaption>
             {% endif %}
         </figure>
     </article>
 </section>
 
 {% if user.is_authenticated %}
-<section class="py-4 bg-light border-bottom">
-    <div class="container">
-        <div class="card border-0 shadow-sm rounded-4">
-            <div class="card-body p-4">
-                <div class="row align-items-center g-4">
-                    <div class="col-lg-4">
-                        <div class="small text-uppercase fw-bold text-muted mb-1">Welcome back</div>
-                        <h2 class="h4 fw-bold mb-1">{{ user.first_name|default:user.username }}</h2>
-                        <p class="text-muted small mb-0">Zelda is checking the best next step for your current role.</p>
-                    </div>
-                    <div class="col-lg-5">
-                        <div id="home-journey-loading" class="small text-muted">
-                            <span class="spinner-border spinner-border-sm me-2"></span>Checking your progress...
-                        </div>
-                        <div id="home-journey-content" class="d-none">
-                            <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
-                                <span id="home-journey-stage" class="badge rounded-pill text-bg-secondary"></span>
-                                <span id="home-journey-strength" class="small fw-semibold text-muted"></span>
-                            </div>
-                            <h3 class="h6 fw-bold mb-1" id="home-next-label">Your next step</h3>
-                            <p class="text-muted small mb-0" id="home-next-why"></p>
-                        </div>
-                    </div>
-                    <div class="col-lg-3 text-lg-end">
-                        <a id="home-next-action" href="{% url 'accounts:post_login_router' %}" class="btn btn-dark rounded-pill px-4 fw-semibold">Go to My Dashboard</a>
-                    </div>
-                </div>
-            </div>
-        </div>
-    </div>
-</section>
+    {% include "includes/journey_progress.html" %}
+{% else %}
+    {% include "pages/_home_role_journeys.html" %}
 {% endif %}
-
-{% include "pages/_home_role_journeys.html" %}
 
 {% if featured_founders or featured_sellers %}
 <section class="py-5 bg-light">
@@ -183,54 +155,5 @@
         </div>
     </div>
 </section>
-
-{% if user.is_authenticated %}
-<script nonce="{{ csp_nonce }}">
-document.addEventListener('DOMContentLoaded', async function () {
-    const loading = document.getElementById('home-journey-loading');
-    const content = document.getElementById('home-journey-content');
-    if (!loading || !content) return;
-
-    try {
-        const response = await fetch('/api/v1/zelda/journey-status/', {credentials: 'same-origin'});
-        if (!response.ok) throw new Error('journey status unavailable');
-        const data = await response.json();
-
-        const stage = document.getElementById('home-journey-stage');
-        const strength = document.getElementById('home-journey-strength');
-        const label = document.getElementById('home-next-label');
-        const why = document.getElementById('home-next-why');
-        const action = document.getElementById('home-next-action');
-
-        const stageNames = {red: 'Getting started', yellow: 'Building momentum', green: 'Core steps complete'};
-        stage.textContent = stageNames[data.stage_color] || 'Your progress';
-        if (data.stage_color === 'red') stage.className = 'badge rounded-pill text-bg-danger';
-        else if (data.stage_color === 'green') stage.className = 'badge rounded-pill text-bg-success';
-        else stage.className = 'badge rounded-pill text-bg-warning';
-
-        strength.textContent = data.profile_strength && data.profile_strength.label
-            ? 'Profile strength: ' + data.profile_strength.label
-            : '';
-
-        if (data.next_best_action) {
-            label.textContent = data.next_best_action.label;
-            why.textContent = data.next_best_action.why_it_matters || data.headline || '';
-            if (data.next_best_action.action_url) {
-                action.href = data.next_best_action.action_url;
-                action.textContent = data.next_best_action.action_label || 'Continue';
-            }
-        } else {
-            label.textContent = 'Keep your network current';
-            why.textContent = data.headline || 'Your core setup is complete. Zelda will surface ongoing updates and next steps here.';
-        }
-
-        loading.classList.add('d-none');
-        content.classList.remove('d-none');
-    } catch (error) {
-        loading.innerHTML = '<span class="text-muted">Open your dashboard to review current progress and next steps.</span>';
-    }
-});
-</script>
-{% endif %}
 
 {% endblock %}

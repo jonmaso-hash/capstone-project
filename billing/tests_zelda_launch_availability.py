@@ -470,7 +470,7 @@ class LaunchCopyTests(Base):
         self.assert_no_stale(html, 'pricing')
 
     def test_membership_for_every_role(self):
-        expected = {'founder': 'On sale now as one-time purchases: Entity Integrity Report. These full reports arrive with Zelda 2.0:',
+        expected = {'founder': 'On sale now as one-time purchases: Entity Integrity Report.',
                     'seller': 'On sale now as one-time purchases: Entity Integrity Report. Other Zelda reports arrive with Zelda 2.0.',
                     'investor': 'Truth Delta reports and credit packs are coming soon with Zelda 2.0',
                     'buyer': 'Truth Delta reports and credit packs are coming soon with Zelda 2.0'}

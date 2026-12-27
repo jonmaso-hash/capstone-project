@@ -17,6 +17,6 @@
         {% endif %}
         <div class="d-flex flex-wrap gap-2 mb-3">{% for link in membership.links %}<a class="btn btn-sm btn-outline-primary" href="{{ link.url }}">{{ link.label }}</a>{% endfor %}</div>
         {% include 'billing/valuation_access.html' with valuation_access=membership.valuation %}
-        {% if membership.role == 'founder' %}<p class="small mb-0">Your own-company IC Memo view assembles existing analyzed evidence. Premium unlocks its full view; it does not generate a new paid report. A new Zelda IC Memo bought in the intelligence catalog is a separate analysis and purchase. Sharing and access controls still apply.</p>{% endif %}
+        {% if membership.role == 'founder' %}<p class="small mb-0">Founder Premium includes the full IC Memo view for your company using evidence Zelda already analyzed. A Zelda IC Memo purchase generates a new analysis of the evidence you select. Sharing and access controls apply.</p>{% endif %}
     </div>
 </section>

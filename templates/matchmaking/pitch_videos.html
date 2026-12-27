@@ -37,7 +37,7 @@
 <div class="container py-5">
     <div class="mb-4">
         <h1 class="h2 fw-bold mb-1 text-dark"><i class="bi bi-play-btn-fill me-2"></i>Pitch Videos</h1>
-        <p class="text-secondary mb-0">Founders and businesses-for-sale, ranked by how well they match your profile — not a chronological feed.</p>
+        <p class="text-secondary mb-0">Watch full pitches from founders and business sellers.</p>
         {% comment %}
         30 sec opens Explore at its own route -- it stays the authoritative
         elevator-pitch experience; this page is the Full Pitch side.
@@ -48,6 +48,14 @@
         </nav>
     </div>
 
+    {% if not founders and not sellers %}
+    <section class="border rounded-4 p-4 bg-body-tertiary">
+        <h2 class="h5">No full pitches available yet</h2>
+        <p class="text-secondary">Browse 30-second pitches and watch the Interlink demo.</p>
+        <a class="btn btn-dark rounded-pill" href="{% url 'explore' %}">Browse 30-second pitches</a>
+    </section>
+    {% else %}
+    {% if founders and sellers %}
     <div class="d-flex gap-2 mb-4 border-bottom">
         <button type="button" class="pv-tab-btn {% if default_tab == 'founders' %}active{% endif %}" data-pv-tab="founders" onclick="pvSwitchTab('founders')">
             Founders <span class="badge bg-secondary rounded-pill ms-1">{{ founders|length }}</span>
@@ -57,6 +65,9 @@
         </button>
     </div>
 
+    {% endif %}
+
+    {% if founders %}
     <div id="pv-panel-founders" class="row g-4" style="{% if default_tab != 'founders' %}display:none;{% endif %}">
         {% for f in founders %}
         <div class="col-md-6 col-lg-4">
@@ -131,14 +142,11 @@
                 {% endif %}
             </div>
         </div>
-        {% empty %}
-        <div class="pv-empty-state">
-            <p>No full founder pitches yet.</p>
-            <a href="{% url 'explore' %}">Explore 30-second pitches</a>
-        </div>
         {% endfor %}
     </div>
+    {% endif %}
 
+    {% if sellers %}
     <div id="pv-panel-sellers" class="row g-4" style="{% if default_tab != 'sellers' %}display:none;{% endif %}">
         {% for s in sellers %}
         <div class="col-md-6 col-lg-4">
@@ -208,13 +216,10 @@
                 {% endif %}
             </div>
         </div>
-        {% empty %}
-        <div class="pv-empty-state">
-            <p>No full business-for-sale pitches yet.</p>
-            <a href="{% url 'explore' %}">Explore 30-second pitches</a>
-        </div>
         {% endfor %}
     </div>
+    {% endif %}
+    {% endif %}
 </div>
 
 <script nonce="{{ csp_nonce }}">

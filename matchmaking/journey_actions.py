@@ -15,7 +15,14 @@ brief from your deck/CIM" entries deliberately differ since the two
 document types feed different Zelda reports.
 """
 
+from django.urls import reverse
+
+
 ACTION_INFO = {
+    'Choose your marketplace role': {
+        'why_it_matters': 'Choose what you want to do on Interlink so we can guide you to your dashboard.',
+        'action_label': 'Choose a role',
+    },
     # Founder
     'Create your founder profile': {
         'why_it_matters': "I need your profile before I can start matching you with investors.",
@@ -183,3 +190,64 @@ def compute_profile_strength(checklist):
         if ratio >= threshold:
             return {'ratio': ratio, 'label': label}
     return {'ratio': ratio, 'label': 'Just Started'}
+
+
+def journey_progress(user, pending_role=None, *, include_match_counts=False):
+    from matchmaking.utils import (
+        compute_buyer_journey_stage,
+        compute_founder_journey_stage,
+        compute_investor_journey_stage,
+        compute_seller_journey_stage,
+    )
+    from zelda_api.next_actions import momentum_next_action
+
+    role_stages = {
+        'founder': compute_founder_journey_stage,
+        'investor': compute_investor_journey_stage,
+        'seller': compute_seller_journey_stage,
+        'buyer': compute_buyer_journey_stage,
+    }
+    for role in role_stages:
+        profile = getattr(user, f'match_{role}_profile', None)
+        if profile is not None:
+            break
+    else:
+        role = pending_role if pending_role in role_stages else None
+        profile = None
+
+    if profile is not None and profile.archived_at is not None:
+        label = f'Your {role} profile is archived.'
+        stage = {'stage_color': 'yellow', 'headline': label, 'checklist': [], 'archived': True}
+        action = {
+            'label': label,
+            'why_it_matters': 'Reactivate it to take part in discovery and matching again.',
+            'action_label': 'Reactivate profile',
+            'action_url': reverse('usersettings:home') + '#archive-delete',
+        }
+        mode = 'setup'
+    elif role is None:
+        label = 'Choose your marketplace role'
+        stage = {'stage_color': 'red', 'headline': label, 'checklist': [{'label': label, 'done': False}]}
+        action = {'label': label, 'action_url': reverse('accounts:choose_role'), **ACTION_INFO[label]}
+        mode = 'setup'
+    else:
+        if role in ('investor', 'buyer'):
+            stage = role_stages[role](user, include_match_counts=include_match_counts)
+        else:
+            stage = role_stages[role](user)
+
+        label = next((item['label'] for item in stage['checklist'] if not item['done']), None)
+        if label in ACTION_INFO and label in URL_BY_LABEL[role]:
+            action = {'label': label, 'action_url': reverse(URL_BY_LABEL[role][label]), **ACTION_INFO[label]}
+            mode = 'setup'
+        else:
+            action = momentum_next_action(user)
+            mode = 'momentum'
+
+    return {
+        **stage,
+        'next_best_action': action,
+        'next_action_url': action['action_url'] if action else None,
+        'journey_mode': mode,
+        'profile_strength': compute_profile_strength(stage['checklist']),
+    }

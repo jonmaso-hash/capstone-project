@@ -46,10 +46,7 @@ class JobListView(ListView):
         # annotated at the DB level so it stays correct under pagination.
         from matchmaking.models import HIGHLIGHT_DURATION
         highlight_cutoff = timezone.now() - HIGHLIGHT_DURATION
-        qs = JobListing.objects.filter(
-            is_active=True,
-            expires_at__gt=timezone.now()
-        ).annotate(
+        qs = JobListing.objects.open().select_related('poster__match_founder_profile').annotate(
             poster_is_highlighted=Case(
                 When(poster__match_founder_profile__last_highlight_at__gte=highlight_cutoff, then=Value(True)),
                 default=Value(False),

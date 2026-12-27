@@ -6422,6 +6422,10 @@ class JourneyStatusAPIViewNextBestActionTests(TestCase):
         user = get_user_model().objects.create_user('nba_founder_new', password='x')
         self.client.force_login(user)
 
+        session = self.client.session
+        session['pending_profile_role'] = 'founder'
+        session.save()
+
         response = self.client.get(reverse('zelda_api:journey_status'))
 
         self.assertEqual(response.status_code, 200)
@@ -6529,6 +6533,10 @@ class JourneyStatusAPIViewNextBestActionTests(TestCase):
         )
         self.client.force_login(user)
 
+        session = self.client.session
+        session['pending_profile_role'] = 'founder'
+        session.save()
+
         complete = {
             'stage_color': 'green',
             'headline': 'Core setup complete.',
@@ -6593,11 +6601,6 @@ class JourneyStatusAPIViewNextBestActionTests(TestCase):
         self.assertIn('Zelda Intelligence Brief', data['next_best_action']['why_it_matters'])
 
     def test_buyer_incomplete_mandate_gets_complete_mandate_action(self):
-        # A buyer is only routed to the buyer track once match_buyer_profile
-        # exists (see JourneyStatusAPIView's is_buyer check) — a user with
-        # no profile at all falls through to the founder track instead, so
-        # this exercises the buyer checklist's "yellow" incomplete-mandate
-        # state rather than the unreachable-via-this-view "red" state.
         from matchmaking.models import BuyerApplication
         user = get_user_model().objects.create_user('nba_buyer_yellow', password='x')
         BuyerApplication.objects.create(

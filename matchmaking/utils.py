@@ -287,7 +287,7 @@ def compute_founder_journey_stage(user):
     }
 
 
-def compute_investor_journey_stage(user):
+def compute_investor_journey_stage(user, *, include_match_counts=True):
     """
     Computes the investor's onboarding/engagement stage for the guided Zelda
     icon: red (no profile) -> yellow (incomplete mandate) -> green (complete,
@@ -315,7 +315,7 @@ def compute_investor_journey_stage(user):
         }
 
     has_portfolio = bool(investor_profile.portfolio_raw_text)
-    uncontacted_count = get_uncontacted_high_matches(investor_profile)
+    uncontacted_count = get_uncontacted_high_matches(investor_profile) if include_match_counts else 0
 
     if uncontacted_count > 0:
         headline = f"You have {uncontacted_count} strong match{'es' if uncontacted_count != 1 else ''} you haven't reached out to yet."
@@ -413,7 +413,7 @@ def compute_seller_journey_stage(user):
     }
 
 
-def compute_buyer_journey_stage(user):
+def compute_buyer_journey_stage(user, *, include_match_counts=True):
     """
     Computes the buyer's onboarding/engagement stage for the guided Zelda
     icon: red (no profile) -> yellow (incomplete mandate) -> green (complete,
@@ -441,7 +441,7 @@ def compute_buyer_journey_stage(user):
             ],
         }
 
-    uncontacted_count = get_uncontacted_high_deal_matches(buyer_profile)
+    uncontacted_count = get_uncontacted_high_deal_matches(buyer_profile) if include_match_counts else 0
 
     if uncontacted_count > 0:
         headline = f"You have {uncontacted_count} strong match{'es' if uncontacted_count != 1 else ''} you haven't reached out to yet."

@@ -1883,62 +1883,12 @@ class JourneyStatusAPIView(APIView):
 
     def get(self, request):
         from notifications.models import Notification
-        from matchmaking.utils import (
-            compute_founder_journey_stage, compute_investor_journey_stage,
-            compute_seller_journey_stage, compute_buyer_journey_stage,
-        )
-        from matchmaking.journey_actions import ACTION_INFO, URL_BY_LABEL, compute_profile_strength
+        from matchmaking.journey_actions import journey_progress
 
         user = request.user
-        is_investor = getattr(user, 'match_investor_profile', None) is not None
-        is_seller = getattr(user, 'match_seller_profile', None) is not None
-        is_buyer = getattr(user, 'match_buyer_profile', None) is not None
-
-        if is_investor:
-            stage = compute_investor_journey_stage(user)
-            url_by_label = URL_BY_LABEL['investor']
-        elif is_seller:
-            stage = compute_seller_journey_stage(user)
-            url_by_label = URL_BY_LABEL['seller']
-        elif is_buyer:
-            stage = compute_buyer_journey_stage(user)
-            url_by_label = URL_BY_LABEL['buyer']
-        else:
-            # Founders, and users with no role picked yet, both land on the
-            # founder track — matching the "(after sign up) -> create
-            # profile" first step described for new signups.
-            stage = compute_founder_journey_stage(user)
-            url_by_label = URL_BY_LABEL['founder']
-
-        next_action_url = None
-        next_best_action = None
-        for item in stage['checklist']:
-            if not item['done']:
-                url_name = url_by_label.get(item['label'])
-                if url_name:
-                    try:
-                        next_action_url = reverse(url_name)
-                    except NoReverseMatch:
-                        next_action_url = None
-
-                info = ACTION_INFO.get(item['label'])
-                if info:
-                    next_best_action = {
-                        'label': item['label'],
-                        'why_it_matters': info['why_it_matters'],
-                        'estimated_minutes': info['estimated_minutes'],
-                        'action_label': info['action_label'],
-                        'action_url': next_action_url,
-                    }
-                break
-
-        journey_mode = 'setup'
-        if next_best_action is None:
-            from .next_actions import momentum_next_action
-            next_best_action = momentum_next_action(user)
-            next_action_url = next_best_action.get('action_url') if next_best_action else None
-            journey_mode = 'momentum'
-
+        progress = journey_progress(
+            user, request.session.get('pending_profile_role'), include_match_counts=True,
+        )
         unread_notifications = Notification.objects.filter(recipient=user, is_read=False).count()
 
         from .quotas import _is_premium_user, usage_nearing_limit, upgrade_message
@@ -1946,14 +1896,8 @@ class JourneyStatusAPIView(APIView):
         is_premium = _is_premium_user(user)
 
         return Response({
-            'stage_color': stage['stage_color'],
-            'headline': stage['headline'],
-            'checklist': stage['checklist'],
+            **progress,
             'unread_notifications': unread_notifications,
-            'next_action_url': next_action_url,
-            'next_best_action': next_best_action,
-            'journey_mode': journey_mode,
-            'profile_strength': compute_profile_strength(stage['checklist']),
             'ai_usage_warning': ai_usage_warning,
             'is_premium': is_premium,
         })

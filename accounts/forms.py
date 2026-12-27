@@ -341,6 +341,11 @@ class BuyerForm(forms.ModelForm):
 # -----------------------------
 # Password Signup Form
 # -----------------------------
+def validate_public_username(username):
+    if "@" in username:
+        raise forms.ValidationError("Choose a public username without an @ sign. Use the email field for your email address.")
+
+
 class SignupForm(UserCreationForm):
     """
     Stock signup plus a required email, so password accounts can reset their
@@ -355,6 +360,9 @@ class SignupForm(UserCreationForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        username = self.fields['username']
+        username.validators.append(validate_public_username)
+        username.help_text = 'This appears in your public profile link. Use letters, numbers, and ./+/-/_ characters.'
         email = self.fields['email']
         email.required = True
         email.widget.attrs['autocomplete'] = 'email'

@@ -6,7 +6,14 @@ from datetime import timedelta
 def default_expiry():
     return timezone.now() + timedelta(days=30)
 
+class JobListingQuerySet(models.QuerySet):
+    def open(self):
+        return self.filter(is_active=True, expires_at__gt=timezone.now())
+
+
 class JobListing(models.Model):
+    objects = JobListingQuerySet.as_manager()
+
     JOB_TYPES = [
         ('FT', 'Full-Time'),
         ('PT', 'Part-Time'),

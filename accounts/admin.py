@@ -20,9 +20,28 @@ class ArticleCategoryAdmin(admin.ModelAdmin):
 from django.contrib import admin as _admin
 from django.contrib.auth import get_user_model as _get_user_model
 from django.contrib.auth.admin import UserAdmin as _DjangoUserAdmin
+from django.contrib.auth.forms import AdminUserCreationForm, UserChangeForm
+
+from .forms import validate_public_username
+
+
+class PublicUsernameCreationForm(AdminUserCreationForm):
+    def clean_username(self):
+        username = super().clean_username()
+        validate_public_username(username)
+        return username
+
+
+class PublicUsernameChangeForm(UserChangeForm):
+    def clean_username(self):
+        username = self.cleaned_data['username']
+        validate_public_username(username)
+        return username
 
 
 class UserAdminWithoutDeletion(_DjangoUserAdmin):
+    add_form = PublicUsernameCreationForm
+    form = PublicUsernameChangeForm
 
     def has_delete_permission(self, request, obj=None):
         return False

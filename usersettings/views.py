@@ -7,6 +7,7 @@ from django.contrib.auth.decorators import login_required
 from django.contrib.auth.validators import UnicodeUsernameValidator
 from django.core.cache import cache
 from django.core.exceptions import ValidationError
+from django.db import IntegrityError, transaction
 from django.http import JsonResponse
 from django.shortcuts import redirect, render
 from django.urls import reverse
@@ -14,7 +15,7 @@ from django.utils import timezone
 from django.views.decorators.http import require_POST
 
 from accounts import deletion
-from accounts.forms import ApplicationForm, InvestorForm, SellerForm, BuyerForm
+from accounts.forms import ApplicationForm, BuyerForm, InvestorForm, SellerForm, validate_public_username
 from accounts.redirects import pop_destination
 from growth.services import consume_referral_if_pending
 from matchmaking.models import (
@@ -220,9 +221,14 @@ def update_username(request):
         return redirect('usersettings:home')
 
     try:
+        validate_public_username(new_username)
         UnicodeUsernameValidator()(new_username)
-    except ValidationError:
-        messages.error(request, "Usernames can only contain letters, numbers, and @/./+/-/_ characters.")
+    except ValidationError as exc:
+        messages.error(request, exc.messages[0])
+        return redirect('usersettings:home')
+
+    if len(new_username) > User._meta.get_field('username').max_length:
+        messages.error(request, "Use 150 characters or fewer for your username.")
         return redirect('usersettings:home')
 
     if User.objects.filter(username__iexact=new_username).exclude(pk=request.user.pk).exists():
@@ -231,7 +237,13 @@ def update_username(request):
 
     old_username = request.user.username
     request.user.username = new_username
-    request.user.save(update_fields=['username'])
+    try:
+        with transaction.atomic():
+            request.user.save(update_fields=['username'])
+    except IntegrityError:
+        request.user.username = old_username
+        messages.error(request, "That username is already taken. Please choose another.")
+        return redirect('usersettings:home')
     messages.success(request, f'Your username is now "{new_username}" — your profile link has changed accordingly.')
     return redirect('usersettings:home')
 

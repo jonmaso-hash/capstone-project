@@ -50,6 +50,8 @@
         </div>
     </div>
 
+    {% include "includes/journey_progress.html" with show_checklist=True %}
+
 
     {% badge_embed_snippet %}
 
@@ -66,12 +68,7 @@
     </div>
     {% endif %}
 
-    {% if application.is_archived %}
-    <div class="alert alert-warning" role="status">
-        <strong>Your founder profile is archived.</strong> It is hidden from discovery.
-        <a class="alert-link ms-1" href="{% url 'usersettings:home' %}#archive-delete">Reactivate profile</a>
-    </div>
-    {% elif matches and not accepted_connections %}
+    {% if not application.is_archived and matches and not accepted_connections %}
     <div class="alert alert-primary d-flex align-items-center gap-3 mb-4" role="alert">
         <i class="bi bi-signpost-2-fill fs-4"></i>
         <div>

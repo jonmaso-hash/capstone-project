@@ -261,7 +261,7 @@ class SurfacesWhenOffTests(Base):
             self.client.force_login(self.user(role))
             pages[role] = self.client.get(reverse('billing:billing_page')).content.decode()
         markers = {'pricing': f'Zelda reports for founders and sellers are one-time purchases. {summary} Reports marked Coming soon arrive with Zelda 2.0.',
-                   'founder': f'{summary} These full reports arrive with Zelda 2.0:',
+                   'founder': summary,
                    'seller': f'{summary} Other Zelda reports arrive with Zelda 2.0.'}
         for where, html in pages.items():
             with self.subTest(where=where):
@@ -299,7 +299,7 @@ class LaunchCopyUnchangedWhenOnTests(Base):
         summary = 'On sale now as one-time purchases: Entity Integrity Report.'
         html = self.client.get(reverse('billing:pricing')).content.decode()
         self.assertIn(summary, html)
-        for role, marker in (('founder', f'{summary} These full reports arrive with Zelda 2.0:'),
+        for role, marker in (('founder', summary),
                              ('seller', f'{summary} Other Zelda reports arrive with Zelda 2.0.')):
             self.client.force_login(self.user(role))
             page = self.client.get(reverse('billing:billing_page')).content.decode()

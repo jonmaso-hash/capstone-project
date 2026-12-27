@@ -5,627 +5,190 @@
 
 {% block title %}Founder/Investor Bulletin | Interlink Foundry{% endblock %}
 
-{% block css %}
-<style>
-    /* ── Cork Board Background ── */
-    .corkboard-bg {
-        min-height: 100vh;
-        background-color: #b5834a;
-        background-image:
-            radial-gradient(ellipse at 20% 30%, rgba(180,120,60,0.4) 0%, transparent 60%),
-            radial-gradient(ellipse at 80% 70%, rgba(140,90,40,0.3) 0%, transparent 50%),
-            url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='4' height='4'%3E%3Ccircle cx='1' cy='1' r='0.6' fill='rgba(0,0,0,0.08)'/%3E%3C/svg%3E");
-        padding: 2rem 0 4rem;
-    }
-
-    /* ── Board Header Strip ── */
-    .board-header {
-        background: #2c1a0e;
-        color: #f5e6c8;
-        padding: 1.25rem 2rem;
-        margin-bottom: 2rem;
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        flex-wrap: wrap;
-        gap: 1rem;
-        box-shadow: 0 4px 12px rgba(0,0,0,0.4);
-    }
-
-    .board-header h1 {
-        font-size: 1.6rem;
-        font-weight: 800;
-        letter-spacing: 0.02em;
-        margin: 0;
-        color: #f5e6c8;
-    }
-
-    .board-header p {
-        margin: 0;
-        font-size: 0.85rem;
-        color: #c8a87a;
-    }
-
-    /* ── Search + Filter Toolbar ── */
-    .filter-toolbar {
-        background: rgba(44,26,14,0.85);
-        backdrop-filter: blur(4px);
-        border-radius: 12px;
-        padding: 0.85rem 1.25rem;
-        margin-bottom: 1.5rem;
-        display: flex;
-        align-items: center;
-        gap: 0.75rem;
-        flex-wrap: wrap;
-    }
-
-    .search-input-wrap {
-        position: relative;
-        flex: 1;
-        min-width: 200px;
-        max-width: 320px;
-    }
-
-    .search-input-wrap i {
-        position: absolute;
-        left: 0.75rem;
-        top: 50%;
-        transform: translateY(-50%);
-        color: #c8a87a;
-        font-size: 0.85rem;
-        pointer-events: none;
-    }
-
-    .cork-search {
-        background: rgba(245,230,200,0.12);
-        border: 1px solid rgba(245,230,200,0.3);
-        color: #f5e6c8;
-        border-radius: 20px;
-        padding: 5px 14px 5px 32px;
-        font-size: 0.82rem;
-        width: 100%;
-        outline: none;
-        transition: border-color 0.15s;
-    }
-
-    .cork-search::placeholder { color: rgba(245,230,200,0.45); }
-    .cork-search:focus { border-color: #c8a87a; }
-
-    .filter-divider {
-        color: rgba(245,230,200,0.25);
-        font-size: 1.2rem;
-        line-height: 1;
-    }
-
-    .btn-filter {
-        background: rgba(245,230,200,0.12);
-        color: #f5e6c8;
-        border: 1px solid rgba(245,230,200,0.25);
-        font-size: 0.75rem;
-        padding: 4px 12px;
-        border-radius: 20px;
-        transition: all 0.15s;
-        text-decoration: none;
-        white-space: nowrap;
-    }
-
-    .btn-filter:hover,
-    .btn-filter.active {
-        background: #f5e6c8;
-        color: #2c1a0e;
-        border-color: #f5e6c8;
-    }
-
-    /* ── Pinned Note Cards ── */
-    .pin-card {
-        background: #fef9e7;
-        border: 1px solid #e8d5a3;
-        border-radius: 4px;
-        padding: 1.5rem 1.25rem 1.25rem;
-        position: relative;
-        box-shadow: 3px 4px 12px rgba(0,0,0,0.25), 1px 1px 3px rgba(0,0,0,0.15);
-        transition: transform 0.2s ease, box-shadow 0.2s ease;
-        transform: rotate(-0.8deg);
-        margin-top: 18px;
-    }
-
-    .pin-card:nth-child(even) { transform: rotate(0.6deg); }
-    .pin-card:nth-child(3n)   { transform: rotate(-0.4deg); }
-    .pin-card:nth-child(4n)   { transform: rotate(1.0deg); }
-
-    .pin-card:hover {
-        transform: rotate(0deg) translateY(-4px) scale(1.01);
-        box-shadow: 6px 8px 20px rgba(0,0,0,0.3);
-        z-index: 10;
-        background: #fffdf0;
-    }
-
-    /* ── Investor mandate card variant ── */
-    .pin-card.investor-card {
-        background: #eef4ff;
-        border-color: #b8d0f0;
-    }
-
-    .pin-card.investor-card:hover { background: #f0f6ff; }
-
-    /* ── Pushpin ── */
-    .pushpin {
-        position: absolute;
-        top: -14px;
-        left: 50%;
-        transform: translateX(-50%);
-        width: 22px;
-        height: 22px;
-        z-index: 5;
-    }
-
-    .pushpin-head {
-        width: 16px;
-        height: 16px;
-        border-radius: 50%;
-        margin: 0 auto;
-        box-shadow: inset -2px -2px 4px rgba(0,0,0,0.3), 0 2px 4px rgba(0,0,0,0.3);
-    }
-
-    .pushpin-stem {
-        width: 3px;
-        height: 8px;
-        background: #888;
-        margin: 0 auto;
-        border-radius: 0 0 2px 2px;
-    }
-
-    .pin-red .pushpin-head    { background: radial-gradient(circle at 35% 35%, #ff6b6b, #cc0000); }
-    .pin-blue .pushpin-head   { background: radial-gradient(circle at 35% 35%, #6bceff, #0066cc); }
-    .pin-green .pushpin-head  { background: radial-gradient(circle at 35% 35%, #6bff9e, #00aa44); }
-    .pin-yellow .pushpin-head { background: radial-gradient(circle at 35% 35%, #fff176, #f9a825); }
-    .pin-purple .pushpin-head { background: radial-gradient(circle at 35% 35%, #ce93d8, #7b1fa2); }
-
-    /* ── Card Typography ── */
-    .card-type-label {
-        font-size: 0.6rem;
-        text-transform: uppercase;
-        letter-spacing: 0.12em;
-        font-weight: 800;
-        padding: 2px 8px;
-        border-radius: 3px;
-        display: inline-block;
-        margin-bottom: 0.5rem;
-    }
-
-    .card-type-label.founder-label {
-        background: rgba(25,135,84,0.12);
-        color: #0a6640;
-    }
-
-    .card-type-label.investor-label {
-        background: rgba(13,110,253,0.12);
-        color: #0a4ab5;
-    }
-
-    .company-name {
-        font-size: 1.05rem;
-        font-weight: 800;
-        color: #1a1a1a;
-        margin-bottom: 0.25rem;
-        font-family: 'Georgia', serif;
-    }
-
-    .sector-tag {
-        font-size: 0.65rem;
-        text-transform: uppercase;
-        letter-spacing: 0.1em;
-        font-weight: 700;
-        color: #8b6914;
-        background: rgba(184,134,11,0.12);
-        padding: 2px 8px;
-        border-radius: 3px;
-        display: inline-block;
-        margin-bottom: 0.5rem;
-    }
-
-    .pitch-text {
-        font-size: 0.82rem;
-        color: #444;
-        line-height: 1.55;
-        border-left: 3px solid #e8c97a;
-        padding-left: 0.6rem;
-        margin: 0.6rem 0 0.8rem;
-        font-family: 'Georgia', serif;
-    }
-
-    .pin-card.investor-card .pitch-text {
-        border-left-color: #90b8e8;
-    }
-
-    .meta-row {
-        font-size: 0.72rem;
-        color: #6b5533;
-        display: flex;
-        align-items: center;
-        gap: 0.4rem;
-        margin-bottom: 0.3rem;
-    }
-
-    .seeking-chip {
-        background: #2c7a2c;
-        color: #fff;
-        font-size: 0.72rem;
-        font-weight: 700;
-        padding: 3px 10px;
-        border-radius: 20px;
-        display: inline-block;
-    }
-
-    .investing-chip {
-        background: #1a4fa0;
-        color: #fff;
-        font-size: 0.72rem;
-        font-weight: 700;
-        padding: 3px 10px;
-        border-radius: 20px;
-        display: inline-block;
-    }
-
-    /* ── Match Score Badge ── */
-    .match-ring {
-        width: 44px;
-        height: 44px;
-        border-radius: 50%;
-        border: 3px solid;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        font-weight: 800;
-        font-size: 0.78rem;
-        background: #fef9e7;
-        flex-shrink: 0;
-    }
-
-    .match-ring.fire   { border-color: #e53e3e; color: #e53e3e; }
-    .match-ring.muscle { border-color: #38a169; color: #38a169; }
-    .match-ring.thumb  { border-color: #3182ce; color: #3182ce; }
-    .match-ring.radar  { border-color: #805ad5; color: #805ad5; }
-    .match-ring.ok     { border-color: #d69e2e; color: #d69e2e; }
-    .match-ring.low    { border-color: #a0aec0; color: #a0aec0; }
-
-    .match-emoji { font-size: 1rem; }
-
-    .match-score-label {
-        font-size: 0.6rem;
-        font-weight: 700;
-        letter-spacing: 0.03em;
-        text-transform: uppercase;
-        color: #8b6914;
-        text-align: right;
-    }
-
-    /* ── Thumbs Row (investor only, on founder cards) ── */
-    .thumbs-row {
-        display: flex;
-        align-items: center;
-        gap: 0.5rem;
-        margin-top: 0.75rem;
-        padding-top: 0.75rem;
-        border-top: 1px dashed #d4b483;
-    }
-
-    .thumb-btn {
-        border: none;
-        background: transparent;
-        font-size: 1.1rem;
-        cursor: pointer;
-        padding: 4px 8px;
-        border-radius: 6px;
-        transition: background 0.15s, transform 0.1s;
-        line-height: 1;
-    }
-
-    .thumb-btn:hover { background: rgba(0,0,0,0.08); transform: scale(1.15); }
-    .thumb-btn.active-up   { background: rgba(39,174,96,0.15); }
-    .thumb-btn.active-down { background: rgba(231,76,60,0.12); }
-
-    /* ── View Profile Button ── */
-    .view-btn {
-        font-size: 0.75rem;
-        font-weight: 700;
-        background: #2c1a0e;
-        color: #f5e6c8;
-        border: none;
-        padding: 5px 14px;
-        border-radius: 20px;
-        text-decoration: none;
-        transition: background 0.15s;
-        letter-spacing: 0.03em;
-    }
-
-    .view-btn:hover { background: #4a2e14; color: #f5e6c8; }
-
-    .view-btn.investor-view {
-        background: #1a4fa0;
-    }
-
-    .view-btn.investor-view:hover { background: #0a3a80; }
-
-    /* ── Investor "Pin Mandate" Button ── */
-    .pin-mandate-btn {
-        background: #1a4fa0;
-        color: #fff;
-        border: none;
-        padding: 5px 14px;
-        border-radius: 20px;
-        font-size: 0.75rem;
-        font-weight: 700;
-        text-decoration: none;
-        transition: background 0.15s;
-        letter-spacing: 0.03em;
-    }
-
-    .pin-mandate-btn:hover { background: #0a3a80; color: #fff; }
-
-    /* ── Empty State ── */
-    .empty-note {
-        background: #fef9e7;
-        border: 2px dashed #d4b483;
-        border-radius: 8px;
-        padding: 3rem;
-        text-align: center;
-        color: #8b6914;
-        font-family: 'Georgia', serif;
-        transform: rotate(-0.5deg);
-    }
-
-    /* ── Logged-out footer strip ── */
-    .guest-strip {
-        background: rgba(44,26,14,0.9);
-        color: #c8a87a;
-        text-align: center;
-        padding: 1.25rem 2rem;
-        margin-top: 3rem;
-        font-size: 0.88rem;
-        border-radius: 8px;
-    }
-
-    .guest-strip a {
-        color: #f5e6c8;
-        font-weight: 700;
-        text-decoration: none;
-    }
-
-    .guest-strip a:hover { color: #fff; text-decoration: underline; }
-
-    @media (max-width: 768px) {
-        .board-header { flex-direction: column; }
-        .filter-toolbar { justify-content: center; }
-        .search-input-wrap { max-width: 100%; }
-    }
-</style>
-{% endblock css %}
-
 {% block content %}
-<div class="corkboard-bg mx-n3 px-3" style="margin-top: -1.5rem;">
-
-    {# ── Board Header ── #}
-    <div class="board-header">
+<div class="container py-4">
+    <header class="d-flex flex-wrap align-items-center justify-content-between gap-3 bg-dark text-white rounded-4 p-4 mb-4">
         <div>
-            <h1>📌 Founder/Investor Bulletin</h1>
-            <p>Active pitches and mandates pinned to the Interlink Foundry board.</p>
+            <h1 class="h2 fw-bold mb-1">Founder/Investor Bulletin</h1>
+            <p class="text-white-50 mb-0">Browse founder pitches and review opportunities.</p>
         </div>
-        {# Investors can pin their mandate (optional visibility) #}
         {% if user.is_authenticated and user.match_investor_profile %}
-        <a href="{% url 'usersettings:edit_investor_profile' %}" class="pin-mandate-btn">
-            <i class="bi bi-pin-angle me-1"></i> Pin My Mandate
-        </a>
+        <a href="{% url 'usersettings:edit_investor_profile' %}" class="btn btn-light rounded-pill">Edit investment mandate</a>
         {% endif %}
+    </header>
+
+    {% if pulse_events %}
+    <div class="card border rounded-4 mb-4">
+        <div class="card-body p-3">
+            <h6 class="fw-bold small mb-2">
+                <i class="bi bi-activity me-1"></i> Foundry Pulse
+            </h6>
+            <div style="max-height: 160px; overflow-y: auto;">
+                {% for event in pulse_events %}
+                <div class="d-flex align-items-start gap-2 py-1 small">
+                    <i class="bi {{ event.icon }} text-primary mt-1"></i>
+                    <span class="text-dark">{{ event.message }}</span>
+                    <span class="text-muted ms-auto text-nowrap">{{ event.timestamp|timesince }} ago</span>
+                </div>
+                {% endfor %}
+            </div>
+        </div>
     </div>
+    {% endif %}
 
-    <div class="container">
-
-        {# ── Foundry Pulse: recent activity widget ── #}
-        {% if pulse_events %}
-        <div class="card border-0 shadow-sm rounded-4 mb-4" style="background: #fffaf0;">
-            <div class="card-body p-3">
-                <h6 class="fw-bold text-uppercase small mb-2" style="color:#8b6914; letter-spacing:0.05em;">
-                    <i class="bi bi-activity me-1"></i> Foundry Pulse
-                </h6>
-                <div style="max-height: 160px; overflow-y: auto;">
-                    {% for event in pulse_events %}
-                    <div class="d-flex align-items-start gap-2 py-1 small">
-                        <i class="bi {{ event.icon }} text-primary mt-1"></i>
-                        <span class="text-dark">{{ event.message }}</span>
-                        <span class="text-muted ms-auto text-nowrap">{{ event.timestamp|timesince }} ago</span>
-                    </div>
-                    {% endfor %}
-                </div>
-            </div>
-        </div>
-        {% endif %}
-
-        {# ── Search + Filter Toolbar ── #}
-        <div class="filter-toolbar">
-            {# Keyword search #}
-            <form method="GET" action="{% url 'matchmaking:bulletin_board' %}" class="d-flex align-items-center gap-2" style="flex:1;min-width:200px;max-width:340px;">
-                {% if selected_sector %}
-                <input type="hidden" name="sector" value="{{ selected_sector }}">
-                {% endif %}
-                <div class="search-input-wrap" style="flex:1;">
-                    <i class="bi bi-search"></i>
-                    <input type="text" name="q" class="cork-search"
-                        placeholder="Search pitches..."
-                        value="{{ request.GET.q|default:'' }}">
-                </div>
-            </form>
-
-            <span class="filter-divider">|</span>
-
-            {# Sector quick filters #}
-            <span style="color:#c8a87a;font-size:0.75rem;font-weight:700;white-space:nowrap;">
-                <i class="bi bi-funnel me-1"></i>Sector:
-            </span>
-            <a href="{% url 'matchmaking:bulletin_board' %}{% if request.GET.q %}?q={{ request.GET.q }}{% endif %}"
-               class="btn-filter {% if not selected_sector %}active{% endif %}">All</a>
-            <a href="{% url 'matchmaking:bulletin_board' %}?sector=SaaS{% if request.GET.q %}&q={{ request.GET.q }}{% endif %}"
-               class="btn-filter {% if selected_sector == 'SaaS' %}active{% endif %}">SaaS</a>
-            <a href="{% url 'matchmaking:bulletin_board' %}?sector=FinTech{% if request.GET.q %}&q={{ request.GET.q }}{% endif %}"
-               class="btn-filter {% if selected_sector == 'FinTech' %}active{% endif %}">FinTech</a>
-            <a href="{% url 'matchmaking:bulletin_board' %}?sector=HealthTech{% if request.GET.q %}&q={{ request.GET.q }}{% endif %}"
-               class="btn-filter {% if selected_sector == 'HealthTech' %}active{% endif %}">HealthTech</a>
-            <a href="{% url 'matchmaking:bulletin_board' %}?sector=AI{% if request.GET.q %}&q={{ request.GET.q }}{% endif %}"
-               class="btn-filter {% if selected_sector == 'AI' %}active{% endif %}">AI</a>
-            <a href="{% url 'matchmaking:bulletin_board' %}?sector=CleanTech{% if request.GET.q %}&q={{ request.GET.q }}{% endif %}"
-               class="btn-filter {% if selected_sector == 'CleanTech' %}active{% endif %}">CleanTech</a>
-            <a href="{% url 'matchmaking:bulletin_board' %}?sector=EdTech{% if request.GET.q %}&q={{ request.GET.q }}{% endif %}"
-               class="btn-filter {% if selected_sector == 'EdTech' %}active{% endif %}">EdTech</a>
-        </div>
-
-        {# ── Pitch Cards Grid ── #}
-        {% if pitches %}
-        <div class="row g-4">
-            {% for pitch in pitches %}
-            <div class="col-12 col-md-6 col-lg-4">
-                <div class="pin-card {% cycle 'pin-red' 'pin-blue' 'pin-green' 'pin-yellow' 'pin-purple' %}">
-
-                    {# Pushpin #}
-                    <div class="pushpin">
-                        <div class="pushpin-head"></div>
-                        <div class="pushpin-stem"></div>
-                    </div>
-
-                    {# Card type label #}
-                    <span class="card-type-label founder-label">
-                        🚀 Founder's Bulletin
-                    </span>
-                    {% if pitch.is_highlighted %}
-                    <span class="badge bg-warning text-dark ms-1"><i class="bi bi-stars"></i> Highlighted</span>
-                    {% elif pitch.is_premium or pitch.is_staff_featured %}
-                    <span class="badge bg-warning text-dark ms-1">★ Featured</span>
-                    {% endif %}
-                    {% if pitch.has_verified_funded %}
-                    <span class="badge bg-success ms-1" role="button" tabindex="0"
-                          data-bs-toggle="popover" data-bs-trigger="focus" data-bs-placement="top"
-                          data-bs-content="Confirmed by both this founder and an investor — not a self-reported claim.">
-                        <i class="bi bi-patch-check-fill"></i> Funding Outcome Confirmed
-                        {% if pitch.verified_funded_count > 1 %}({{ pitch.verified_funded_count }}){% endif %}
-                    </span>
-                    {% endif %}
-
-                    {# Header: sector tag + match ring (investors only) #}
-                    <div class="d-flex justify-content-between align-items-start mb-2">
-                        <span class="sector-tag">{{ pitch.sector|default:"General Tech" }}</span>
-
-                        {% if user.is_authenticated and user.match_investor_profile %}
-                        <div class="d-flex flex-column align-items-end gap-1" id="match-wrap-{{ pitch.id }}">
-                            <span class="match-score-label">Alignment</span>
-                            <span class="badge bg-dark text-white">{{ pitch.band|default:"—" }}</span>
-                        </div>
-                        {% endif %}
-                    </div>
-
-                    {# Company name #}
-                    <div class="company-name">{{ pitch.company_name|default:"Unnamed Company" }}</div>
-
-                    {# Location + stage #}
-                    <div class="meta-row">
-                        <i class="bi bi-geo-alt-fill text-danger"></i>
-                        {{ pitch.location|default:"Global / Remote" }}
-                        <span class="opacity-50 mx-1">•</span>
-                        <i class="bi bi-bar-chart-steps"></i>
-                        {{ pitch.stage|default:"Seed" }}
-                    </div>
-
-                    {# Pitch description #}
-                    <p class="pitch-text">
-                        {{ pitch.description|truncatewords:30|default:"No description provided." }}
-                    </p>
-
-                    {# Seeking + view button #}
-                    <div class="d-flex justify-content-between align-items-center mt-2">
-                        <div>
-                            <div class="meta-row mb-1">
-                                <i class="bi bi-person-fill"></i>
-                                {{ pitch.user.get_full_name|default:pitch.user.username }}
-                            </div>
-                            <span class="seeking-chip">
-                                {% if 'raising_amount' in pitch.visible_fields %}Seeking {% if pitch.raising_amount %}{{ pitch.raising_amount|money_display:pitch.reporting_currency }}{% else %}--{% endif %}{% else %}Raise not disclosed{% endif %}
-                            </span>
-                        </div>
-                        <a href="{{ pitch.profile_url }}" class="view-btn">
-                            View Profile →
-                        </a>
-                    </div>
-
-                    {# Recommendation feedback and Shortlist are intentionally separate investor actions. #}
-                    {% if user.is_authenticated and user.match_investor_profile %}
-                    <div class="thumbs-row">
-                        <span style="font-size:0.7rem;color:#8b6914;font-weight:700;">Relevance:</span>
-                        <button class="thumb-btn {% if pitch.investor_vote == 1 %}active-up{% endif %}" onclick="recordVote({{ pitch.id }}, 'up', this)"
-                                title="Relevant">👍</button>
-                        <button class="thumb-btn {% if pitch.investor_vote == -1 %}active-down{% endif %}" onclick="recordVote({{ pitch.id }}, 'down', this)"
-                                title="Not Relevant">👎</button>
-                        <span id="vote-status-{{ pitch.id }}" class="ms-1"
-                              style="font-size:0.7rem;color:#8b6914;"></span>
-                    </div>
-                    <form method="post" action="{% url 'matchmaking:toggle_investor_shortlist' %}" class="mt-2">
-                        {% csrf_token %}
-                        <input type="hidden" name="application_id" value="{{ pitch.id }}">
-                        <button type="submit" class="btn btn-sm {% if pitch.is_shortlisted %}btn-dark{% else %}btn-outline-dark{% endif %} w-100">
-                            <i class="bi {% if pitch.is_shortlisted %}bi-bookmark-check-fill{% else %}bi-bookmark-plus{% endif %} me-1"></i>
-                            {% if pitch.is_shortlisted %}Saved to Shortlist{% else %}Save to Shortlist{% endif %}
-                        </button>
-                    </form>
-
-                    <div class="mt-2">
-                        {% if pitch.connection_status == 'ACCEPTED' or pitch.connection_status == 'FUNDED' %}
-                            <span class="badge bg-success">{{ pitch.connection_status|title }}</span>
-                        {% elif pitch.already_requested %}
-                            <button class="btn btn-secondary btn-sm w-100 disabled" disabled>
-                                <i class="bi bi-envelope-check me-1"></i> Introduction Requested
-                            </button>
-                        {% else %}
-                            <form action="{% url 'matchmaking:request_intro' pitch.id investor_profile.id %}" method="post" class="m-0">
-                                {% csrf_token %}
-                                <button type="submit" class="btn btn-success btn-sm w-100">
-                                    <i class="bi bi-envelope-fill me-1"></i> Request Broker Introduction
-                                </button>
-                            </form>
-                        {% endif %}
-                    </div>
-                    {% endif %}
-
-                </div>
-            </div>
+    <div class="border rounded-4 bg-body-tertiary p-3 mb-4">
+        <form method="get" action="{% url 'matchmaking:bulletin_board' %}" class="d-flex flex-wrap gap-2 mb-3" role="search">
+            {% if selected_sector %}
+            <input type="hidden" name="sector" value="{{ selected_sector }}">
+            {% endif %}
+            <label for="bulletin-search" class="visually-hidden">Search pitches</label>
+            <input type="search" id="bulletin-search" name="q" class="form-control flex-grow-1 w-auto" placeholder="Search pitches" value="{{ request.GET.q }}">
+            <button type="submit" class="btn btn-dark">Search</button>
+        </form>
+        <div class="d-flex align-items-center flex-wrap gap-2">
+            <span class="small fw-semibold">Sector</span>
+            <a href="{% querystring sector=None %}" class="btn btn-sm {% if not selected_sector %}btn-dark{% else %}btn-outline-secondary{% endif %}">All</a>
+            {% for sector in sectors %}
+            <a href="{% querystring sector=sector %}" class="btn btn-sm {% if selected_sector == sector %}btn-dark{% else %}btn-outline-secondary{% endif %}">{{ sector }}</a>
             {% endfor %}
         </div>
+    </div>
 
-        {% else %}
-        <div class="empty-note mx-auto mt-5" style="max-width:500px;">
-            <div style="font-size:2.5rem;">📋</div>
-            <h4 class="mt-3 mb-1">The board is empty.</h4>
-            <p class="mb-0">
-                {% if request.GET.q or selected_sector %}
-                    No pitches match your search. <a href="{% url 'matchmaking:bulletin_board' %}" style="color:#8b0000;">Clear filters</a>
-                {% else %}
-                    No public founder listings are available right now.
-                    <a href="{% url 'explore' %}">Explore 30-second pitches</a>.
+    {% if pitches %}
+    <div class="row g-4">
+        {% for pitch in pitches %}
+        <div class="col-12 col-md-6 col-lg-4">
+            <div class="card border rounded-4 p-4 h-100">
+                <div class="mb-2">
+                {% if pitch.is_highlighted %}
+                <span class="badge bg-warning text-dark ms-1"><i class="bi bi-stars"></i> Highlighted</span>
+                {% elif pitch.is_premium or pitch.is_staff_featured %}
+                <span class="badge bg-warning text-dark ms-1">★ Featured</span>
                 {% endif %}
-            </p>
+                {% if pitch.has_verified_funded %}
+                <span class="badge bg-success ms-1" role="button" tabindex="0"
+                      data-bs-toggle="popover" data-bs-trigger="focus" data-bs-placement="top"
+                      data-bs-content="Confirmed by both this founder and an investor — not a self-reported claim.">
+                    <i class="bi bi-patch-check-fill"></i> Funding Outcome Confirmed
+                    {% if pitch.verified_funded_count > 1 %}({{ pitch.verified_funded_count }}){% endif %}
+                </span>
+                {% endif %}
+
+                </div>
+
+                <div class="d-flex justify-content-between align-items-start mb-2">
+                    <span class="badge bg-body-secondary text-body">{{ pitch.sector|default:"General Tech" }}</span>
+
+                    {% if user.is_authenticated and user.match_investor_profile %}
+                    <div class="d-flex flex-column align-items-end gap-1" id="match-wrap-{{ pitch.id }}">
+                        <span class="small text-secondary">Alignment</span>
+                        <span class="badge bg-dark text-white">{{ pitch.band|default:"—" }}</span>
+                    </div>
+                    {% endif %}
+                </div>
+
+                {# Company name #}
+                <div class="h5 fw-bold">{{ pitch.company_name|default:"Unnamed Company" }}</div>
+
+                {# Location + stage #}
+                <div class="small text-secondary mb-2">
+                    <i class="bi bi-geo-alt-fill text-danger"></i>
+                    {{ pitch.location|default:"Global / Remote" }}
+                    <span class="opacity-50 mx-1">•</span>
+                    <i class="bi bi-bar-chart-steps"></i>
+                    {{ pitch.stage|default:"Seed" }}
+                </div>
+
+                {# Pitch description #}
+                <p class="small">
+                    {{ pitch.description|truncatewords:30|default:"No description provided." }}
+                </p>
+
+                {# Seeking + view button #}
+                <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mt-2">
+                    <div>
+                        <div class="small text-secondary mb-1">
+                            <i class="bi bi-person-fill"></i>
+                            {{ pitch.user.get_full_name|default:pitch.user.username }}
+                        </div>
+                        <span class="small fw-semibold">
+                            {% if 'raising_amount' in pitch.visible_fields %}Seeking {% if pitch.raising_amount %}{{ pitch.raising_amount|money_display:pitch.reporting_currency }}{% else %}--{% endif %}{% else %}Raise not disclosed{% endif %}
+                        </span>
+                    </div>
+                    <a href="{{ pitch.profile_url }}" class="btn btn-sm btn-outline-dark text-nowrap">
+                        View Profile →
+                    </a>
+                </div>
+
+                {# Recommendation feedback and Shortlist are intentionally separate investor actions. #}
+                {% if user.is_authenticated and user.match_investor_profile %}
+                <div class="thumbs-row d-flex align-items-center gap-1 pt-3 mt-3 border-top">
+                    <span class="small text-secondary">Relevance:</span>
+                    <button class="btn btn-sm btn-outline-secondary thumb-btn {% if pitch.investor_vote == 1 %}active{% endif %}" onclick="recordVote({{ pitch.id }}, 'up', this)"
+                            title="Relevant">👍</button>
+                    <button class="btn btn-sm btn-outline-secondary thumb-btn {% if pitch.investor_vote == -1 %}active{% endif %}" onclick="recordVote({{ pitch.id }}, 'down', this)"
+                            title="Not Relevant">👎</button>
+                    <span id="vote-status-{{ pitch.id }}" class="ms-1"
+                          role="status"></span>
+                </div>
+                <form method="post" action="{% url 'matchmaking:toggle_investor_shortlist' %}" class="mt-2">
+                    {% csrf_token %}
+                    <input type="hidden" name="application_id" value="{{ pitch.id }}">
+                    <button type="submit" class="btn btn-sm {% if pitch.is_shortlisted %}btn-dark{% else %}btn-outline-dark{% endif %} w-100">
+                        <i class="bi {% if pitch.is_shortlisted %}bi-bookmark-check-fill{% else %}bi-bookmark-plus{% endif %} me-1"></i>
+                        {% if pitch.is_shortlisted %}Saved to Shortlist{% else %}Save to Shortlist{% endif %}
+                    </button>
+                </form>
+
+                <div class="mt-2">
+                    {% if pitch.connection_status == 'ACCEPTED' or pitch.connection_status == 'FUNDED' %}
+                        <span class="badge bg-success">{{ pitch.connection_status|title }}</span>
+                    {% elif pitch.already_requested %}
+                        <button class="btn btn-secondary btn-sm w-100 disabled" disabled>
+                            <i class="bi bi-envelope-check me-1"></i> Introduction Requested
+                        </button>
+                    {% else %}
+                        <form action="{% url 'matchmaking:request_intro' pitch.id investor_profile.id %}" method="post" class="m-0">
+                            {% csrf_token %}
+                            <button type="submit" class="btn btn-success btn-sm w-100">
+                                <i class="bi bi-envelope-fill me-1"></i> Request an introduction
+                            </button>
+                        </form>
+                    {% endif %}
+                </div>
+                {% endif %}
+
+            </div>
         </div>
-        {% endif %}
+        {% endfor %}
+    </div>
 
-        {# ── Guest Strip — logged-out users only ── #}
-        {% if not user.is_authenticated %}
-        <div class="guest-strip mt-4">
-            <strong>Join Interlink Foundry</strong> to see match scores, tune your deal flow, and connect with founders and investors.
-            &nbsp;
-            <a href="{% url 'accounts:signup' %}">Create Account</a>
-            &nbsp;or&nbsp;
-            <a href="{% url 'login' %}">Sign In</a>
-        </div>
-        {% endif %}
+    {% else %}
+    <div class="border rounded-4 bg-body-tertiary p-4">
+        <h2 class="h5">{% if request.GET.q or selected_sector %}No matching listings{% else %}No listings yet{% endif %}</h2>
+        <p class="mb-0">
+            {% if request.GET.q or selected_sector %}
+                No pitches match your search. <a href="{% url 'matchmaking:bulletin_board' %}">Clear filters</a>
+            {% else %}
+                No public founder listings are available right now.
+                <a href="{% url 'explore' %}">Explore 30-second pitches</a>.
+            {% endif %}
+        </p>
+    </div>
+    {% endif %}
 
-    </div>{# /container #}
+    {# ── Guest Strip — logged-out users only ── #}
+    {% if not user.is_authenticated %}
+    <div class="bg-body-tertiary border rounded-4 p-3 mt-4">
+        <strong>Join Interlink Foundry</strong> to see match scores, tune your deal flow, and connect with founders and investors.
+        &nbsp;
+        <a href="{% url 'accounts:signup' %}">Create Account</a>
+        &nbsp;or&nbsp;
+        <a href="{% url 'login' %}">Sign In</a>
+    </div>
+    {% endif %}
 
-</div>{# /corkboard-bg #}
+</div>
 
 <script nonce="{{ csp_nonce }}">
 function getCookie(name) {
@@ -654,12 +217,12 @@ function recordVote(pitchId, direction, btn) {
     .then(data => {
         if (data.status === 'success' || data.status === 'ok') {
             if (direction === 'up') {
-                btn.classList.add('active-up');
-                btn.closest('.thumbs-row').querySelector('[title="Not Relevant"]').classList.remove('active-down');
+                btn.classList.add('active');
+                btn.closest('.thumbs-row').querySelector('[title="Not Relevant"]').classList.remove('active');
                 if (statusEl) statusEl.textContent = '✓ Interested';
             } else {
-                btn.classList.add('active-down');
-                btn.closest('.thumbs-row').querySelector('[title="Relevant"]').classList.remove('active-up');
+                btn.classList.add('active');
+                btn.closest('.thumbs-row').querySelector('[title="Relevant"]').classList.remove('active');
                 if (statusEl) statusEl.textContent = '✓ Passed';
             }
         }
@@ -670,9 +233,5 @@ function recordVote(pitchId, direction, btn) {
     });
 }
 
-// Auto-submit search on Enter
-document.querySelector('.cork-search')?.addEventListener('keydown', function(e) {
-    if (e.key === 'Enter') this.closest('form').submit();
-});
 </script>
 {% endblock content %}

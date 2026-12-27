@@ -12,8 +12,7 @@ REPORTS = {
     'ic_memo': (
         'Zelda IC Memo',
         499,
-        'A new investment-committee analysis of your selected evidence: business, market, team, financials, risks and questions for management. '
-        'This paid report is separate from an existing own-company IC Memo view where included in your membership.',
+        'A new investment-committee analysis of your selected evidence: business, market, team, financials, risks and questions for management.',
     ),
     'truth_delta': (
         'Truth Delta Report',

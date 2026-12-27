@@ -198,6 +198,9 @@ class HomepagePositioningCopyTests(TestCase):
         demo = hero.select_one('.home-pitch-preview video')
         self.assertTrue(demo['src'].endswith('interlink-demo-pitch.mp4'))
         self.assertTrue(demo.has_attr('controls'))
+        self.assertEqual(demo.track['srclang'], 'en')
+        self.assertTrue(demo.track['src'].endswith('interlink-demo-pitch.en.vtt'))
+        self.assertContains(response, 'Read the demo transcript')
         self.assertFalse(demo.has_attr('autoplay'))
         self.assertIn('Interlink product demo', hero.select_one('figcaption').get_text())
         self.assertNotContains(response, 'without telling you what decision to make')
@@ -337,14 +340,32 @@ class HomepagePositioningCopyTests(TestCase):
         self.client.force_login(user)
         response = self.client.get(reverse('pages:home'))
         self.assertContains(response, 'Welcome back')
-        self.assertContains(response, 'home-journey-loading')
-        self.assertContains(response, '/api/v1/zelda/journey-status/')
-        self.assertContains(response, 'home-next-action')
+        self.assertNotContains(response, 'home-journey-loading')
+        progress = BeautifulSoup(response.content, 'html.parser').select_one('#home-next-action')
+        self.assertEqual(progress['href'], reverse('accounts:choose_role'))
         hero = BeautifulSoup(response.content, 'html.parser').select_one('.home-hero')
         self.assertEqual(
             [link['href'] for link in hero.select('.home-hero-actions a')],
             [reverse('explore'), reverse('accounts:post_login_router')],
         )
+
+    def test_password_signup_sets_the_home_next_step_for_each_role(self):
+        for role in ('founder', 'investor', 'seller', 'buyer'):
+            with self.subTest(role=role):
+                signup = self.client.post(reverse('accounts:signup'), {
+                    'role': role,
+                    'username': f'walkthrough-{role}',
+                    'email': f'walkthrough-{role}@example.test',
+                    'password1': 'Orbit!Rivets72_GildedFerns',
+                    'password2': 'Orbit!Rivets72_GildedFerns',
+                })
+                destination = reverse(f'usersettings:edit_{role}_profile')
+                self.assertEqual(signup.status_code, 302, getattr(signup, 'context', None) and signup.context['form'].errors)
+                self.assertRedirects(signup, destination)
+                home = self.client.get(reverse('pages:home'))
+                step = BeautifulSoup(home.content, 'html.parser').select_one('#home-next-action')
+                self.assertEqual(step['href'], destination)
+                self.client.logout()
 
     def test_no_role_specific_landing_pages_introduced(self):
         content = self._home().content.decode('utf-8')

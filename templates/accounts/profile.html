@@ -113,8 +113,8 @@
                             </div>
                             {% endif %}
                             <div>
-                                <h3 class="mb-0 fw-bold">User Profile</h3>
-                                <p class="text-white-50 mb-0">{{ profile_user.email }}</p>
+                                <h1 class="h3 mb-0 fw-bold">{{ profile_user.get_full_name|default:profile_user.username }}</h1>
+                                {% if profile_user.get_full_name %}<p class="text-white-50 mb-0">@{{ profile_user.username }}</p>{% endif %}
                                 {% if request.user == profile_user %}
                                 <a href="{% url 'usersettings:home' %}#profile-picture" class="text-white-50 small text-decoration-none">
                                     <i class="bi bi-pencil-fill me-1"></i>Change photo
@@ -606,12 +606,14 @@
                                 <div class="col-md-4">
                                     <i class="bi bi-person-vcard me-2 text-primary"></i> <strong>Name:</strong> {{ investor_application.full_name }}
                                 </div>
+                                {% if show_contact_info %}
                                 <div class="col-md-4">
                                     <i class="bi bi-envelope-at me-2 text-primary"></i> <strong>Email:</strong> {{ investor_application.email }}
                                 </div>
                                 <div class="col-md-4">
                                     <i class="bi bi-phone me-2 text-primary"></i> <strong>Phone:</strong> {{ investor_application.phone|default:"--" }}
                                 </div>
+                                {% endif %}
                                 <div class="col-md-4">
                                     <i class="bi bi-geo-alt me-2 text-danger"></i> <strong>Location:</strong> {{ investor_application.location|default:"Global / Remote" }}
                                 </div>
@@ -781,12 +783,14 @@
                                 <div class="col-md-4">
                                     <i class="bi bi-person-vcard me-2 text-info"></i> <strong>Name:</strong> {{ buyer_application.full_name }}
                                 </div>
+                                {% if show_contact_info %}
                                 <div class="col-md-4">
                                     <i class="bi bi-envelope-at me-2 text-info"></i> <strong>Email:</strong> {{ buyer_application.email }}
                                 </div>
                                 <div class="col-md-4">
                                     <i class="bi bi-phone me-2 text-info"></i> <strong>Phone:</strong> {{ buyer_application.phone|default:"--" }}
                                 </div>
+                                {% endif %}
                                 <div class="col-md-4">
                                     <i class="bi bi-geo-alt me-2 text-danger"></i> <strong>Location:</strong> {{ buyer_application.location|default:"Global / Remote" }}
                                 </div>
