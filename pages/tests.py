@@ -194,7 +194,7 @@ class HomepagePositioningCopyTests(TestCase):
         )
         self.assertEqual(hero.select_one('#home-pitches-heading').get_text(strip=True), 'Pitch videos')
         self.assertEqual(soup.select_one('#home-role-heading').get_text(strip=True), 'Matchmaking')
-        self.assertEqual(soup.select_one('.home-zelda-intro a')['href'], reverse('billing:pricing') + '#zelda-reports')
+        self.assertEqual(soup.select_one('.home-zelda-intro a')['href'], reverse('billing:pricing'))
         self.assertIsNone(hero.select_one('video'))
         self.assertIsNotNone(hero.select_one('.home-pitch-preview img'))
         self.assertNotContains(response, 'without telling you what decision to make')
