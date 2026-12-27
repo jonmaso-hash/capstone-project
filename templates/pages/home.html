@@ -7,42 +7,38 @@
 
 {% block content %}
 
-<section class="hero-section text-white">
-    <div class="container py-5">
-        <div class="row align-items-center g-5">
-            <div class="col-lg-12">
-                <span class="badge rounded-pill bg-light text-dark px-3 py-2 mb-4 fw-semibold">
-                    <i class="bi bi-stars text-primary me-1"></i> Business marketplace + Zelda intelligence
-                </span>
-                <h1 class="display-4 fw-bold mb-3">Build relevant business connections. Understand the evidence.</h1>
-                <p class="lead text-white-50 mb-4" style="max-width: 720px;">
-                    Interlink Foundry connects founders ↔ investors and sellers ↔ buyers.
-                    Discover relevant profiles, share business materials, and keep relationships moving.
-                    Zelda is your business intelligence tool for researching companies and comparing claims with source-linked evidence.
-                </p>
-
-                <div class="d-flex flex-wrap gap-2 mb-4">
-                    {% if user.is_authenticated %}
-                    <a href="{% url 'accounts:post_login_router' %}" class="btn btn-light btn-lg rounded-pill fw-bold px-4">Open My Workspace</a>
-                    {% else %}
-                    <a href="{% url 'accounts:signup' %}" class="btn btn-light btn-lg rounded-pill fw-bold px-4">Create a Free Account</a>
-                    <a href="{% url 'login' %}" class="btn btn-outline-light btn-lg rounded-pill px-4">Sign In</a>
-                    {% endif %}
-                    <a href="{% url 'explore' %}" class="btn btn-link btn-lg text-white text-decoration-none">
-                        Explore 30-second pitches <i class="bi bi-arrow-right ms-1"></i>
-                    </a>
-                </div>
-
-                <a href="#zelda-example" class="link-light d-inline-block mb-3">See an evidence example <i class="bi bi-arrow-down ms-1" aria-hidden="true"></i></a>
-                <div class="small text-white-50" style="max-width: 760px;">
-                    <i class="bi bi-shield-check me-1"></i>
-                    Information and networking tools. No investment recommendations or guaranteed outcomes.
-                    <a href="{% url 'pages:regulatory_positioning' %}" class="link-light fw-semibold">See our regulatory positioning.</a>
-                </div>
-            </div>
-
+<section class="home-hero" aria-labelledby="home-heading">
+    <div class="home-intro">
+        <h1 id="home-heading">Meet the people behind the business.</h1>
+        <p>Watch short pitches. Connect with founders, investors, sellers, or buyers. Research businesses with Zelda AI.</p>
+        <div class="home-hero-actions">
+            <a href="{% url 'explore' %}" class="home-cta home-cta-primary">Browse pitches</a>
+            {% if user.is_authenticated %}
+            <a href="{% url 'accounts:post_login_router' %}" class="home-cta home-cta-secondary">Open my workspace</a>
+            {% else %}
+            <a href="{% url 'accounts:signup' %}" class="home-cta home-cta-secondary">Create a free profile</a>
+            {% endif %}
         </div>
     </div>
+
+    <article class="home-pitches" aria-labelledby="home-pitches-heading">
+        <h2 id="home-pitches-heading">Pitch videos</h2>
+        <figure class="home-pitch-preview">
+            {% if homepage_pitch %}
+            <video class="home-pitch-media" src="{{ homepage_pitch.video.url }}" controls playsinline preload="none"
+                   aria-label="Pitch from {{ homepage_pitch.owner_profile.company_name }}">
+                <a href="{% url 'explore' %}?v={{ homepage_pitch.pk }}">Open this pitch</a>
+            </video>
+            <figcaption>
+                <a href="{% url 'explore' %}?v={{ homepage_pitch.pk }}">{{ homepage_pitch.owner_profile.company_name }}</a>
+            </figcaption>
+            {% else %}
+            <img class="home-pitch-media" src="{% static 'img/home/pitch-workspace.webp' %}"
+                 width="1200" height="900" alt="">
+            <figcaption>New pitches appear here as members publish them.</figcaption>
+            {% endif %}
+        </figure>
+    </article>
 </section>
 
 {% if user.is_authenticated %}
@@ -118,37 +114,20 @@
 </section>
 {% endif %}
 
-<section class="py-5 bg-white overflow-hidden">
-    <div class="container py-4">
-        <div class="row align-items-center mb-5">
-            <div class="col-lg-7">
-                <span class="badge bg-dark text-uppercase tracking-wide mb-3 px-3 py-2 rounded-pill">The Intelligence Layer</span>
-                <h2 class="display-6 fw-bolder text-dark mb-3">Meet Zelda.</h2>
-                <p class="lead text-muted pe-lg-5 mb-3">
-                    Zelda works best with the documents closest to the business: pitch decks and business plans for founders,
-                    company and diligence materials for investors, CIMs and financials for sellers, and acquisition materials for buyers.
-                </p>
-                <p class="text-muted mb-0">
-                    Search public companies with richer filing coverage, or open private companies on Interlink and use Zelda to
-                    organize authorized materials, check business identity, and corroborate concrete claims such as funding raised,
-                    revenue, headcount, customers, and usage when qualifying evidence reports them.
-                </p>
-            </div>
+<section class="home-zelda" aria-labelledby="home-zelda-heading">
+    <div class="home-zelda-intro">
+        <div>
+            <h2 id="home-zelda-heading">Research businesses with Zelda.</h2>
+            <p>Use Zelda reports to check public records, review authorized business materials, and identify questions to ask before your next conversation.</p>
         </div>
+        <a href="{% url 'billing:pricing' %}" class="home-cta home-cta-secondary">View plans and report pricing</a>
+    </div>
 
-        <h3 class="h4 fw-bold mb-4">From discovery to an informed conversation</h3>
-        <ol class="home-workflow row g-4 list-unstyled mb-5">
-            <li class="col-md-6 col-lg-3"><span class="badge rounded-pill text-bg-dark mb-3">1</span><h4 class="h6 fw-bold">Create your profile</h4><p class="small text-muted">Describe your business or the criteria you are looking for.</p></li>
-            <li class="col-md-6 col-lg-3"><span class="badge rounded-pill text-bg-dark mb-3">2</span><h4 class="h6 fw-bold">Discover relevant connections</h4><p class="small text-muted">Explore profiles aligned with stated criteria and choose whom to contact.</p></li>
-            <li class="col-md-6 col-lg-3"><span class="badge rounded-pill text-bg-dark mb-3">3</span><h4 class="h6 fw-bold">Review the evidence</h4><p class="small text-muted">Use authorized materials and Zelda reports to examine claims, sources, and open questions.</p></li>
-            <li class="col-md-6 col-lg-3"><span class="badge rounded-pill text-bg-dark mb-3">4</span><h4 class="h6 fw-bold">Continue the conversation</h4><p class="small text-muted">Share materials, organize follow-up, and decide your next step.</p></li>
-        </ol>
-        <p class="small text-muted mb-5">Alignment reflects similarity between stated criteria. It is an alignment signal, not a forecast or assessment of company quality.</p>
-
-        <div class="border rounded-4 p-4 p-md-5 bg-light" id="zelda-example" aria-labelledby="zelda-example-heading">
-            <span class="badge text-bg-secondary mb-3">Illustrative example · fictional company</span>
+    <details class="home-supporting-tools">
+        <summary class="fw-semibold">See an evidence example</summary>
+        <div class="p-3 p-md-4" id="zelda-example" aria-labelledby="zelda-example-heading">
             <h3 class="h4 fw-bold" id="zelda-example-heading">What an evidence comparison explains</h3>
-            <p class="text-muted">Each claim gets a status, the evidence behind it, and a reason. These invented figures and source descriptions demonstrate the format; they are not a real report or live verification.</p>
+            <p class="text-muted">This fictional company shows how Zelda explains the evidence behind a claim. The example is not a real report or live verification.</p>
             <div class="row g-3">
                 <div class="col-lg-4"><div class="bg-white border rounded-3 p-4 h-100"><span class="badge text-bg-success mb-3">Verified</span><h4 class="h6 fw-bold">“Our seed round raised $2 million.”</h4><p class="small text-muted mb-2"><strong>Example evidence:</strong> An investor announcement reports the same company, seed round, and USD amount.</p><p class="small mb-0"><strong>Reason:</strong> Comparable evidence supports this specific claim.</p></div></div>
                 <div class="col-lg-4"><div class="bg-white border rounded-3 p-4 h-100"><span class="badge text-bg-danger mb-3">Contradicted</span><h4 class="h6 fw-bold">“2025 revenue was $5 million.”</h4><p class="small text-muted mb-2"><strong>Example evidence:</strong> A company filing reports $3 million for the same entity, fiscal year, currency, and revenue measure.</p><p class="small mb-0"><strong>Reason:</strong> Comparable evidence conflicts with the claimed figure.</p></div></div>
@@ -156,55 +135,37 @@
             </div>
             <p class="small text-muted mt-3 mb-0">Actual reports include source references and limitations. Coverage depends on the company, claim, and available evidence; public filings often provide more detail than private-company sources.</p>
         </div>
-    </div>
-</section>
+    </details>
 
-<section class="services-section py-5">
-    <div class="container">
-        <h2 class="fw-bold mb-2 text-center">Three ways to see more clearly</h2>
-        <p class="text-center text-muted mb-5">Discover connections, examine claims, and check business identity.</p>
-        <div class="row g-4">
-            <div class="col-lg-4"><div class="service-card h-100"><div class="icon" aria-hidden="true">🎯</div><h3 class="h5">Profile Alignment</h3><p>Discover counterparties whose stated profile criteria resemble yours. Similarity helps guide discovery; it is not investment advice.</p></div></div>
-            <div class="col-lg-4"><div class="service-card h-100"><div class="icon" aria-hidden="true">🔍</div><h3 class="h5">Truth Delta</h3><p>Compare claims with qualifying evidence. Zelda labels each one verified, contradicted, or not established — with the reason, sources, and limitations.</p></div></div>
-            <div class="col-lg-4"><div class="service-card h-100"><div class="icon" aria-hidden="true">🛡️</div><h3 class="h5">Entity Integrity</h3><p>Check public identity and registration evidence, with explicit limits when records are unavailable or incomplete.</p></div></div>
-        </div>
-        <details class="home-supporting-tools mt-4">
-            <summary class="fw-semibold">Explore reports and workspace tools</summary>
-            <div class="row g-4 pt-4">
+    <details class="home-supporting-tools">
+        <summary class="fw-semibold">Explore reports and workspace tools</summary>
+        <div class="p-3 p-md-4">
+            <p>Zelda works best with the documents closest to the business, such as a pitch deck or financial statements. Search public companies with richer filing coverage, or review authorized private-company materials. When sources support it, compare funding raised, revenue, headcount, and other stated figures.</p>
+            <div class="row g-4">
+                <div class="col-md-6"><h3 class="h6 fw-bold">Profile Alignment</h3><p class="small text-muted">Alignment reflects similarity between stated criteria. It helps guide discovery. It is not investment advice.</p></div>
+                <div class="col-md-6"><h3 class="h6 fw-bold">Truth Delta</h3><p class="small text-muted">Compare claims with qualifying evidence. Zelda labels each one verified, contradicted, or not established — with the reason, sources, and limitations.</p></div>
+                <div class="col-md-6"><h3 class="h6 fw-bold">Entity Integrity</h3><p class="small text-muted">Check public identity and registration evidence, with explicit limits when records are unavailable or incomplete.</p></div>
                 <div class="col-md-6"><h3 class="h6 fw-bold">Intelligence &amp; IC Memos</h3><p class="small text-muted">Structured business summaries, scenarios, risks, and open questions from authorized materials.</p></div>
                 <div class="col-md-6">
                     <div class="d-flex align-items-center gap-2"><h3 class="h6 fw-bold mb-0">Business Valuation</h3>
                         <details class="home-valuation-info"><summary aria-label="About Business Valuation"><i class="bi bi-info-circle" aria-hidden="true"></i></summary><p>A model-based estimate using available inputs and stated assumptions. Results include limitations and are not an appraisal, fairness opinion, or transaction price.</p></details>
                     </div>
-                    <p class="small text-muted mt-2">Verified financials from your documents, and an estimated value range with its assumptions when the documents support one.</p>
+                    <p class="small text-muted mt-2">Review an estimated value range and its assumptions when the documents support one.</p>
                 </div>
                 <div class="col-md-6"><h3 class="h6 fw-bold">Relationship CRM &amp; Data Room</h3><p class="small text-muted">Organize introductions, conversations, follow-up, and authorized document sharing.</p></div>
                 <div class="col-md-6"><h3 class="h6 fw-bold">Library &amp; History</h3><p class="small text-muted">Revisit your reports and business materials with their source and timing context.</p></div>
             </div>
-        </details>
-        <p class="small text-muted mt-4 mb-0">Record confirmed outcomes when both counterparties confirm a funding or sale outcome. Mutual confirmation is recorded as an outcome event.</p>
-    </div>
+            <p class="small text-muted mt-3 mb-0">Record confirmed outcomes when both counterparties confirm a funding or sale outcome. Mutual confirmation is recorded as an outcome event.</p>
+        </div>
+    </details>
 </section>
 
-<section class="py-5 bg-white">
-    <div class="container text-center">
-        <h2 class="fw-bold mb-3">Start with your next connection.</h2>
-        <p class="text-muted mb-4">Explore the marketplace, then choose the tools that support your next step.</p>
-        {% if user.is_authenticated %}
-        <a href="{% url 'accounts:post_login_router' %}" class="btn btn-dark rounded-pill px-4">Open My Workspace</a>
-        {% else %}
-        <a href="{% url 'accounts:signup' %}" class="btn btn-primary rounded-pill px-4">Create a Free Account</a>
-        {% endif %}
-        <a href="{% url 'billing:pricing' %}" class="btn btn-outline-dark rounded-pill px-4">View plans and report pricing</a>
-    </div>
-</section>
-
-<section class="py-5 bg-dark text-white">
+<section class="py-4 py-md-5 bg-dark text-white rounded-4 mt-4">
     <div class="container">
         <div class="row g-4">
             <div class="col-lg-4">
-                <span class="badge bg-light text-dark mb-3">Marketplace boundaries</span>
-                <h2 class="h3 fw-bold">Information and networking are not transaction advice.</h2>
+                <h2 class="h3 fw-bold">Marketplace boundaries</h2>
+                <p class="text-white-50 mb-0">No investment recommendations or guaranteed outcomes.</p>
             </div>
             <div class="col-lg-8">
                 <p class="text-white-50">
@@ -271,18 +232,5 @@ document.addEventListener('DOMContentLoaded', async function () {
 });
 </script>
 {% endif %}
-
-<style>
-    .hero-section {
-        background:
-            radial-gradient(circle at 20% 10%, rgba(37,99,235,.28), transparent 38%),
-            radial-gradient(circle at 90% 20%, rgba(16,185,129,.12), transparent 32%),
-            linear-gradient(135deg, #0b1120 0%, #111827 55%, #0f172a 100%);
-        padding-top: 2rem;
-    }
-    .tracking-wide { letter-spacing: .1em; }
-    .persona-card { transition: transform .2s ease, box-shadow .2s ease; }
-    .persona-card:hover { transform: translateY(-4px); box-shadow: 0 1rem 2rem rgba(0,0,0,.1) !important; }
-</style>
 
 {% endblock %}

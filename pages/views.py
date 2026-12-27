@@ -14,7 +14,7 @@ logger = logging.getLogger(__name__)
 
 # Create your views here.
 def home_view(request):
-    from matchmaking.models import log_page_event, Application, SellerApplication
+    from matchmaking.models import Application, ProfileVideo, SellerApplication, log_page_event
     from matchmaking.views import DAILY_INTRO_REQUEST_LIMIT, FREE_CRM_LEAD_LIMIT
     from zelda_api.quotas import (
         FREE_CREDITS, PREMIUM_CREDITS,
@@ -24,12 +24,14 @@ def home_view(request):
 
     featured_founders = Application.objects.discoverable().filter(is_staff_featured=True).exclude(review_status='DENIED')[:6]
     featured_sellers = SellerApplication.objects.discoverable().filter(is_staff_featured=True).exclude(review_status='DENIED')[:6]
+    homepage_pitch = ProfileVideo.objects.visible_elevator_pitches().exclude(video='').order_by('-created_at', '-pk').first()
 
     return render(request, 'pages/home.html', {
         **home_journey_context(request),
         **subscription_prices(),
         'featured_founders': featured_founders,
         'featured_sellers': featured_sellers,
+        'homepage_pitch': homepage_pitch,
         'daily_intro_limit': DAILY_INTRO_REQUEST_LIMIT,
         'free_crm_lead_limit': FREE_CRM_LEAD_LIMIT,
         'free_ai_credits': FREE_CREDITS,

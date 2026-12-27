@@ -1,10 +1,11 @@
 from unittest import mock
 
+from bs4 import BeautifulSoup
 from django.contrib.auth import get_user_model
 from django.test import TestCase, override_settings
 from django.urls import reverse
 
-from matchmaking.models import Application
+from matchmaking.models import Application, ProfileVideo
 
 User = get_user_model()
 
@@ -182,16 +183,42 @@ class HomepagePositioningCopyTests(TestCase):
         self.assertEqual(response.status_code, 200)
         return response
 
-    def test_hero_explains_connections_and_zelda(self):
-        import re
+    def test_homepage_exposes_the_three_main_paths(self):
         response = self._home()
-        content = response.content.decode('utf-8')
-        h1_match = re.search(r'<h1[^>]*>(.*?)</h1>', content, re.DOTALL)
-        self.assertIsNotNone(h1_match)
-        self.assertIn('Build relevant business connections. Understand the evidence.', h1_match.group(1))
-        self.assertContains(response, 'Business marketplace + Zelda intelligence')
-        self.assertContains(response, 'Zelda is your business intelligence tool')
+        soup = BeautifulSoup(response.content, 'html.parser')
+        hero = soup.select_one('.home-hero')
+        self.assertEqual(hero.h1.get_text(strip=True), 'Meet the people behind the business.')
+        self.assertEqual(
+            [link['href'] for link in hero.select('.home-hero-actions a')],
+            [reverse('explore'), reverse('accounts:signup')],
+        )
+        self.assertEqual(hero.select_one('#home-pitches-heading').get_text(strip=True), 'Pitch videos')
+        self.assertEqual(soup.select_one('#home-role-heading').get_text(strip=True), 'Matchmaking')
+        self.assertEqual(soup.select_one('.home-zelda-intro a')['href'], reverse('billing:pricing'))
+        self.assertIsNone(hero.select_one('video'))
+        self.assertIsNotNone(hero.select_one('.home-pitch-preview img'))
         self.assertNotContains(response, 'without telling you what decision to make')
+
+    def test_homepage_only_previews_a_public_published_pitch(self):
+        public, private, quarantined = Application.objects.bulk_create([
+            Application(user=User.objects.create_user('home-pitch-public'), company_name='Public Company'),
+            Application(user=User.objects.create_user('home-pitch-private'), company_name='Private Company', is_private=True),
+            Application(user=User.objects.create_user('home-pitch-quarantine'), company_name='Quarantined Company'),
+        ])
+        visible = ProfileVideo.objects.create(founder=public, video='elevator_pitches/public.mp4')
+        ProfileVideo.objects.create(founder=private, video='elevator_pitches/private.mp4')
+        ProfileVideo.objects.create(
+            founder=quarantined, video='elevator_pitches/quarantined.mp4', status=ProfileVideo.STATUS_QUARANTINED,
+        )
+        response = self._home()
+        preview = BeautifulSoup(response.content, 'html.parser').select_one('.home-pitch-preview')
+        video = preview.select_one('video')
+        self.assertEqual(video['src'], visible.video.url)
+        self.assertEqual(video['preload'], 'none')
+        self.assertFalse(video.has_attr('autoplay'))
+        self.assertEqual(preview.select_one('figcaption a')['href'], f'{reverse("explore")}?v={visible.pk}')
+        self.assertNotContains(response, 'elevator_pitches/private.mp4')
+        self.assertNotContains(response, 'elevator_pitches/quarantined.mp4')
 
     def test_regulatory_boundary_is_visible_and_linked(self):
         response = self._home()
@@ -218,7 +245,7 @@ class HomepagePositioningCopyTests(TestCase):
             with self.subTest(phrase=phrase):
                 self.assertContains(response, phrase)
         self.assertContains(response, 'Alignment reflects similarity between stated criteria.')
-        self.assertContains(response, 'it is not investment advice')
+        self.assertContains(response, 'It is not investment advice')
 
     def test_featured_placement_is_not_presented_as_alignment(self):
         # The section only renders when staff-featured profiles exist, so pin
@@ -234,8 +261,8 @@ class HomepagePositioningCopyTests(TestCase):
     def test_zelda_section_leads_with_strengths_and_keeps_truth_delta_states(self):
         response = self._home()
         content = response.content.decode('utf-8')
-        self.assertIn('Meet Zelda.', content)
-        self.assertIn('The Intelligence Layer', content)
+        self.assertIn('Research businesses with Zelda.', content)
+        self.assertIn('See an evidence example', content)
         self.assertIn('Zelda works best with the documents closest to the business', content)
         self.assertIn('Search public companies with richer filing coverage', content)
         self.assertIn('funding raised', content)
@@ -309,6 +336,11 @@ class HomepagePositioningCopyTests(TestCase):
         self.assertContains(response, 'home-journey-loading')
         self.assertContains(response, '/api/v1/zelda/journey-status/')
         self.assertContains(response, 'home-next-action')
+        hero = BeautifulSoup(response.content, 'html.parser').select_one('.home-hero')
+        self.assertEqual(
+            [link['href'] for link in hero.select('.home-hero-actions a')],
+            [reverse('explore'), reverse('accounts:post_login_router')],
+        )
 
     def test_no_role_specific_landing_pages_introduced(self):
         content = self._home().content.decode('utf-8')
