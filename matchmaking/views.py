@@ -2158,7 +2158,7 @@ def _filtered_public_applications(request):
     that helper.** Adding `queryset.filter(monthly_burn_rate__lte=...)` here
     without it reopens this hole.
     """
-    state = request.GET.get('state', '').strip()  # free-text keyword search (label: "Keywords")
+    keywords = request.GET.get('state', '').strip()  # Keep the existing URL and API parameter.
     location = request.GET.get('location', '').strip()
     industry = request.GET.get('industry', '').strip()
     stage = request.GET.get('stage', '').strip()
@@ -2170,9 +2170,9 @@ def _filtered_public_applications(request):
     # Privacy Gatekeeper: Public matching index only
     queryset = Application.objects.discoverable().select_related('user').exclude(review_status='DENIED')
 
-    if state:
+    if keywords:
         queryset = queryset.filter(
-            Q(description__icontains=state) | Q(extra_info__icontains=state)
+            Q(description__icontains=keywords) | Q(extra_info__icontains=keywords)
         )
 
     if location:
@@ -2195,7 +2195,7 @@ def _filtered_public_applications(request):
         queryset = queryset.filter(current_revenue__gte=int(min_revenue))
 
     filters = {
-        'state': state,
+        'state': keywords,
         'location': location,
         'industry': industry,
         'stage': stage,
@@ -2232,6 +2232,7 @@ def global_search(request):
     return render(request, 'matchmaking/search_results.html', {
         'results': results,
         'filters': filters,
+        'smart_filters': filters,
     })
 
 
@@ -4049,7 +4050,7 @@ def explore_feed(request):
     @ensure_csrf_cookie so the standalone page's play/interested/report
     fetches have a CSRF token even for a first-time anonymous visitor.
     """
-    videos = list(ProfileVideo.objects.visible_elevator_pitches())
+    videos = list(ProfileVideo.objects.visible_elevator_pitches().exclude(video=''))
     videos = _rank_elevator_pitches(videos)
 
     interested_ids = frozenset()
@@ -4097,6 +4098,7 @@ def explore_feed(request):
 
     return render(request, 'matchmaking/explore.html', {
         'cards': cards,
+        'show_demo': not cards or request.GET.get('demo') == '1',
         'start_id': start_id,
         'reason_choices': ProfileVideoReport.REASON_CHOICES,
     })

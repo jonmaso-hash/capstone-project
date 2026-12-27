@@ -18,12 +18,15 @@ class ProductShortcuts(HTMLParser):
     def __init__(self, html):
         super().__init__()
         self.products = []
+        self.upcoming = 0
         self.feed(html)
 
     def handle_starttag(self, tag, attrs):
         attributes = dict(attrs)
         if tag == 'button' and 'data-zelda-product' in attributes:
             self.products.append(attributes['data-zelda-product'])
+        if tag == 'button' and attributes.get('data-zelda-tab') == 'coming-soon':
+            self.upcoming += 1
 
 
 @override_settings(PASSWORD_HASHERS=['django.contrib.auth.hashers.MD5PasswordHasher'])
@@ -57,20 +60,20 @@ class RoleServiceNavigationTests(TestCase):
         request.user = user
         return render_to_string('includes/main_navigation.html', {'user': user, 'request': request})
 
-    def test_shortcuts_only_point_to_products_in_each_roles_catalog(self):
+    def test_shortcuts_point_to_each_roles_available_products_and_upcoming_list(self):
         for role, profile in self.profiles.items():
             with self.subTest(role=role):
-                products = ProductShortcuts(self.navigation(role)).products
-                self.assertTrue(products)
-                offered = {product['key'] for product in role_catalog(profile.user)}
-                self.assertLessEqual(set(products), offered)
+                shortcuts = ProductShortcuts(self.navigation(role))
+                products = role_catalog(profile.user)
+                self.assertEqual(shortcuts.products, [p['key'] for p in products if not p['coming_soon']])
+                self.assertEqual(shortcuts.upcoming, int(any(p['coming_soon'] for p in products)))
 
-    def test_investor_and_buyer_shortcut_names_the_supported_report(self):
+    def test_investor_and_buyer_see_the_upcoming_group_for_diligence(self):
         for role in ('investor', 'buyer'):
             with self.subTest(role=role):
                 html = self.navigation(role)
-                self.assertEqual(ProductShortcuts(html).products, ['truth_delta_diligence'])
-                self.assertIn('Truth Delta Report', html)
+                self.assertEqual(ProductShortcuts(html).products, [])
+                self.assertIn('Coming soon', html)
                 self.assertNotIn('Entity Integrity Report', html)
                 self.assertNotIn('Zelda Complete Intelligence Bundle', html)
 

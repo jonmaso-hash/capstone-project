@@ -249,51 +249,35 @@ class PanelTabStripTests(TestCase):
         self.assertIn('#aiAgentSidebar:not(.zelda-fullscreen) .zelda-tab {\n            white-space: normal;\n            max-width: 15rem;', source)
         self.assertIn('b - a + 2 * pad > strip.clientWidth', block)
 
-    def test_every_catalog_product_is_a_tab_in_catalog_order(self):
-        import re
-        from billing.zelda_catalog import available_first, catalog
+    def test_report_strip_shows_available_products_and_one_coming_soon_entry(self):
+        from bs4 import BeautifulSoup
+        from billing.zelda_catalog import catalog
         from matchmaking.models import Application
         from matchmaking.tests import _mock_embedding_generation
+
         _mock_embedding_generation(self)
         user = User.objects.create_user('strip_order', password='x')
         Application.objects.create(user=user, company_name='OrderCo', founder_name='F', email='o@ex.com',
                                    description='A company.', sector='SaaS', stage='Seed')
         self.client.force_login(user)
-        html = self.client.get(reverse('matchmaking:founder_dashboard')).content.decode()
-        strip = html[html.index('class="zelda-tabs" role="tablist"'):html.index('id="zelda-tabs-hint"')]
-        tabs = re.findall(r'<button class="zelda-tab( zelda-tab-coming-soon)?" data-tab="product-([a-z_]+)"', strip)
-        expected = [p['key'] for p in available_first(catalog())]
-        self.assertEqual(len(expected), 7)
-        self.assertEqual([key for _, key in tabs], expected)
-        self.assertEqual([key for soon, key in tabs if not soon], ['entity'])
-        self.assertEqual(strip.count('<span class="zelda-tab-soon"'), 6)
-
-    def test_paused_tabs_lead_with_a_coming_soon_label(self):
-        """A trailing "Soon" pill sat after long report names, off-screen at most scroll
-        positions. Each paused tab must START with a "Coming Soon" label; Entity has none."""
-        import re
-        from matchmaking.models import Application
-        from matchmaking.tests import _mock_embedding_generation
-        _mock_embedding_generation(self)
-        user = User.objects.create_user('strip_label', password='x')
-        Application.objects.create(user=user, company_name='LabelCo', founder_name='F', email='l@ex.com',
-                                   description='A company.', sector='SaaS', stage='Seed')
-        self.client.force_login(user)
-        html = self.client.get(reverse('matchmaking:founder_dashboard')).content.decode()
-        strip = html[html.index('class="zelda-tabs" role="tablist"'):html.index('id="zelda-tabs-hint"')]
-        buttons = dict(re.findall(r'data-tab="product-([a-z_]+)"[^>]*>(.*?)</button>', strip, re.S))
-        self.assertEqual(len(buttons), 7)
-        for key, inner in buttons.items():
+        response = self.client.get(reverse('matchmaking:founder_dashboard'))
+        soup = BeautifulSoup(response.content, 'html.parser')
+        strip = soup.select_one('.zelda-tabs')
+        available = [product['key'] for product in catalog() if not product['coming_soon']]
+        self.assertEqual([b['data-tab'] for b in strip.select('[data-tab^="product-"]')],
+                         [f'product-{key}' for key in available])
+        self.assertEqual(len(strip.select('[data-tab="coming-soon"]')), 1)
+        upcoming = soup.select_one('#tab-coming-soon')
+        entries = [product['key'] for product in catalog() if product['coming_soon']]
+        self.assertEqual([b['data-tab'] for b in upcoming.select('[data-tab^="product-"]')],
+                         [f'product-{key}' for key in entries])
+        for key in entries:
             with self.subTest(key=key):
-                body = re.sub(r'\{#.*?#\}', '', inner).strip()
-                if key == 'entity':
-                    self.assertNotIn('zelda-tab-soon', body)
-                else:
-                    self.assertTrue(body.startswith('<span class="zelda-tab-soon" aria-hidden="true">'), body[:80])
-                    self.assertIn('Coming Soon</span>', body)
-        source = open('templates/includes/zelda_ai_assistant_enhanced.html', encoding='utf-8').read()
-        block = source[source.index('.zelda-tab-soon {'):]
-        self.assertIn('display: block;', block[:block.index('}')])
+                button = upcoming.select_one(f'[data-tab="product-{key}"]')
+                self.assertIn('Coming soon', button.get_text(' ', strip=True))
+                panel = soup.select_one(f'#tab-product-{key}')
+                self.assertIsNotNone(panel.select_one('[data-zelda-open-tab="coming-soon"]'))
+                self.assertIn("Notify me when it's released", panel.get_text(' ', strip=True))
 
 
 class ReportPrintHidesFloatingZeldaTests(SimpleTestCase):

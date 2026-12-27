@@ -31,11 +31,11 @@
             </video>
             <figcaption>
                 <a href="{% url 'explore' %}?v={{ homepage_pitch.pk }}">{{ homepage_pitch.owner_profile.company_name }}</a>
+                <span aria-hidden="true"> · </span><a href="{% url 'explore' %}?demo=1">Watch the Interlink demo</a>
             </figcaption>
             {% else %}
-            <img class="home-pitch-media" src="{% static 'img/home/pitch-workspace.webp' %}"
-                 width="1200" height="900" alt="">
-            <figcaption>New pitches appear here as members publish them.</figcaption>
+            {% include "includes/interlink_demo_pitch.html" with video_class="home-pitch-media" only %}
+            <figcaption><a href="{% url 'explore' %}?demo=1">Interlink product demo</a> · 24 seconds</figcaption>
             {% endif %}
         </figure>
     </article>

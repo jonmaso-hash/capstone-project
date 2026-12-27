@@ -247,11 +247,11 @@ class SurfacesWhenOffTests(Base):
         ic_row = re.search(r'<tr data-product="ic_memo">(.*?)</tr>', html, re.S).group(1)
         self.assertIn('>Coming soon</span>', ic_row)
         self.assertIn('New Entity Integrity Report purchases are paused; reports you already bought stay in your Library.', html)
-        # The account menu lists Entity only for an account with no marketplace role yet.
+        # Paused products are reachable through the account menu's grouped entry.
         self.client.force_login(self.user('none', name='launch_no_role'))
         menu = self.client.get(reverse('billing:pricing')).content.decode()
-        self.assertIn('data-zelda-product="entity"><i class="bi bi-building-check me-2" aria-hidden="true"></i>'
-                      'Entity Integrity Report<span class="badge bg-secondary-subtle text-secondary border ms-2">Paused</span>', menu)
+        self.assertIn('data-zelda-tab="coming-soon"', menu)
+        self.assertNotIn('data-zelda-product="entity"', menu)
 
     def test_launch_copy_says_entity_is_paused_and_claims_nothing_else(self):
         summary = 'No Zelda reports are on sale right now. New Entity Integrity Report purchases are paused.'

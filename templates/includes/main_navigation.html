@@ -56,17 +56,14 @@
             <li><a class="dropdown-item" href="{% url 'accounts:business_verification' %}"><i class="bi bi-envelope-check me-2" aria-hidden="true"></i>Company Email Verification</a></li>
             <li><hr class="dropdown-divider"></li>
             <li><h6 class="dropdown-header">Zelda Intelligence</h6></li>
-            {% if user.match_founder_profile %}
-            <li><button class="dropdown-item" type="button" data-bs-toggle="offcanvas" data-bs-target="#aiAgentSidebar" aria-controls="aiAgentSidebar" data-zelda-product="truth_delta"><i class="bi bi-shield-check me-2" aria-hidden="true"></i>Truth Delta Report{% if "truth_delta"|zelda_coming_soon %}<span class="badge bg-secondary-subtle text-secondary border ms-2">Soon</span>{% endif %}</button></li>
-            {% elif user.match_investor_profile or user.match_buyer_profile %}
-            <li><button class="dropdown-item" type="button" data-bs-toggle="offcanvas" data-bs-target="#aiAgentSidebar" aria-controls="aiAgentSidebar" data-zelda-product="truth_delta_diligence"><i class="bi bi-shield-check me-2" aria-hidden="true"></i>Truth Delta Report{% if "truth_delta_diligence"|zelda_coming_soon %}<span class="badge bg-secondary-subtle text-secondary border ms-2">Soon</span>{% endif %}</button></li>
-            {% elif user.match_seller_profile %}
-            <li><button class="dropdown-item" type="button" data-bs-toggle="offcanvas" data-bs-target="#aiAgentSidebar" aria-controls="aiAgentSidebar" data-zelda-product="valuation"><i class="bi bi-graph-up-arrow me-2" aria-hidden="true"></i>Business Valuation{% if "valuation"|zelda_coming_soon %}<span class="badge bg-secondary-subtle text-secondary border ms-2">Soon</span>{% endif %}</button></li>
-            {% else %}
-            <li><button class="dropdown-item" type="button" data-bs-toggle="offcanvas" data-bs-target="#aiAgentSidebar" aria-controls="aiAgentSidebar" data-zelda-product="truth_delta"><i class="bi bi-shield-check me-2" aria-hidden="true"></i>Truth Delta Report{% if "truth_delta"|zelda_coming_soon %}<span class="badge bg-secondary-subtle text-secondary border ms-2">Soon</span>{% endif %}</button></li>
-            <li><button class="dropdown-item" type="button" data-bs-toggle="offcanvas" data-bs-target="#aiAgentSidebar" aria-controls="aiAgentSidebar" data-zelda-product="complete_bundle"><i class="bi bi-stack me-2" aria-hidden="true"></i>Zelda Complete Intelligence Bundle{% if "complete_bundle"|zelda_coming_soon %}<span class="badge bg-secondary-subtle text-secondary border ms-2">Soon</span>{% endif %}</button></li>
-            <li><button class="dropdown-item" type="button" data-bs-toggle="offcanvas" data-bs-target="#aiAgentSidebar" aria-controls="aiAgentSidebar" data-zelda-product="valuation"><i class="bi bi-graph-up-arrow me-2" aria-hidden="true"></i>Business Valuation{% if "valuation"|zelda_coming_soon %}<span class="badge bg-secondary-subtle text-secondary border ms-2">Soon</span>{% endif %}</button></li>
-            <li><button class="dropdown-item" type="button" data-bs-toggle="offcanvas" data-bs-target="#aiAgentSidebar" aria-controls="aiAgentSidebar" data-zelda-product="entity"><i class="bi bi-building-check me-2" aria-hidden="true"></i>Entity Integrity Report{% if "entity"|zelda_paused %}<span class="badge bg-secondary-subtle text-secondary border ms-2">Paused</span>{% elif "entity"|zelda_coming_soon %}<span class="badge bg-secondary-subtle text-secondary border ms-2">Soon</span>{% endif %}</button></li>
+            {% zelda_role_products as menu_products %}
+            {% for product in menu_products %}
+            {% if not product.coming_soon %}
+            <li><button class="dropdown-item" type="button" data-bs-toggle="offcanvas" data-bs-target="#aiAgentSidebar" aria-controls="aiAgentSidebar" data-zelda-product="{{ product.key }}">{{ product.name }}</button></li>
+            {% endif %}
+            {% endfor %}
+            {% if menu_products|zelda_upcoming_products %}
+            <li><button class="dropdown-item" type="button" data-bs-toggle="offcanvas" data-bs-target="#aiAgentSidebar" aria-controls="aiAgentSidebar" data-zelda-tab="coming-soon"><i class="bi bi-hourglass-split me-2" aria-hidden="true"></i>Coming soon</button></li>
             {% endif %}
             <li><button class="dropdown-item" type="button" data-bs-toggle="offcanvas" data-bs-target="#aiAgentSidebar" aria-controls="aiAgentSidebar" data-zelda-tab="library"><i class="bi bi-collection me-2" aria-hidden="true"></i>Saved Reports</button></li>
             {% if user.is_staff %}

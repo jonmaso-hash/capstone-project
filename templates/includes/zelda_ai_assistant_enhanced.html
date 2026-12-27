@@ -729,10 +729,10 @@
                 <i class="bi bi-shield-check me-2"></i>Truth Delta
             </button>
             {% load zelda_products %}{% zelda_role_products as zelda_catalog %}
+            {% with upcoming=zelda_catalog|zelda_upcoming_products %}
             {% for product in zelda_catalog %}
-                <button class="zelda-tab{% if product.coming_soon %} zelda-tab-coming-soon{% endif %}" data-tab="product-{{ product.key }}"{% if product.paused %} aria-label="About {{ product.name }}, new purchases paused. Opens details and a notification sign-up." title="New purchases paused"{% elif product.coming_soon %} aria-label="About {{ product.name }}, coming soon. Opens details and a release notification." title="Coming soon with Zelda 2.0"{% endif %}>
-                    {# The label leads the tab so it is visible whenever any part of the tab is: long names put a trailing badge off-screen. #}
-                    {% if product.paused %}<span class="zelda-tab-soon" aria-hidden="true"><i class="bi bi-pause-circle me-1"></i>Paused</span>{% elif product.coming_soon %}<span class="zelda-tab-soon" aria-hidden="true"><i class="bi bi-hourglass-split me-1"></i>Coming Soon</span>{% endif %}
+                {% if not product.coming_soon %}
+                <button class="zelda-tab" data-tab="product-{{ product.key }}">
                     {% if product.key == 'intelligence_memo' %}<i class="bi bi-stars me-2"></i>
                     {% elif product.key == 'truth_delta' or product.key == 'truth_delta_diligence' %}<i class="bi bi-shield-check me-2"></i>
                     {% elif product.key == 'truth_delta_credit_pack' %}<i class="bi bi-ticket-perforated me-2"></i>
@@ -743,10 +743,34 @@
                     {% elif product.key == 'three_pack' %}<i class="bi bi-files me-2"></i>
                     {% endif %}{{ product.name }}
                 </button>
+                {% endif %}
             {% endfor %}
+            {% if upcoming %}
+                <button class="zelda-tab" data-tab="coming-soon"><i class="bi bi-hourglass-split me-2" aria-hidden="true"></i>Coming soon</button>
+            {% endif %}
             <button type="button" class="zelda-tabs-more is-right" tabindex="-1" aria-hidden="true" data-tabs-scroll="1"><i class="bi bi-chevron-right"></i></button>
         </div>
         <p class="zelda-tabs-hint small text-muted mb-2 d-none" id="zelda-tabs-hint">More reports: scroll the tabs or use ›</p>
+
+        {% if upcoming %}
+        <div id="tab-coming-soon" class="tab-content" style="display: none; flex-direction: column;">
+            <div class="zelda-card p-4">
+                <h2 class="h5 fw-bold">Coming soon</h2>
+                <p class="small text-muted">Explore upcoming reports and choose which releases to hear about.</p>
+                <div class="d-grid gap-2">
+                    {% for product in upcoming %}
+                    <button class="zelda-tab zelda-tab-coming-soon border rounded text-start text-wrap" data-tab="product-{{ product.key }}"
+                            type="button" aria-controls="tab-product-{{ product.key }}"
+                            aria-label="About {{ product.name }}, {% if product.paused %}new purchases paused. Opens details and a notification sign-up.{% else %}coming soon. Opens details and a release notification.{% endif %}">
+                        <span class="zelda-tab-soon" aria-hidden="true">{% if product.paused %}<i class="bi bi-pause-circle me-1"></i>Paused{% else %}Coming soon{% endif %}</span>
+                        {{ product.name }}
+                    </button>
+                    {% endfor %}
+                </div>
+            </div>
+        </div>
+        {% endif %}
+        {% endwith %}
 
         {% include 'includes/zelda_product_panels.html' %}
 
@@ -1025,8 +1049,8 @@
     const subjectSearchButton = document.getElementById('zelda-subject-search');
     if (subjectSearchButton) {
         subjectSearchButton.addEventListener('click', () => {
-            const firstProductTab = document.querySelector('.zelda-tab[data-tab^="product-"]:not(.zelda-tab-coming-soon)')
-                || document.querySelector('.zelda-tab[data-tab^="product-"]');
+            const firstProductTab = document.querySelector('.zelda-tabs .zelda-tab[data-tab^="product-"]')
+                || document.querySelector('.zelda-tabs .zelda-tab[data-tab="coming-soon"]');
             if (firstProductTab) firstProductTab.click();
         });
     }
@@ -1035,7 +1059,10 @@
         button.addEventListener('click', () => {
             const tabName = button.dataset.zeldaOpenTab;
             const target = document.querySelector(`.zelda-tab[data-tab="${tabName}"]`);
-            if (target) target.click();
+            if (target) {
+                target.click();
+                if (tabName === 'coming-soon') target.focus();
+            }
         });
     });
 
@@ -1130,9 +1157,16 @@
                 t.classList.remove('active');
             });
             
-            // Show selected tab
-            document.getElementById(`tab-${tabName}`).style.display = 'flex';
-            this.classList.add('active');
+            const panel = document.getElementById(`tab-${tabName}`);
+            panel.style.display = 'flex';
+            const comingSoonTab = document.querySelector('.zelda-tabs [data-tab="coming-soon"]');
+            const upcomingProduct = this.closest('#tab-coming-soon');
+            if (comingSoonTab) comingSoonTab.setAttribute('aria-controls', upcomingProduct ? panel.id : 'tab-coming-soon');
+            (upcomingProduct ? comingSoonTab : this).classList.add('active');
+            if (upcomingProduct) {
+                panel.setAttribute('role', 'tabpanel');
+                panel.querySelector('[data-zelda-open-tab="coming-soon"]')?.focus();
+            }
 
             if (tabName === 'notifications') {
                 loadNotifications();

@@ -66,17 +66,17 @@
     </div>
     {% endif %}
 
-    {% if not accepted_connections %}
+    {% if application.is_archived %}
+    <div class="alert alert-warning" role="status">
+        <strong>Your founder profile is archived.</strong> It is hidden from discovery.
+        <a class="alert-link ms-1" href="{% url 'usersettings:home' %}#archive-delete">Reactivate profile</a>
+    </div>
+    {% elif matches and not accepted_connections %}
     <div class="alert alert-primary d-flex align-items-center gap-3 mb-4" role="alert">
         <i class="bi bi-signpost-2-fill fs-4"></i>
         <div>
-            {% if matches %}
-                <strong>You have {{ matches|length }} aligned investor profile{{ matches|pluralize }}.</strong>
-                Request an introduction below to get started.
-            {% else %}
-                <strong>No aligned profiles yet.</strong> Recommendations appear here as investors join. You can also update your stage, sector, and location to improve discovery.
-                <a href="{% url 'usersettings:edit_founder_profile' %}" class="alert-link ms-1">Review profile criteria</a>.
-            {% endif %}
+            <strong>You have {{ matches|length }} aligned investor profile{{ matches|pluralize }}.</strong>
+            Request an introduction below to get started.
         </div>
     </div>
     {% endif %}
@@ -183,9 +183,17 @@
                 <div class="card bg-white border rounded-3 p-4">
                     <p class="text-muted small mb-3">Your connections will appear here after an introduction is accepted. Once connected, the Deal Room and conversation controls appear here automatically.</p>
                     <div class="d-flex flex-wrap gap-2">
+                        {% if application.is_archived %}
+                        <a href="{% url 'usersettings:home' %}#archive-delete" class="btn btn-primary btn-sm rounded-pill px-3">Reactivate profile</a>
+                        {% elif matches %}
                         <a href="#recommendations" class="btn btn-primary btn-sm rounded-pill px-3">
                             <i class="bi bi-radar me-1"></i> Find Investors
                         </a>
+                        {% elif application %}
+                        <a href="{% url 'accounts:ai_search_page' %}?scope=investors" class="btn btn-primary btn-sm rounded-pill px-3">Search investors</a>
+                        {% else %}
+                        <a href="{% url 'usersettings:edit_founder_profile' %}" class="btn btn-primary btn-sm rounded-pill px-3">Complete founder profile</a>
+                        {% endif %}
                         <a href="{% url 'matchmaking:diligence_chat' %}" class="btn btn-outline-dark btn-sm rounded-pill px-3">
                             <i class="bi bi-chat-dots me-1"></i> Open Messages
                         </a>
@@ -339,10 +347,21 @@
         {% empty %}
         <div class="col-12">
             <div class="card border border-dashed border-secondary-subtle py-4 text-center bg-white rounded-3">
-                {% if filters.stage or filters.focus or filters.location %}
-                <p class="text-muted small mb-0"><i class="bi bi-radar me-2"></i>No recommendations for the current filters. Try broadening or clearing them.</p>
+                {% if application.is_archived %}
+                <p class="text-muted mb-2">Your profile is hidden from discovery while archived.</p>
+                <a href="{% url 'usersettings:home' %}#archive-delete">Reactivate profile</a>
+                {% elif not application %}
+                <p class="text-muted mb-2">Complete your founder profile to get investor recommendations.</p>
+                <a href="{% url 'usersettings:edit_founder_profile' %}">Complete founder profile</a>
+                {% elif filters.stage or filters.focus or filters.location %}
+                <p class="text-muted mb-2">No recommendations match these filters.</p>
+                <a href="{% url 'matchmaking:founder_dashboard' %}#recommendations">Clear filters</a>
                 {% else %}
-                <p class="text-muted small mb-0"><i class="bi bi-radar me-2"></i>No aligned investor profiles yet — update your profile to improve discovery.</p>
+                <p class="text-muted mb-2">No recommended investors yet. You can search public investor profiles by name, investment focus, or location.</p>
+                <div class="d-flex justify-content-center flex-wrap gap-3">
+                    <a href="{% url 'accounts:ai_search_page' %}?scope=investors">Search investors</a>
+                    <a href="{% url 'usersettings:edit_founder_profile' %}">Edit founder profile</a>
+                </div>
                 {% endif %}
             </div>
         </div>

@@ -320,7 +320,16 @@ class ZeldaGlobalSearchAPIView(APIView):
 
         try:
             # 1. Username / account drilldown
-            user_matches = _discoverable_accounts().filter(
+            accounts = _discoverable_accounts()
+            if not search_founders and not search_investors:
+                accounts = accounts.none()
+            elif not (search_founders and search_investors):
+                role = Application if search_founders else InvestorApplication
+                if role is not None:
+                    accounts = accounts.filter(pk__in=role.objects.discoverable().exclude(
+                        review_status='DENIED',
+                    ).values('user_id'))
+            user_matches = accounts.filter(
                 Q(username__icontains=clean_username_query)
                 | Q(first_name__icontains=clean_username_query)
                 | Q(last_name__icontains=clean_username_query)
@@ -454,10 +463,11 @@ class ZeldaGlobalSearchAPIView(APIView):
             }
 
             search_roots = []
-            for template_setting in settings.TEMPLATES:
-                search_roots.extend(template_setting.get('DIRS', []))
-            if not search_roots:
-                search_roots.append(settings.BASE_DIR)
+            if search_bulletins:
+                for template_setting in settings.TEMPLATES:
+                    search_roots.extend(template_setting.get('DIRS', []))
+                if not search_roots:
+                    search_roots.append(settings.BASE_DIR)
 
             for template_dir in search_roots:
                 if os.path.exists(template_dir):

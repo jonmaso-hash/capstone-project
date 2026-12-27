@@ -6,7 +6,7 @@
 <div class="container py-5" style="max-width: 640px;">
     <a href="{% url 'usersettings:home' %}" class="small text-decoration-none"><i class="bi bi-arrow-left"></i> Back to settings</a>
 
-    <h1 class="h3 fw-bold mt-3 mb-1">Your Elevator Pitch</h1>
+    <h1 class="h3 fw-bold mt-3 mb-1">{% if existing %}Your elevator pitch{% else %}Upload a 30-second pitch{% endif %}</h1>
     <p class="text-secondary">
         A single <strong>{{ max_seconds }}-second</strong> clip that plays in
         <a href="{% url 'explore' %}">Explore</a> — the public feed anyone can browse without an account.
