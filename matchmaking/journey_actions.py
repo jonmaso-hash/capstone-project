@@ -19,10 +19,6 @@ from django.urls import reverse
 
 
 ACTION_INFO = {
-    'Choose your marketplace role': {
-        'why_it_matters': 'Choose what you want to do on Interlink so we can guide you to your dashboard.',
-        'action_label': 'Choose a role',
-    },
     # Founder
     'Create your founder profile': {
         'why_it_matters': "I need your profile before I can start matching you with investors.",
@@ -228,7 +224,12 @@ def journey_progress(user, pending_role=None, *, include_match_counts=False):
     elif role is None:
         label = 'Choose your marketplace role'
         stage = {'stage_color': 'red', 'headline': label, 'checklist': [{'label': label, 'done': False}]}
-        action = {'label': label, 'action_url': reverse('accounts:choose_role'), **ACTION_INFO[label]}
+        action = {
+            'label': label,
+            'why_it_matters': 'Choose what you want to do on Interlink so we can guide you to your dashboard.',
+            'action_label': 'Choose a role',
+            'action_url': reverse('accounts:choose_role'),
+        }
         mode = 'setup'
     else:
         if role in ('investor', 'buyer'):
