@@ -155,7 +155,10 @@ def evidence_cited_section(document, sections, principal):
     return {'title': 'Evidence cited', 'text': '\n'.join(lines)}
 
 
-def report_sections(order, key, principal):
+_TRUTH_REPORT_NOT_LOADED = object()
+
+
+def report_sections(order, key, principal, *, truth_report=_TRUTH_REPORT_NOT_LOADED):
     """Stored engine outputs, never a new prompt or another evidence verdict."""
     if key == 'intelligence_memo':
         from zelda_api.ic_memo import zelda_report_observations
@@ -212,10 +215,10 @@ def report_sections(order, key, principal):
                 "That is about the connection, not the company: it does not mean a record was not found.\n"
                 "The other findings in this report were completed.")})
         return sections
-    from zelda_api.truth_delta_models import TruthDeltaReport, ClaimedDatapoint
     document = order.analysis_document
-    report = TruthDeltaReport.objects.filter(document=document).order_by('-created_at', '-id').first()
-    return truth_delta_sections(document, report, principal)
+    if truth_report is _TRUTH_REPORT_NOT_LOADED:
+        truth_report = document.truthdeltareport_set.order_by('-created_at', '-id').first() if document else None
+    return truth_delta_sections(document, truth_report, principal)
 
 
 def truth_delta_sections(document, report, principal):
