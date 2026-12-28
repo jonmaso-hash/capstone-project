@@ -58,7 +58,7 @@
                 <h2>Event timeline</h2>
                 <ol class="report-timeline">
                     <li data-prior-event><time></time><span>Previous full valuation generated</span></li>
-                    <li><time datetime="{{ document.created_at|date:'c' }}">{{ document.created_at|date:'M j, Y' }}</time><span>Evidence received</span></li>
+                    {% include 'includes/report_timeline_items.html' %}
                     <li data-generated-event><time></time><span>Valuation generated</span></li>
                 </ol>
             </section>
@@ -463,7 +463,10 @@ function renderFull(data) {
 
 function showValuationTimeline(data) {
     const timeline = document.getElementById('valuation-timeline').content.cloneNode(true);
-    const dates = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeZone: '{{ report_timezone|escapejs }}' });
+    const dates = new Intl.DateTimeFormat(undefined, {
+        year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
+        timeZoneName: 'short', timeZone: '{{ report_timezone|escapejs }}',
+    });
     for (const [selector, timestamp] of [
         ['[data-prior-event]', data.valuation_tier === 'full' ? data.trend?.previous_date : null],
         ['[data-generated-event]', data.generated_at],

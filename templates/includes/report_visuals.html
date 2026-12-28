@@ -9,7 +9,7 @@
             {% for label, value in report_chart.rows %}
             <li>
                 <span class="report-bar-caption"><span>{{ label }}</span>
-                    <strong>{% if report_chart.currency %}${{ value|floatformat:0|intcomma }}{% else %}{{ value }} / {{ report_chart.maximum }}{% endif %}</strong>
+                    <strong>{% if report_chart.currency %}${{ value|floatformat:0|intcomma }}{% else %}{{ value }}{% if not report_chart.count_only %} / {{ report_chart.maximum }}{% endif %}{% endif %}</strong>
                 </span>
                 <meter min="0" max="{{ report_chart.maximum|unlocalize }}" value="{{ value|unlocalize }}" aria-label="{{ label }}"></meter>
             </li>
@@ -22,12 +22,7 @@
     <section class="report-visual-card">
         <h2>Event timeline</h2>
         <ol class="report-timeline">
-            {% for event in report_timeline %}
-            <li>
-                {% if event.year_only %}<time datetime="{{ event.date|date:'Y' }}">{{ event.date|date:'Y' }}</time>{% else %}<time datetime="{{ event.date|date:'Y-m-d' }}">{{ event.date|date:'M j, Y' }}</time>{% endif %}
-                <span>{{ event.label }}</span>
-            </li>
-            {% endfor %}
+            {% include 'includes/report_timeline_items.html' %}
         </ol>
     </section>
     {% endif %}

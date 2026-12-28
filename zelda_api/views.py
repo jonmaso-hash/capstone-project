@@ -1144,11 +1144,13 @@ def truth_delta_ui_view(request, document_id):
     context['report_nav'] = build_report_nav(request.user, document.uploaded_by, REPORT_EVIDENCE)
     from billing.report_feedback import feedback_url
     context['report_feedback_url'] = feedback_url(document=document, report_key='truth_delta')
-    from .report_visuals import entity_visuals, timeline
+    from .report_visuals import entity_visuals
+    from .report_timeline import document_milestones, timeline
+    from .principal import Principal
     if report or no_claims:
         context['verification_completed_at'] = report.created_at if report else document.verification_no_claims_at
         context['report_timeline'] = timeline(
-            ('Evidence received', document.created_at),
+            *document_milestones(document, Principal.from_request(request, 'Truth Delta timeline')),
             ('Claim verification completed', context['verification_completed_at']),
         )
 
@@ -1720,11 +1722,14 @@ def valuation_report_view(request, document_id):
         raise Http404("Not found.")
 
     from .report_nav import build_report_nav, VALUATION as REPORT_VALUATION
+    from .report_timeline import document_milestones, timeline
+    from .principal import Principal
     from billing.report_feedback import feedback_url
     from django.utils.timezone import get_current_timezone_name
     return render(request, 'zelda_valuation_report.html', {
         'document': document,
         'report_timezone': get_current_timezone_name(),
+        'report_timeline': timeline(*document_milestones(document, Principal.from_request(request, 'Valuation timeline'))),
         'report_nav': build_report_nav(request.user, document.uploaded_by, REPORT_VALUATION),
         'report_feedback_url': feedback_url(document=document, report_key='valuation'),
     })
@@ -1841,7 +1846,9 @@ def ic_memo_view(request, document_id):
         raise Http404("Not found.")
 
     tier = 'full' if ic_memo_unlocked(request.user, application) else 'lite'
-    context = build_ic_memo_context(application, tier=tier, viewer=request.user)
+    from .principal import Principal
+    context = build_ic_memo_context(application, tier=tier, viewer=request.user,
+                                    principal=Principal.from_request(request, 'IC Memo timeline'))
     # Navigation only — added at render time, not in build_ic_memo_context,
     # so the Markdown export stays a pure document.
     from .report_nav import build_report_nav, ANALYSIS as REPORT_ANALYSIS
@@ -1871,7 +1878,9 @@ def ic_memo_download_view(request, document_id):
     if not ic_memo_unlocked(request.user, application):
         return redirect('zelda_api:ic_memo', document_id=document_id)
 
-    context = build_ic_memo_context(application, viewer=request.user)
+    from .principal import Principal
+    context = build_ic_memo_context(application, viewer=request.user,
+                                    principal=Principal.from_request(request, 'IC Memo export timeline'))
     markdown_text = render_ic_memo_markdown(context)
 
     # The body is UTF-8 ("•", "—"); without the charset a client may read it as Latin-1 (FF-411).

@@ -605,7 +605,7 @@ class ZeldaProductTests(TestCase):
         self.assertFalse(ZeldaOrder.objects.exists())
 
     def test_intelligence_memo_uses_stored_orientation_analysis(self):
-        from billing.fulfillment import report_sections
+        from billing.zelda_views import purchased_report_content
         from zelda_api.principal import Principal, ORIGIN_TASK
 
         analysis = DocumentSource.objects.create(
@@ -630,10 +630,10 @@ class ZeldaProductTests(TestCase):
             analysis_document=analysis,
         )
         with mock.patch('zelda_api.ic_memo.zelda_report_observations', return_value={
-            'noticed': ['Revenue evidence is specific.'],
+            'noticed': ['Revenue evidence is specific.', 'The deck describes its pricing.'],
             'worth_investigating': [{'topic': 'Customer concentration', 'target': 'ic_memo'}],
         }):
-            sections = report_sections(
+            sections, chart, _ = purchased_report_content(
                 order,
                 'intelligence_memo',
                 Principal.for_user(self.user, ORIGIN_TASK, 'test'),
@@ -645,6 +645,7 @@ class ZeldaProductTests(TestCase):
         self.assertEqual(sections[0]['text'], memo.executive_summary)
         self.assertIn('Revenue evidence is specific.', sections[1]['text'])
         self.assertIn('Customer concentration', sections[2]['text'])
+        self.assertEqual(chart['rows'], [('Observations', 2), ('Follow-up topics', 1)])
 
     def test_existing_active_stripe_price_must_match_amount_and_currency(self):
         from .zelda_views import stripe_price

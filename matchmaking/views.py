@@ -2709,11 +2709,13 @@ def _company_overview(request, founder_app):
     if memo is not None and pitch_deck_doc:
         from billing.report_feedback import feedback_url
         context['report_feedback_url'] = feedback_url(document=pitch_deck_doc, report_key='intelligence_memo')
-        from zelda_api.report_visuals import claim_chart, observation_chart, timeline
-        counts = (truth_delta or {}).get('counts')
-        context['report_chart'] = claim_chart(counts) or observation_chart(observations)
+        from zelda_api.principal import Principal
+        from zelda_api.report_timeline import document_milestones, timeline
+        from zelda_api.report_visuals import observation_chart
+        context['report_chart'] = observation_chart(observations)
         context['report_timeline'] = timeline(
-            ('Evidence received', pitch_deck_doc.created_at), ('Memo generated', memo.created_at),
+            *document_milestones(pitch_deck_doc, Principal.from_request(request, 'Intelligence Memo timeline')),
+            ('Memo generated', memo.created_at),
         )
     return render(request, 'matchmaking/memo_detail.html', context)
 

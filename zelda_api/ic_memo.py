@@ -15,7 +15,8 @@ from .document_access import company_document_filter
 from .truth_delta_models import TruthDeltaReport
 from .work_done import work_done_summary
 from .memo_lists import memo_list_items, memo_text
-from .report_visuals import claim_chart, memo_sections_chart, timeline
+from .report_timeline import document_milestones, timeline
+from .report_visuals import ic_memo_chart
 
 # Same ordered section list as loadMemo() in
 # templates/includes/zelda_ai_assistant_enhanced.html (~line 1199) — kept in
@@ -385,7 +386,7 @@ VALUATION_LOCKED_NOTE = (
 )
 
 
-def build_ic_memo_context(founder_application, tier='full', viewer=None):
+def build_ic_memo_context(founder_application, tier='full', viewer=None, principal=None):
     """
     Assembles everything an IC memo needs for one founder. Every piece is
     optional and independently None-able — a founder with no valuation
@@ -536,9 +537,9 @@ def build_ic_memo_context(founder_application, tier='full', viewer=None):
     report_chart = None
     report_timeline = []
     if memo_meta:
-        section_limit = len(MEMO_SECTIONS) if tier == 'full' else len(LITE_MEMO_SECTION_KEYS)
-        report_chart = claim_chart((truth_delta or {}).get('counts')) or memo_sections_chart(len(memo_sections), section_limit)
-        report_timeline = timeline(('Evidence received', pitch_deck_doc.created_at), ('Memo generated', memo_meta['generated_at']))
+        report_chart = ic_memo_chart(memo, {key for key, _ in section_keys})
+        report_timeline = timeline(*document_milestones(pitch_deck_doc, principal),
+                                   ('Memo generated', memo_meta['generated_at']))
 
     return {
         'application': founder_application,
@@ -576,11 +577,16 @@ def render_ic_memo_markdown(context):
     chart = context.get('report_chart')
     if chart:
         lines += [f"## {chart['title']}", '| Outcome | Count |', '| --- | ---: |']
-        lines += [f"| {label} | {value} / {chart['maximum']} |" for label, value in chart['rows']]
+        lines += [f"| {label} | {value} |" for label, value in chart['rows']]
         lines.append('')
     if context.get('report_timeline'):
         lines.append('## Event timeline')
-        lines += [f"- **{event['date'].isoformat()}** — {event['label']}" for event in context['report_timeline']]
+        for event in context['report_timeline']:
+            displayed = event['date'].isoformat()
+            if event['precision'] in ('year', 'month'):
+                displayed = displayed[:4 if event['precision'] == 'year' else 7]
+            source = f" ({event['source']})" if event['source'] else ''
+            lines.append(f"- **{displayed}** — {event['label']}{source}")
         lines.append('')
 
     if context['memo_sections']:

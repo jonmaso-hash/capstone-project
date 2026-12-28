@@ -199,8 +199,15 @@ def add_capital_rows(add, events, *, capital_claim, filing_url, company_url, rev
     from .entity_verification_models import EntityVerificationReport as R
 
     for event in events:
+        dates = []
+        if event.form_d.date_of_first_sale:
+            dates.append(('Offering first sale', event.form_d.date_of_first_sale))
+        if not event.earlier_filings_missing and (not event.last_amended or event.filing_count > 1):
+            dates.append(('Form D filed', event.first_filed))
+        if event.last_amended:
+            dates.append(('Form D amended', event.last_amended))
         add('sec_offering', 'Offering: not on the profile', 'SEC Form D', describe_offering(event),
-            R.PUBLIC_RECORD, filing_url(event.accession))
+            R.PUBLIC_RECORD, filing_url(event.accession), events=dates)
 
     total, counted, excluded = capital_total(events)
     if counted:
@@ -266,21 +273,22 @@ def add_form_d_revenue_row(add, *, form_d, filing_date, revenue_claim, revenue_a
 
 
 def annual_report_revenue(facts):
-    """(revenue, period) from a 10-K filer's company facts, through the existing Truth Delta extractor, or None."""
+    """Latest 10-K revenue and its filing metadata from the same selected fact."""
     from .truth_delta_sources import SECFilingsIntegration
 
     integration = SECFilingsIntegration()
     revenue = integration.extract_revenue(facts)
     if not revenue:
         return None
-    return revenue[0], integration.extract_time_period(facts) or '10-K'
+    return revenue[0], integration.extract_time_period(facts) or '10-K', integration.revenue_filing_date(facts)
 
 
 def add_annual_report_revenue_row(add, annual_revenue, *, revenue_claim, source_url):
     """A 10-K filer's latest annual revenue, as Public record."""
     from .entity_verification_models import EntityVerificationReport as R
 
-    value, period = annual_revenue
+    value, period, filed = annual_revenue
     add('sec_revenue', revenue_claim, 'SEC 10-K',
         f"Revenue of {money(value)} in its {period}, from SEC annual report data. It is shown for reference "
-        "and not compared with the profile.", R.PUBLIC_RECORD, source_url)
+        "and not compared with the profile.", R.PUBLIC_RECORD, source_url,
+        events=[('Annual report filed', filed)] if filed else ())

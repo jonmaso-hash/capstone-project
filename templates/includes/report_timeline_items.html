@@ -1,0 +1,15 @@
+{% for event in report_timeline %}
+<li>
+    {% if event.precision == 'year' %}
+    <time datetime="{{ event.date|date:'Y' }}">{{ event.date|date:'Y' }}</time>
+    {% elif event.precision == 'month' %}
+    <time datetime="{{ event.date|date:'Y-m' }}">{{ event.date|date:'F Y' }}</time>
+    {% elif event.precision == 'time' %}
+    <time datetime="{{ event.date|date:'c' }}">{{ event.date|date:'M j, Y, g:i A T' }}</time>
+    {% else %}
+    <time datetime="{{ event.date|date:'Y-m-d' }}">{{ event.date|date:'M j, Y' }}</time>
+    {% endif %}
+    <span>{{ event.label }}</span>
+    {% if event.source %}<small class="report-event-source">{{ event.source }}</small>{% endif %}
+</li>
+{% endfor %}

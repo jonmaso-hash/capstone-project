@@ -158,12 +158,13 @@ def evidence_cited_section(document, sections, principal):
 _TRUTH_REPORT_NOT_LOADED = object()
 
 
-def report_sections(order, key, principal, *, truth_report=_TRUTH_REPORT_NOT_LOADED):
+def report_sections(order, key, principal, *, truth_report=_TRUTH_REPORT_NOT_LOADED, observations=None):
     """Stored engine outputs, never a new prompt or another evidence verdict."""
     if key == 'intelligence_memo':
         from zelda_api.ic_memo import zelda_report_observations
         memo = order.analysis_document.memo
-        observations = zelda_report_observations(memo, order.analysis_document)
+        if observations is None:
+            observations = zelda_report_observations(memo, order.analysis_document)
         noticed = '\n'.join(f'• {point}' for point in observations['noticed'])
         investigating = '\n'.join(
             f"• {item['topic']}" for item in observations['worth_investigating']

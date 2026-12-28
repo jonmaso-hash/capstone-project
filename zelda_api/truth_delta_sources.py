@@ -415,6 +415,10 @@ class SECFilingsIntegration(DataSourceIntegration):
         # _latest_annual_fact selects the XBRL USD unit, not a formatter's $.
         return 'USD' if category == 'revenue' and self._latest_annual_fact(data, self.REVENUE_TAGS) else ''
 
+    def revenue_filing_date(self, data: Dict) -> str:
+        fact = self._latest_annual_fact(data, self.REVENUE_TAGS)
+        return (fact.get('filed') or '') if fact else ''
+
     def extract_employees(self, data: Dict) -> Optional[int]:
         dei = (data or {}).get('facts', {}).get('dei', {})
         concept = dei.get('EntityNumberOfEmployees')
