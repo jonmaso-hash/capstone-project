@@ -700,41 +700,48 @@ def report_dates(order, report_key):
 
 def purchased_report_content(order, report_key, principal, *, analysis_generated_at=None):
     from .fulfillment import report_sections
-    from zelda_api.ic_memo import coverage_counts, MEMO_SECTIONS
-    from zelda_api.report_visuals import claim_chart, entity_visuals, memo_sections_chart, timeline, valuation_range_chart
+    from zelda_api.ic_memo import coverage_counts, MEMO_SECTIONS, zelda_report_observations
+    from zelda_api.report_timeline import document_milestones, timeline
+    from zelda_api.report_visuals import claim_chart, entity_visuals, ic_memo_chart, observation_chart, valuation_range_chart
 
-    received = ('Evidence received', order.source_document.created_at)
-    ready = ('Purchased report ready', order.finished_at)
-    if report_key == 'truth_delta':
+    source = order.source_document
+    if report_key == 'entity':
+        document = source
+    elif report_key == 'valuation':
+        document = order.valuation_document
+    else:
         document = order.analysis_document
+    history = document_milestones(document, principal)
+    if not history and document != source:
+        history = document_milestones(source, principal)
+    ready = ('Report ready', order.finished_at)
+    if report_key == 'truth_delta':
         report = document.truthdeltareport_set.order_by('-created_at', '-id').first() if document else None
         chart = claim_chart(coverage_counts(report.claim_stats())) if report else None
         verified_at = report.created_at if report else getattr(document, 'verification_no_claims_at', None)
         sections = report_sections(order, report_key, principal, truth_report=report)
-        return sections, chart, timeline(received, ('Claim verification completed', verified_at), ready)
+        completed = ('Claim verification completed', verified_at) if verified_at else ready
+        return sections, chart, timeline(*history, completed)
 
-    sections = report_sections(order, report_key, principal)
+    memo = getattr(document, 'memo', None) if report_key in ('ic_memo', 'intelligence_memo') else None
+    observations = zelda_report_observations(memo, document) if report_key == 'intelligence_memo' and memo else None
+    sections = report_sections(order, report_key, principal, observations=observations)
     if report_key == 'entity':
         from zelda_api.entity_verification import display_rows
         report = order.entity_report
-        chart, events = entity_visuals(report, display_rows(report), received, ready) if report else (None, timeline(received, ready))
+        chart, events = entity_visuals(report, display_rows(report), *history) if report else (None, timeline(*history, ready))
     elif report_key == 'valuation':
-        document = order.valuation_document
         report = getattr(document, 'valuation_report', None)
         chart = valuation_range_chart(report) if report and document.valuation_tier == 'full' else None
-        events = timeline(received, ('Valuation generated', getattr(report, 'created_at', None)), ready)
+        completed = ('Valuation generated', report.created_at) if report else ready
+        events = timeline(*history, completed)
     else:
         if report_key == 'ic_memo':
-            names = {label for _, label in MEMO_SECTIONS}
-            chart = memo_sections_chart(sum(section['title'] in names for section in sections), len(names))
+            chart = ic_memo_chart(memo, {key for key, _ in MEMO_SECTIONS})
         else:
-            memo = getattr(order.analysis_document, 'memo', None)
-            fields = (getattr(memo, 'executive_summary', ''), getattr(memo, 'information_readiness', ''))
-            chart = memo_sections_chart(sum(bool(field.strip()) for field in fields if field), len(fields))
-            if chart:
-                chart['title'] = 'Analysis summary coverage'
-                chart['caption'] = 'Executive summary and information readiness sections with content.'
-        events = timeline(received, ('Memo generated', analysis_generated_at), ready)
+            chart = observation_chart(observations) if observations else None
+        completed = ('Memo generated', analysis_generated_at) if analysis_generated_at else ready
+        events = timeline(*history, completed)
     return sections, chart, events
 
 

@@ -605,6 +605,33 @@ class ICMemoTests(TestCase):
             )
         return doc
 
+    def test_paid_and_full_ic_memos_chart_the_same_list_items(self):
+        from billing.models import ZeldaOrder
+
+        self.application.is_premium = True
+        self.application.save(update_fields=['is_premium'])
+        doc = self._make_pitch_deck_doc()
+        IntelligenceMemo.objects.filter(document=doc).update(
+            supported_points='["Two completed pilots", "One recurring contract"]',
+            open_concerns='["Revenue concentration"]',
+            questions_for_management='["When does the contract renew?"]',
+        )
+        order = ZeldaOrder.objects.create(user=self.founder_user, source_document=doc, analysis_document=doc,
+                                          product='ic_memo', reports=['ic_memo'], amount=499,
+                                          status='ready', paid_at=timezone.now(), finished_at=timezone.now())
+        self.client.force_login(self.founder_user)
+        shared = self.client.get(reverse('zelda_api:ic_memo', args=[doc.pk]))
+        paid = self.client.get(reverse('billing:zelda_report', args=[order.pk, 'ic_memo']))
+        expected = [('Supported points', 2), ('Open concerns', 1), ('Questions for management', 1)]
+        self.assertEqual(shared.context['report_chart']['rows'], expected)
+        self.assertEqual(paid.context['report_chart']['rows'], expected)
+        self.assertContains(paid, 'Memo findings and questions')
+
+        self.application.is_premium = False
+        self.application.save(update_fields=['is_premium'])
+        lite = self.client.get(reverse('zelda_api:ic_memo', args=[doc.pk]))
+        self.assertEqual(lite.context['report_chart']['rows'], expected[:2])
+
     # --- can_view_ic_memo ---
 
     def test_owner_can_view(self):

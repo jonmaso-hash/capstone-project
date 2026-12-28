@@ -415,6 +415,13 @@ class SecFindingsTests(TestCase):
         self.assertEqual(rows['website']['result'], 'not_applicable')
         self.assertIn('sec_filer', rows)
 
+    def test_recent_form_d_amendment_retains_its_own_filing_label(self):
+        record = dict(COMPANY_RECORD, filings={'recent': {'accessionNumber': [ACCESSION],
+                                                          'filingDate': ['2026-09-15'], 'form': ['D/A']}})
+        row = self._rows(sec=_Sec(record=record))['sec_incorporation']
+        self.assertIn(('Form D amended', '2026-09-15'), row['events'])
+        self.assertIn('Form D amended 2026-09-15', row['evidence'])
+
     def test_a_founder_not_listed_on_the_form_d_is_not_found_and_the_listed_people_are_named(self):
         self.founder.founder_name = 'Jane Rivera'
         self.founder.save()

@@ -104,7 +104,7 @@ class SavedReportClaimCountTests(ReportFixture, TestCase):
                 self.assertEqual(len(response.context['details']['per_claim']), 3)
                 self.assertEqual(response.context['claims_analyzed'], 3)
                 self.assertEqual(_stat(html, 'Claims Analyzed'), 3)
-                self.assertEqual(_stat(html, 'Verified'), 0)
+                self.assertEqual(_stat(html, 'Supported'), 0)
                 self.assertEqual(_stat(html, 'Not established'), 3)
                 self.assertRegex(html, r'claims_analyzed:\s*3,')
                 self.assertIn('none of the 3 claims', response.context['coverage_sentence'])

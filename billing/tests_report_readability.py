@@ -43,6 +43,39 @@ class PresentationHelperTests(SimpleTestCase):
         self.assertEqual(evidence_amount(312, 'customers', ''), '312')
         self.assertEqual(evidence_amount(None, 'revenue', 'usd'), 'Not stated')
 
+    def test_older_entity_rows_recover_filing_dates_from_the_saved_report(self):
+        from zelda_api.report_visuals import entity_visuals
+
+        report = SimpleNamespace(claimed_founding_year=None, domain_registered_date=None,
+                                 checked_at=None, created_at=None)
+        rows = [
+            {'check': 'sec_incorporation', 'evidence_source': 'SEC Form D', 'result_label': 'Public record',
+             'events': [['SEC Form D filed', '2026-09-15']]},
+            {'check': 'sec_offering', 'evidence_source': 'SEC Form D', 'result_label': 'Public record',
+             'evidence': 'Form D offering, first sale 2021-07-01: $1,000 sold. '
+                         'First filed 2021-07-14, last amended 2026-09-15.'},
+            {'check': 'sec_revenue', 'evidence_source': 'SEC 10-K', 'result_label': 'Public record',
+             'evidence': 'Revenue of $63,209,000,000 in its FY2025 10-K (period ending 2025-12-27), '
+                         'from SEC annual report data.'},
+        ]
+        _, events = entity_visuals(report, rows)
+        self.assertEqual([(event['label'], event['date'].isoformat()) for event in events], [
+            ('Offering first sale', '2021-07-01'), ('Form D filed', '2021-07-14'),
+            ('FY2025 reporting period ended', '2025-12-27'), ('Form D amended', '2026-09-15'),
+        ])
+
+    def test_annual_report_timeline_uses_filing_date_from_revenue_fact(self):
+        from zelda_api.sec_financing import add_annual_report_revenue_row, annual_report_revenue
+
+        facts = {'facts': {'us-gaap': {'Revenues': {'units': {'USD': [{
+            'val': 17500000, 'start': '2025-01-01', 'end': '2025-12-31',
+            'form': '10-K', 'fy': 2025, 'filed': '2026-02-12',
+        }]}}}}}
+        add = mock.Mock()
+        add_annual_report_revenue_row(add, annual_report_revenue(facts), revenue_claim='', source_url='')
+        self.assertIn('FY2025 10-K (period ending 2025-12-31)', add.call_args.args[3])
+        self.assertEqual(add.call_args.kwargs['events'], [('Annual report filed', '2026-02-12')])
+
 
 class TruthDeltaSectionsTests(SimpleTestCase):
     def sections(self, items, stats):
@@ -163,7 +196,7 @@ class OwnedReportAccessTests(TestCase):
     def test_entity_visuals_keep_outages_distinct_and_show_recorded_dates_in_order(self):
         from zelda_api.entity_verification_models import EntityVerificationReport as Report
 
-        report = Report.objects.create(document=self.doc, checked_at=timezone.now(), findings=[
+        report = Report.objects.create(document=self.doc, claimed_founding_year=2008, checked_at=timezone.now(), findings=[
             {'check': 'sec_incorporation', 'result': Report.PUBLIC_RECORD,
              'events': [('Formation year stated in SEC Form D', 2011), ('SEC Form D filed', '2022-08-19')]},
             {'check': 'sec_person', 'result': Report.COULDNT_CHECK, 'reason': Report.SOURCE_UNAVAILABLE},
@@ -180,9 +213,38 @@ class OwnedReportAccessTests(TestCase):
         self.assertEqual(chart['maximum'], 3)
         self.assertEqual(dict(chart['rows']), {'Public record': 1, 'Not found': 1, Report.SOURCE_UNAVAILABLE_LABEL: 1})
         self.assertEqual([event['label'] for event in response.context['report_timeline']], [
-            'Formation year stated in SEC Form D', 'SEC Form D filed', 'Evidence received',
-            'Public sources checked', 'Purchased report ready',
+            'Reported founding year', 'Formation year stated in SEC Form D', 'SEC Form D record dated',
+            'Public sources checked',
         ])
+        self.assertEqual(response.context['report_timeline'][0]['source'], 'Interlink profile')
+        self.assertEqual(response.context['report_timeline'][-1]['precision'], 'time')
+
+    def test_purchased_report_shows_pallet_company_events_with_month_and_page(self):
+        from zelda_api.entity_verification_models import EntityVerificationReport as Report
+        from zelda_api.tests_slide_title_deck import CHUNKS
+        from zelda_api.utils import page_marker
+
+        self.doc.source_entity = 'Pallet Ledger, Inc.'
+        self.doc.raw_text_full = '\n'.join(f'{page_marker("slide", page)}\n{text}' for _, page, _, text, _ in CHUNKS)
+        self.doc.save(update_fields=['source_entity', 'raw_text_full'])
+        report = Report.objects.create(document=self.doc, findings=[{'check': 'sec_filer', 'result': Report.NOT_FOUND}])
+        order = self.order('ready', entity_report=report)
+        self.client.force_login(self.user)
+        response = self.client.get(reverse('billing:zelda_report', args=[order.id, 'entity']))
+
+        events = response.context['report_timeline']
+        self.assertEqual([(item['label'], item['source'], item['precision']) for item in events[:2]], [
+            ('Incorporated in Delaware', 'Uploaded document · page 1', 'month'),
+            ('Pre-seed round closed · $750,000', 'Uploaded document · page 10', 'month'),
+        ])
+        self.assertContains(response, '<time datetime="2023-03">March 2023</time>', html=True)
+        self.assertContains(response, '<time datetime="2024-06">June 2024</time>', html=True)
+        self.assertEqual(len(events), 3)
+
+        from zelda_api.principal import Principal, ORIGIN_TASK
+        from zelda_api.report_timeline import document_milestones
+        non_owner = User.objects.create_user('other_report_reader', password='x')
+        self.assertEqual(document_milestones(self.doc, Principal.for_user(non_owner, ORIGIN_TASK)), [])
 
     def test_library_separates_ready_reports_from_unfinished_orders(self):
         from zelda_api.library import build_library
