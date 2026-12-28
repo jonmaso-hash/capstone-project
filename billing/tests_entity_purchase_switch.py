@@ -166,7 +166,7 @@ class PaidEntityOrdersCarryOnTests(Base):
         user = self.user('founder')
         order = self.paid_order(user, status='paid')
 
-        def build(document):
+        def build(document, registration=None):
             return EntityVerificationReport.objects.create(
                 document=document, status=EntityVerificationReport.COMPLETE, checked_at=timezone.now(),
                 findings=[{'check': 'sec_filer', 'result': 'public_record', 'claim': 'c', 'evidence': 'e'}])
@@ -175,6 +175,7 @@ class PaidEntityOrdersCarryOnTests(Base):
             fulfill_zelda_order(str(order.id))
         order.refresh_from_db()
         run.assert_called_once()
+        self.assertEqual(run.call_args.kwargs.get('registration'), order.entity_registration)
         self.assertEqual(order.status, 'ready')
 
     def test_failed_paid_order_can_still_be_retried(self):

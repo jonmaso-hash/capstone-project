@@ -33,6 +33,7 @@ venture fund), Storri Labs Opportunities Fund I, LP (net asset value range),
 GuideBox Inc. and Heat Safety Solutions (revenue brackets). Nothing here
 reaches the network.
 """
+import copy
 import json
 from datetime import date, timedelta
 from decimal import Decimal
@@ -714,6 +715,34 @@ class RevenueRowTests(_RowsMixin, TestCase):
         self.assertEqual(row['evidence_source'], 'SEC 10-K')
         self.assertEqual(row['result'], 'public_record')
         self.assertIn('$1,100,000,000', row['evidence'])
+
+    def test_annual_report_revenue_cites_the_10k_that_reported_it(self):
+        facts = copy.deepcopy(ANNUAL_REPORT_FACTS)
+        facts['facts']['us-gaap']['Revenues']['units']['USD'][1]['accn'] = '0000320193-25-000010'
+        sec = _Filings([('0000320193-25-000010', _days_ago(60), '10-K')], facts=facts)
+        row = self._one(self._rows(sec), 'sec_revenue')
+        self.assertTrue(row['source_url'].endswith('/000032019325000010/0000320193-25-000010-index.htm'),
+                        row['source_url'])
+        self.assertIn('accession 0000320193-25-000010', row['evidence'])
+
+    def test_annual_report_revenue_without_an_accession_cites_the_company_page(self):
+        sec = _Filings([('0000320193-26-000001', _days_ago(60), '10-K')], facts=ANNUAL_REPORT_FACTS)
+        row = self._one(self._rows(sec), 'sec_revenue')
+        self.assertIn('action=getcompany', row['source_url'])
+        self.assertNotIn('accession', row['evidence'])
+
+    def test_a_search_that_found_no_form_d_is_labelled_as_a_search_result(self):
+        from zelda_api.entity_verification import REASON_LABELS
+        sec = _Filings([('0000320193-26-000001', _days_ago(60), '10-K')], facts=ANNUAL_REPORT_FACTS)
+        rows = self._rows(sec)
+        people = self._one(rows, 'sec_person')
+        self.assertEqual(people['evidence_source'], 'SEC EDGAR filing search')
+        self.assertEqual(REASON_LABELS[people['reason']], 'Search completed: no Form D found')
+        row = self._one(rows, 'sec_capital_raised')
+        self.assertEqual(row['evidence_source'], 'SEC EDGAR filing search')
+        self.assertTrue(row['evidence'].startswith('EDGAR search completed: no Form D was found'))
+        self.assertEqual(row['result'], 'not_applicable')
+        self.assertEqual(REASON_LABELS[row['reason']], 'Search completed: no Form D found')
 
     def test_a_10k_filer_without_a_revenue_figure_falls_back_to_its_form_d_bracket(self):
         seller = self._seller(annual_revenue=Decimal('12000000'))

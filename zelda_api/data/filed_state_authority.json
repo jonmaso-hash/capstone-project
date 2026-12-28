@@ -31,7 +31,31 @@
       "observed_source": "IRS Exempt Organizations Business Master File"
     },
     "CA": {
+      "alias_observations": {
+        "California SOS BE Master Unload (bulk, Oct 2026) + weekly delta": {
+          "basis": "The California Secretary of State sells its business-entity bulk data (BE bulk orders through bizfile Online) and says bulk files carry its entity numbers; Filed labels this source sourceType secretary_of_state. The 2026-10-02 sweep recorded the same registrar as \"California SOS\".",
+          "fields_present": [
+            "stateEntityId (SOS entity number, leading zero kept)",
+            "name",
+            "type",
+            "status",
+            "formedDate",
+            "registeredAgent",
+            "principalAddress",
+            "officers"
+          ],
+          "label_drift": "The label names a monthly bulk release. A later release label is a different string and is refused until it is measured and added here.",
+          "not_confirmed": "The entity number was not confirmed in BizFile: its search page is behind a CAPTCHA.",
+          "observed_at": "2026-12-10",
+          "observed_case": "MARZOLA CONSTRUCTION CO. (stateEntityId 0863264, Stock Corporation - CA - General, Active, formedDate 1978-04-03)",
+          "officer_note": "Detail listed 2 officers while the search row reported officerCount 4; officers are not used for absence.",
+          "search_meta_source_type": "secretary_of_state"
+        }
+      },
       "authority_source": "California SOS",
+      "authority_source_aliases": [
+        "California SOS BE Master Unload (bulk, Oct 2026) + weekly delta"
+      ],
       "classification": "state_registry",
       "coverage": "unmeasured",
       "observed_agent_rate": "0/10",
@@ -320,6 +344,21 @@
       "authority_source": "Texas SOS",
       "classification": "state_registry",
       "coverage": "unmeasured",
+      "field_sources": {
+        "Texas Comptroller of Public Accounts (Socrata)": {
+          "agency": "Texas Comptroller of Public Accounts",
+          "describes": "Texas SOS registration information",
+          "fields": {
+            "formedDate": "SOS registration date",
+            "registeredAgent": "SOS registered agent"
+          },
+          "observed_at": "2026-12-10",
+          "observed_case": "DAVIS CHEMICAL SERVICES, L.L.C. (Comptroller account status page lists the same SOS registration date and registered agent)",
+          "sos_file_number_field": null,
+          "state_entity_id_is": "Comptroller taxpayer number",
+          "status_note": "The source does not say whether its status is the SOS registration status or the franchise-tax right to transact business."
+        }
+      },
       "observed_agent_rate": "10/10",
       "observed_at": "2026-10-02",
       "observed_last_updated": "2026-05-01",

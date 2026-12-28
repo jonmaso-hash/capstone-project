@@ -148,6 +148,90 @@ def _data(detail):
     return data or {}
 
 
+def matches_state_registration(detail, name, state):
+    """Check the detail response as well as the search candidate."""
+    record = _data(detail)
+    source = _meta(detail).get('source')
+    return (
+        bool(source)
+        and filed_authority.is_authority_for(state, source)
+        and record.get('state') == state
+        and _normalise_name(record.get('name')) == _normalise_name(name)
+    )
+
+
+def names_the_subject(detail, name, state):
+    """The record's own name and state match the request exactly; says nothing about its source."""
+    record = _data(detail)
+    return (record.get('state') == state
+            and _normalise_name(record.get('name')) == _normalise_name(name))
+
+
+def state_entity_name(detail):
+    return (_data(detail).get('name') or '').strip()
+
+
+def state_entity_id(detail):
+    """Return the registrar’s identifier, distinct from Filed’s internal ID."""
+    value = _data(detail).get('stateEntityId')
+    return str(value).strip() if value is not None else ''
+
+
+def state_file_number(detail, state):
+    """
+    The state's own file number for this record, or '' when the source does not
+    publish one AS a file number.
+
+    `stateEntityId` is only a file number when the registrar itself answered.
+    From a republishing source it can be something else entirely -- measured,
+    the Texas Comptroller puts its 11-digit taxpayer number there -- so a
+    non-registrar source yields a file number only through a field the
+    fixture names explicitly. Returned as text: a leading zero is part of the
+    number, and int() would turn 0801497128 into a different one.
+    """
+    source = _meta(detail).get('source')
+    if source and filed_authority.is_authority_for(state, source):
+        return state_entity_id(detail)
+    support = filed_authority.field_source(state, source) or {}
+    field = support.get('sos_file_number_field')
+    value = _data(detail).get(field) if field else None
+    return str(value).strip() if value is not None else ''
+
+
+def same_file_number(supplied, recorded):
+    """Exact text comparison after trimming; never numeric, so leading zeros count."""
+    return (supplied or '').strip().casefold() == (recorded or '').strip().casefold()
+
+
+def describe_republished_fields(detail, support):
+    """
+    Only the fields a republishing source was measured to carry for the
+    registrar, each named as the registrar's information and attributed to the
+    agency that published it.
+    """
+    data = _data(detail)
+    agency = support.get('agency') or _meta(detail).get('source') or 'The source'
+    fields = support.get('fields') or {}
+    parts = []
+    if 'formedDate' in fields and data.get('formedDate'):
+        parts.append('%s %s' % (fields['formedDate'], data['formedDate']))
+    agent = data.get('registeredAgent')
+    agent_name = agent.get('name') if isinstance(agent, dict) else agent
+    if 'registeredAgent' in fields and agent_name:
+        parts.append('%s %s' % (fields['registeredAgent'], agent_name))
+    sentence = '%s publishes %s for %s' % (
+        agency, support.get('describes') or 'registration information',
+        data.get('name') or 'this entity')
+    # A value can end in its own period ("COGENCY GLOBAL INC."); don't add a second.
+    sentence += (': ' + '; '.join(parts).rstrip('.') + '.') if parts else '.'
+    if data.get('status'):
+        sentence += ' It reports the status as %s. %s' % (data['status'], support.get('status_note') or '')
+    stamp = _meta(detail).get('lastUpdated')
+    if stamp:
+        sentence = sentence.rstrip() + ' Record last updated %s.' % str(stamp)[:10]
+    return sentence.strip()
+
+
 def record_age_days(detail, now=None):
     """
     Age of the record in whole days, or None when undated.
