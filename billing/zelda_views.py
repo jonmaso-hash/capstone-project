@@ -691,16 +691,52 @@ def report_dates(order, report_key):
     must not be shown under the order's date, and the memo's "report date" is its own. Memo reports only; every
     other report keeps its single "Generated" date.
     """
-    from zelda_api.vector_models import IntelligenceMemo
     if report_key not in ('ic_memo', 'intelligence_memo') or not order.analysis_document_id:
         return {}
-    memo = IntelligenceMemo.objects.filter(document_id=order.analysis_document_id).only('created_at').first()
+    memo = getattr(order.analysis_document, 'memo', None)
     return {'analysis_generated_at': memo.created_at} if memo else {}
+
+
+def purchased_report_content(order, report_key, principal):
+    from .fulfillment import report_sections, truth_delta_sections
+    from zelda_api.ic_memo import coverage_counts, MEMO_SECTIONS
+    from zelda_api.report_visuals import claim_chart, entity_visuals, memo_sections_chart, timeline, valuation_range_chart
+
+    received = ('Evidence received', order.source_document.created_at)
+    ready = ('Purchased report ready', order.finished_at)
+    if report_key == 'truth_delta':
+        document = order.analysis_document
+        report = document.truthdeltareport_set.order_by('-created_at', '-id').first()
+        chart = claim_chart(coverage_counts(report.claim_stats())) if report else None
+        verified = ('Claim verification completed', report.created_at if report else document.verification_no_claims_at)
+        return truth_delta_sections(document, report, principal), chart, timeline(received, verified, ready)
+
+    sections = report_sections(order, report_key, principal)
+    if report_key == 'entity':
+        from zelda_api.entity_verification import display_rows
+        report = order.entity_report
+        chart, events = entity_visuals(report, display_rows(report), received, ready) if report else (None, timeline(received, ready))
+    elif report_key == 'valuation':
+        report = order.valuation_document.valuation_report
+        chart = valuation_range_chart(report) if order.valuation_document.valuation_tier == 'full' else None
+        events = timeline(received, ('Valuation generated', report.created_at), ready)
+    else:
+        memo = order.analysis_document.memo
+        if report_key == 'ic_memo':
+            names = {label for _, label in MEMO_SECTIONS}
+            chart = memo_sections_chart(sum(section['title'] in names for section in sections), len(names))
+        else:
+            fields = (memo.executive_summary, memo.information_readiness)
+            chart = memo_sections_chart(sum(bool(field.strip()) for field in fields if field), len(fields))
+            if chart:
+                chart['title'] = 'Analysis summary coverage'
+                chart['caption'] = 'Executive summary and information readiness sections with content.'
+        events = timeline(received, ('Memo generated', memo.created_at), ready)
+    return sections, chart, events
 
 
 @login_required
 def purchased_report(request, order_id, report_key):
-    from .fulfillment import report_sections
     from .report_feedback import feedback_url
     order = get_object_or_404(ZeldaOrder, pk=order_id, user=request.user, status='ready', paid_at__isnull=False)
     if report_key not in order.reports:
@@ -711,9 +747,10 @@ def purchased_report(request, order_id, report_key):
     # page (Print / Save as PDF, no site chrome) as the bundle's Truth Delta.
     printable_report = printable_bundle_report or report_key in ('entity', 'ic_memo')
     download = printable_bundle_report and request.GET.get('download') == '1'
+    sections, chart, events = purchased_report_content(order, report_key, Principal.from_request(request, 'purchased Zelda report'))
     response = render(request, 'billing/zelda_report.html', {
         'order': order, 'report_name': REPORTS[report_key][0], **report_dates(order, report_key),
-        'sections': report_sections(order, report_key, Principal.from_request(request, 'purchased Zelda report')),
+        'sections': sections, 'report_chart': chart, 'report_timeline': events,
         'printable_bundle_report': printable_bundle_report, 'printable_report': printable_report, 'download': download,
         'report_feedback_url': feedback_url(order=order, report_key=report_key) if not download else '',
     })

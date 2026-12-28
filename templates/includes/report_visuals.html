@@ -1,0 +1,35 @@
+{% load l10n humanize %}
+{% if report_chart or report_timeline %}
+{% include 'includes/report_visuals_styles.html' %}
+<div class="report-visuals">
+    {% if report_chart %}
+    <section class="report-visual-card">
+        <h2>{{ report_chart.title }}</h2>
+        <ul class="report-bars">
+            {% for label, value in report_chart.rows %}
+            <li>
+                <span class="report-bar-caption"><span>{{ label }}</span>
+                    <strong>{% if report_chart.currency %}${{ value|floatformat:0|intcomma }}{% else %}{{ value }} / {{ report_chart.maximum }}{% endif %}</strong>
+                </span>
+                <meter min="0" max="{{ report_chart.maximum|unlocalize }}" value="{{ value|unlocalize }}" aria-label="{{ label }}"></meter>
+            </li>
+            {% endfor %}
+        </ul>
+        <p>{{ report_chart.caption }}</p>
+    </section>
+    {% endif %}
+    {% if report_timeline %}
+    <section class="report-visual-card">
+        <h2>Event timeline</h2>
+        <ol class="report-timeline">
+            {% for event in report_timeline %}
+            <li>
+                {% if event.year_only %}<time datetime="{{ event.date|date:'Y' }}">{{ event.date|date:'Y' }}</time>{% else %}<time datetime="{{ event.date|date:'Y-m-d' }}">{{ event.date|date:'M j, Y' }}</time>{% endif %}
+                <span>{{ event.label }}</span>
+            </li>
+            {% endfor %}
+        </ol>
+    </section>
+    {% endif %}
+</div>
+{% endif %}

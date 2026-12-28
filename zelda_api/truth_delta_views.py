@@ -117,6 +117,7 @@ class TruthDeltaScoreView(APIView):
             from .disclaimers import NO_CLAIMS_SUMMARY
             return Response({
                 "status": "no_claims",
+                "completed_at": document.verification_no_claims_at.isoformat(),
                 "overall_truth_score": None,
                 "credibility_risk": "no_claims",
                 "summary": NO_CLAIMS_SUMMARY,
@@ -152,6 +153,7 @@ class TruthDeltaScoreView(APIView):
 
         return Response({
             "tier": tier,
+            "completed_at": report.created_at.isoformat(),
             "overall_truth_score": report.overall_truth_score,
             "credibility_risk": report.credibility_risk,
             "summary": display_summary(report),

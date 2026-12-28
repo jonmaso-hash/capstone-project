@@ -389,16 +389,18 @@ def sec_findings(add, *, company_name, company_claim, person_name, person_claim,
 
     # Incorporation, as the filings state it.
     if form_d and (form_d.jurisdiction or form_d.year_of_incorporation or form_d.over_five_years):
+        dates = [('SEC Form D filed', latest['filing_date'])]
         where = f' in {form_d.jurisdiction.title()}' if form_d.jurisdiction else ''
         if form_d.year_of_incorporation:
             when = f', {form_d.year_of_incorporation}'
+            dates.append(('Formation year stated in SEC Form D', form_d.year_of_incorporation))
         elif form_d.over_five_years:
             when = ', more than five years before the filing'
         else:
             when = ''
         add('sec_incorporation', incorporation_claim, 'SEC Form D',
             f"{form_d.entity_type or 'The company'} formed{where}{when} (Form D filed {latest['filing_date']}).",
-            R.PUBLIC_RECORD, filing_url)
+            R.PUBLIC_RECORD, filing_url, events=dates)
     elif record.get('stateOfIncorporation'):
         add('sec_incorporation', incorporation_claim, 'SEC company record',
             f"Incorporated in {record['stateOfIncorporation']}, according to the SEC company record.",

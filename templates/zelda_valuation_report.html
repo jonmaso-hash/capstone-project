@@ -40,6 +40,7 @@
 
     {% include "includes/report_nav.html" %}
     {% include "includes/zelda_evidence_note.html" %}
+    {% include 'includes/report_visuals_styles.html' %}
 
     <div id="valuation-loading" class="card border-0 shadow-sm rounded-4 p-5">
         <div class="text-center mb-4">
@@ -51,6 +52,18 @@
 
     <div id="valuation-error" class="alert alert-danger d-none"></div>
 
+    <template id="valuation-timeline">
+        <div class="report-visuals">
+            <section class="report-visual-card">
+                <h2>Event timeline</h2>
+                <ol class="report-timeline">
+                    <li data-prior-event><time></time><span>Previous full valuation generated</span></li>
+                    <li><time datetime="{{ document.created_at|date:'c' }}">{{ document.created_at|date:'M j, Y' }}</time><span>Evidence received</span></li>
+                    <li data-generated-event><time></time><span>Valuation generated</span></li>
+                </ol>
+            </section>
+        </div>
+    </template>
     <div id="valuation-content" class="d-none"></div>
     <div id="valuation-feedback" hidden>{% include 'includes/report_feedback.html' %}</div>
 </div>
@@ -134,6 +147,10 @@ async function pollStatus() {
 
 function trustStatsHtml(data) {
     const stats = data.trust_stats || {};
+    const coverage = data.confidence_score == null ? null : Number(data.confidence_score) * 10;
+    const coverageMeter = coverage !== null && coverage >= 0 && coverage <= 10
+        ? `<div class="report-visuals mt-2 mb-0"><meter min="0" max="10" value="${coverage}" aria-label="Disclosure Coverage"></meter></div>`
+        : '';
     const items = [
         [stats.pages_analyzed, 'Pages Analyzed'],
         [stats.chunks_analyzed, 'Sections Searched'],
@@ -156,6 +173,7 @@ function trustStatsHtml(data) {
                 <div class="col-6 col-md-3">
                     <div class="fw-bold fs-5 text-success">${value}</div>
                     <div class="text-muted small">${label}</div>
+                    ${label === 'Disclosure Coverage' ? coverageMeter : ''}
                 </div>`).join('')}
             </div>
             <p class="text-muted mt-3 mb-0" style="font-size: 0.75rem;">
@@ -443,6 +461,30 @@ function renderFull(data) {
     // concept, one prominent visual.
 }
 
+function showValuationTimeline(data) {
+    const timeline = document.getElementById('valuation-timeline').content.cloneNode(true);
+    const dates = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeZone: '{{ report_timezone|escapejs }}' });
+    for (const [selector, timestamp] of [
+        ['[data-prior-event]', data.valuation_tier === 'full' ? data.trend?.previous_date : null],
+        ['[data-generated-event]', data.generated_at],
+    ]) {
+        const event = timeline.querySelector(selector);
+        const date = new Date(timestamp || '');
+        if (Number.isNaN(date.getTime())) {
+            event.remove();
+            continue;
+        }
+        const time = event.querySelector('time');
+        time.dateTime = date.toISOString();
+        time.textContent = dates.format(date);
+    }
+    // A previous upload might have finished after the current evidence arrived.
+    const list = timeline.querySelector('.report-timeline');
+    const timestamp = item => Date.parse(item.querySelector('time').dateTime);
+    list.replaceChildren(...Array.from(list.children).sort((first, second) => timestamp(first) - timestamp(second)));
+    document.getElementById('valuation-content').prepend(timeline);
+}
+
 async function loadReport() {
     try {
         const res = await fetch(`/api/v1/zelda/documents/${documentId}/valuation/`, {
@@ -467,6 +509,7 @@ async function loadReport() {
             renderPreview(data);
         }
 
+        showValuationTimeline(data);
         document.getElementById('valuation-loading').classList.add('d-none');
         document.getElementById('valuation-content').classList.remove('d-none');
         document.getElementById('valuation-feedback').hidden = data.valuation_tier !== 'full';

@@ -186,10 +186,11 @@ def build_document_identity_report(document):
     from .entity_verification_models import EntityVerificationReport as R
     report = R.objects.create(document=document, status=R.PENDING)
     rows = []
-    def add(check, claim, evidence_source, evidence, result, source_url='', reason=''):
+    def add(check, claim, evidence_source, evidence, result, source_url='', reason='', *, events=()):
         rows.append(dict(check=check, claim=claim, interlink_source='Selected company / uploaded document',
                          evidence_source=evidence_source, evidence=evidence, result=result,
-                         source_url=source_url, checked_at=timezone.now().isoformat(), **_reason(reason)))
+                         source_url=source_url, checked_at=timezone.now().isoformat(), **_reason(reason),
+                         **({'events': events} if events else {})))
     try:
         sec_identity.sec_findings(
             add, company_name=document.source_entity, company_claim=f'Company: {document.source_entity}',
@@ -318,11 +319,12 @@ def collect_findings(subject):
     checked_at = timezone.now().isoformat()
     rows = []
 
-    def add(check, claim, evidence_source, evidence, result, source_url='', reason=''):
+    def add(check, claim, evidence_source, evidence, result, source_url='', reason='', *, events=()):
         rows.append({
             'check': check, 'claim': claim, 'interlink_source': described['source'],
             'evidence_source': evidence_source, 'evidence': evidence, 'result': result,
             'source_url': source_url, 'checked_at': checked_at, **_reason(reason),
+            **({'events': events} if events else {}),
         })
 
     website = inputs['website']
@@ -496,18 +498,21 @@ def collect_findings(subject):
     else:
         registered, lookup_error = lookup_domain_creation_date(domain)
         lookup_url = f'https://lookup.icann.org/en/lookup?name={domain}'
+        dates = [('Domain registered (WHOIS)', registered.isoformat())] if registered else []
+        if claimed_year:
+            dates.append(('Founding year calculated from the profile’s reported years in business', claimed_year))
         if not registered:
             add('founding_year', founding_claim, 'Domain registration',
-                lookup_error or 'No registration date was found for this domain.', R.COULDNT_CHECK)
+                lookup_error or 'No registration date was found for this domain.', R.COULDNT_CHECK, events=dates)
         elif claimed_year is None:
             add('founding_year', founding_claim, 'Domain registration',
-                f"{domain} was registered in {registered:%B %Y}.", R.PUBLIC_RECORD, lookup_url)
+                f"{domain} was registered in {registered:%B %Y}.", R.PUBLIC_RECORD, lookup_url, events=dates)
         elif registered.year - claimed_year >= 2:
             gap = registered.year - claimed_year
             add('founding_year', founding_claim, 'Domain registration',
                 f"{domain} was registered in {registered:%B %Y}, {gap} years after the claimed founding year. "
                 "A company can move to a newer domain, so this is worth asking about.",
-                R.DOESNT_MATCH, lookup_url)
+                R.DOESNT_MATCH, lookup_url, events=dates)
         elif claimed_year - registered.year >= 2:
             # An older domain neither contradicts nor confirms the founding
             # year -- companies buy existing domains -- so it's reported, not matched.
@@ -515,11 +520,11 @@ def collect_findings(subject):
             add('founding_year', founding_claim, 'Domain registration',
                 f"{domain} was registered in {registered:%B %Y}, {gap} years before the claimed founding year. "
                 "The company may have acquired an existing domain.",
-                R.PUBLIC_RECORD, lookup_url)
+                R.PUBLIC_RECORD, lookup_url, events=dates)
         else:
             add('founding_year', founding_claim, 'Domain registration',
                 f"{domain} was registered in {registered:%B %Y}, in line with the claimed founding year.",
-                R.MATCHES, lookup_url)
+                R.MATCHES, lookup_url, events=dates)
 
     # 5. An independent commercial footprint, from CompanyEnrich.
     #
