@@ -90,6 +90,16 @@ class MemoListParsingTests(SimpleTestCase):
         self.assertEqual(memo_list_items(memo_text(BJ_ITEMS)), BJ_ITEMS)
         self.assertIsNone(memo_list_items('- one point\nand a prose line'))
 
+    def test_charts_can_count_saved_unicode_bullets_with_continuations(self):
+        items = memo_list_items(BULLET_PROSE + '\n  More context [S3].\n- Another point [S5].',
+                                allow_display_bullets=True)
+        self.assertEqual(items, [
+            "The company states it frames its business around 'linked prosperity' [S4].",
+            "It is unknown whether Ben & Jerry's generates attributable revenue [S2].\nMore context [S3].",
+            'Another point [S5].',
+        ])
+        self.assertIsNone(memo_list_items(BULLET_PROSE + '\nLoose prose [S6].', allow_display_bullets=True))
+
 
 class MemoListSurfaceTests(TestCase):
     """The IC memo HTML, its Markdown export and the memo API, from stored rows."""

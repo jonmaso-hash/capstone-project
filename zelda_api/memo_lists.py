@@ -8,7 +8,7 @@ saves a Python list as its repr, so ManyChat's memo holds
 JSON text, '["What are …", "…"]'. Both reached the IC memo page, its Markdown
 export and the memo API as raw list syntax.
 
-Three things are recognised as a list, and nothing else:
+By default, three things are recognised as a list:
 
     a native list or tuple of strings
     a JSON list of strings, or a Python list literal of strings
@@ -16,6 +16,8 @@ Three things are recognised as a list, and nothing else:
       when no longer than MAX_LITERAL_CHARS)
     "- " bullet text as written below: each item starts at column 0 with
       "- ", and an item's further lines are indented two spaces
+
+The chart reader also accepts the "• " bullets found in saved memo prose.
 
 Anything else -- prose, prose with [S1] citations, a malformed, oversized or
 unsupported value -- is not a list and is shown exactly as stored. Brackets
@@ -35,6 +37,7 @@ _PARSE_ERRORS = (ValueError, SyntaxError, TypeError, MemoryError, RecursionError
 # An item starts at column 0 with "- "; its further lines are indented two
 # spaces (Markdown list continuation), so an item may contain newlines.
 _BULLET = re.compile(r'^-\s+(\S.*?)\s*$')
+_DISPLAY_BULLET = re.compile(r'^[-•]\s+(\S.*?)\s*$')
 _CONTINUATION = '  '
 
 
@@ -57,10 +60,10 @@ def _parsed_items(text):
     return None
 
 
-def _bullet_items(text):
+def _bullet_items(text, pattern):
     items = []
     for line in text.splitlines():
-        match = _BULLET.match(line)
+        match = pattern.match(line)
         if match:
             items.append([match.group(1)])
         elif items and line.startswith(_CONTINUATION):
@@ -72,7 +75,7 @@ def _bullet_items(text):
     return ['\n'.join(parts).strip() for parts in items] or None
 
 
-def memo_list_items(value):
+def memo_list_items(value, *, allow_display_bullets=False):
     """The section's items in order, or None when the value is not a list."""
     if isinstance(value, (list, tuple)):
         return _string_items(value)
@@ -81,7 +84,7 @@ def memo_list_items(value):
     text = value.strip()
     if text.startswith('[') and text.endswith(']'):
         return _parsed_items(text)
-    return _bullet_items(text)
+    return _bullet_items(text, _DISPLAY_BULLET if allow_display_bullets else _BULLET)
 
 
 # A scenario section (upside/base/downside) is three labelled lines. The model

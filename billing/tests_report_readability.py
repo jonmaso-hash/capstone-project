@@ -76,6 +76,21 @@ class PresentationHelperTests(SimpleTestCase):
         self.assertIn('FY2025 10-K (period ending 2025-12-31)', add.call_args.args[3])
         self.assertEqual(add.call_args.kwargs['events'], [('Annual report filed', '2026-02-12')])
 
+    def test_series_round_labels_keep_the_round_letter_uppercase(self):
+        from zelda_api.principal import Principal, ORIGIN_TASK
+        from zelda_api.report_timeline import document_milestones
+
+        user = SimpleNamespace(pk=81, is_authenticated=True, is_active=True, is_staff=False)
+        document = SimpleNamespace(uploaded_by_id=user.pk, source_entity='Example', raw_text_full=(
+            '$5 million Series A closed in June 2024\nClosed a series b round in July 2025\n'
+            'Series C1 round closed in August 2026'
+        ))
+        self.assertEqual(document_milestones(document, Principal.for_user(user, ORIGIN_TASK)), [
+            ('Series A round closed · $5 million', '2024-06', 'Uploaded document'),
+            ('Series B round closed', '2025-07', 'Uploaded document'),
+            ('Series C1 round closed', '2026-08', 'Uploaded document'),
+        ])
+
 
 class TruthDeltaSectionsTests(SimpleTestCase):
     def sections(self, items, stats):

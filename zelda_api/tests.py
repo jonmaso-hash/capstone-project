@@ -605,27 +605,33 @@ class ICMemoTests(TestCase):
             )
         return doc
 
-    def test_paid_and_full_ic_memos_chart_the_same_list_items(self):
+    def test_paid_bundle_and_full_ic_memos_chart_saved_bullets(self):
         from billing.models import ZeldaOrder
 
         self.application.is_premium = True
         self.application.save(update_fields=['is_premium'])
         doc = self._make_pitch_deck_doc()
         IntelligenceMemo.objects.filter(document=doc).update(
-            supported_points='["Two completed pilots", "One recurring contract"]',
-            open_concerns='["Revenue concentration"]',
-            questions_for_management='["When does the contract renew?"]',
+            supported_points='\n'.join(f'• Supported point {i} [S1].' for i in range(1, 10)),
+            open_concerns='\n'.join(f'• Open concern {i} [S2].' for i in range(1, 5)),
+            questions_for_management='\n'.join(f'• What supports milestone {i}? [S3]' for i in range(1, 11)),
         )
         order = ZeldaOrder.objects.create(user=self.founder_user, source_document=doc, analysis_document=doc,
                                           product='ic_memo', reports=['ic_memo'], amount=499,
                                           status='ready', paid_at=timezone.now(), finished_at=timezone.now())
+        bundle = ZeldaOrder.objects.create(user=self.founder_user, source_document=doc, analysis_document=doc,
+                                           product='complete_bundle', reports=['ic_memo', 'truth_delta'], amount=4999,
+                                           status='ready', paid_at=timezone.now(), finished_at=timezone.now())
         self.client.force_login(self.founder_user)
         shared = self.client.get(reverse('zelda_api:ic_memo', args=[doc.pk]))
         paid = self.client.get(reverse('billing:zelda_report', args=[order.pk, 'ic_memo']))
-        expected = [('Supported points', 2), ('Open concerns', 1), ('Questions for management', 1)]
-        self.assertEqual(shared.context['report_chart']['rows'], expected)
-        self.assertEqual(paid.context['report_chart']['rows'], expected)
-        self.assertContains(paid, 'Memo findings and questions')
+        bundled = self.client.get(reverse('billing:zelda_report', args=[bundle.pk, 'ic_memo']))
+        expected = [('Supported points', 9), ('Open concerns', 4), ('Questions for management', 10)]
+        for response in (shared, paid, bundled):
+            self.assertEqual(response.context['report_chart']['rows'], expected)
+            self.assertContains(response, 'Memo findings and questions')
+            for label, count in expected:
+                self.assertContains(response, f'<meter min="0" max="23" value="{count}" aria-label="{label}"></meter>', html=True)
 
         self.application.is_premium = False
         self.application.save(update_fields=['is_premium'])

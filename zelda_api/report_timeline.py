@@ -61,7 +61,10 @@ def document_milestones(document, principal):
                 continue
             match = funding.fullmatch(clause) or funding_subject.fullmatch(clause) or funding_heading.fullmatch(clause)
             if match:
-                label = f'{match["round"].capitalize()} round closed'
+                name = match['round'].capitalize()
+                if name.startswith('Series '):
+                    name = f'Series {name.split()[1].upper()}'
+                label = f'{name} round closed'
                 if match['amount']:
                     label += f' · {match["amount"]}'
                 events.append((label, _document_date(match['date']), source))

@@ -24,7 +24,7 @@ def ic_memo_chart(memo, visible_fields):
     for field, label in (('supported_points', 'Supported points'), ('open_concerns', 'Open concerns'),
                          ('questions_for_management', 'Questions for management')):
         if field in visible_fields:
-            items = memo_list_items(getattr(memo, field, ''))
+            items = memo_list_items(getattr(memo, field, ''), allow_display_bullets=True)
             if items is not None:
                 rows.append((label, len(items)))
     total = sum(count for _, count in rows)
