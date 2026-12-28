@@ -68,6 +68,23 @@
     private and whether you accept direct messages.
 </p>
 
+<h2 id="analytics-preferences">Google Analytics</h2>
+<p>
+    With your permission, Google Analytics helps us understand how visitors find and use the public homepage,
+    pitch feed, pricing and sign-up pages. It uses analytics cookies and records page views and scrolls.
+    We send public page addresses without query strings and use only the referring site's origin.
+    Google Analytics stays off on signed-in pages and when your browser sends a Global Privacy Control
+    or Do Not Track signal.
+</p>
+{% if analytics_preferences_available %}
+    {% if analytics_privacy_signal %}
+    <p><strong>Google Analytics is off.</strong> Your browser sent a privacy preference.</p>
+    {% else %}
+    <p>Google Analytics is currently <strong>{% if analytics_allowed %}on{% else %}off{% endif %}</strong>. You can change your choice at any time.</p>
+    {% include "includes/analytics_consent_form.html" %}
+    {% endif %}
+{% endif %}
+
 <h2>Staff access to your account</h2>
 <p>
     Our staff can open the site as your account to investigate a problem you have

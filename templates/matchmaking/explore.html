@@ -124,6 +124,7 @@
             .ep-stage { border-radius: 14px; margin: 0 auto; height: calc(100dvh - 24px); align-self: center; }
         }
     </style>
+    {% include "includes/google_analytics.html" %}
 </head>
 <body>
 
@@ -422,5 +423,6 @@
     if (slides.length) activate(slides[Math.max(0, slides.findIndex(s => s.dataset.videoId == START_ID))] || slides[0]);
 })();
 </script>
+    {% include "includes/analytics_consent_banner.html" %}
 </body>
 </html>

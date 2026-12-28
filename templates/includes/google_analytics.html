@@ -1,0 +1,7 @@
+{% load static %}
+{% if analytics_page %}
+<script nonce="{{ csp_nonce }}" src="{% static 'js/google-analytics.js' %}" defer
+        data-measurement-id="{{ analytics_page.measurement_id }}"
+        data-page-location="{{ analytics_page.location }}"
+        data-page-title="{{ analytics_page.title }}"></script>
+{% endif %}

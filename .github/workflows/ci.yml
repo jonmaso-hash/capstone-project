@@ -105,8 +105,8 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Report feedback and search browser logic
-        run: node --test tools/tests/report_feedback.test.cjs tools/tests/zelda_search.test.cjs
+      - name: Report feedback, search, and analytics browser logic
+        run: node --test tools/tests/report_feedback.test.cjs tools/tests/zelda_search.test.cjs tools/tests/google_analytics.test.cjs
 
       - name: Check for missing migrations
         run: python manage.py makemigrations --check --dry-run

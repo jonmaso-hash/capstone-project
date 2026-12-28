@@ -11,6 +11,7 @@ urlpatterns = [
     path('thank-you/', views.thank_you_view, name='thank_you'),
     path('waitlist/', views.waitlist_join, name='waitlist'),
     path('privacy/', views.privacy, name='privacy'),
+    path('privacy/analytics/', views.analytics_consent, name='analytics_consent'),
     path('terms/', views.terms, name='terms'),
     path('regulatory-positioning/', views.regulatory_positioning, name='regulatory_positioning'),
 

@@ -5,10 +5,16 @@ from django.shortcuts import render, redirect  # Added redirect here
 from django.core.mail import EmailMessage
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
+from django.http import HttpResponseBadRequest, HttpResponseNotFound
+from django.views.decorators.cache import never_cache
+from django.views.decorators.http import require_POST
 from accounts.redirects import safe_destination
 from billing.pricing import subscription_prices
 from .forms import contactForm  # Added your form import back
 from .home_journeys import home_journey_context
+from .analytics import (
+    CONSENT_COOKIE, CONSENT_MAX_AGE, DENIED, GRANTED, available_measurement_id, privacy_signal,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -62,16 +68,40 @@ def waitlist_join(request):
 # to read them before they sign up or pay, and they are linked from the footer
 # on every page including the signup form. The draft banner these pages once
 # carried was removed on 2026-09-30 by the site owner, who adopted this text as
-# the published Terms and Privacy Policy. LEGAL_LAST_UPDATED is what tells a
-# reader which version they agreed to, so it moves whenever the text does.
+# the published Terms and Privacy Policy. Each page should show the date
+# of its own published revision.
 LEGAL_LAST_UPDATED = 'September 2026'
 
 
 def privacy(request):
     return render(request, 'pages/privacy.html', {
         'page_title': 'Privacy Policy',
-        'last_updated': LEGAL_LAST_UPDATED,
+        'last_updated': 'December 2026',
     })
+
+
+@never_cache
+@require_POST
+def analytics_consent(request):
+    measurement_id = available_measurement_id(request)
+    if not measurement_id:
+        return HttpResponseNotFound()
+
+    choice = request.POST.get('choice')
+    if choice not in ('accept', 'decline'):
+        return HttpResponseBadRequest('Choose whether to allow Google Analytics.')
+
+    granted = choice == 'accept' and not privacy_signal(request)
+    destination = safe_destination(request.POST.get('next'), request)
+    response = redirect(destination or 'pages:privacy')
+    response.set_cookie(
+        CONSENT_COOKIE, GRANTED if granted else DENIED,
+        max_age=CONSENT_MAX_AGE, path='/', secure=True, httponly=True, samesite='Lax',
+    )
+    if not granted:
+        for cookie in ('_ga', f'_ga_{measurement_id[2:]}'):
+            response.delete_cookie(cookie, path='/', samesite='Lax')
+    return response
 
 
 def terms(request):
