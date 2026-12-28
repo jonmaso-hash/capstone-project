@@ -3,6 +3,13 @@ from django.db import models
 from django.conf import settings
 
 
+class LegacyUsername(models.Model):
+    """Private password sign-in alias for a retired public username."""
+
+    user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    username = models.CharField(max_length=150, unique=True)
+
+
 class StaffMFA(models.Model):
     user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
     encrypted_secret = models.TextField()

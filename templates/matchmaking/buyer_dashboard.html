@@ -68,6 +68,8 @@
         </div>
     </div>
 
+    {% include "includes/journey_progress.html" with show_checklist=True %}
+
     {% include "includes/dashboard_summary.html" %}
 
     {% if not accepted_connections %}

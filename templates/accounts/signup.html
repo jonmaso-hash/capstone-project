@@ -19,12 +19,10 @@
             </div>
 
             <div class="card shadow-sm border-0 rounded-4 p-4 mb-4">
-                <h6 class="fw-bold text-muted text-uppercase small mb-3">I am joining as a...</h6>
-                {% include "accounts/_role_cards.html" %}
 
                 <form method="post">
                     {% csrf_token %}
-                    <input type="hidden" name="role" id="selectedRole" value="{{ selected_role }}">
+                    {% include "accounts/_role_cards.html" %}
                     {% comment %}
                     Belt-and-braces with the session copy stashed at GET: the
                     session is what actually survives the role-form hop, but a
@@ -33,10 +31,9 @@
                     {% endcomment %}
                     {% if next_destination %}<input type="hidden" name="next" value="{{ next_destination }}">{% endif %}
                     {{ form|crispy }}
-                    <button type="submit" id="roleSubmitBtn" class="btn btn-primary w-100 rounded-pill fw-bold py-2 mt-2" disabled>
+                    <button type="submit" class="btn btn-primary w-100 rounded-pill fw-bold py-2 mt-2">
                         Create Account
                     </button>
-                    <p class="text-muted small text-center mt-2 mb-0">Pick a role above to continue</p>
                 </form>
 
                 <div class="text-center text-muted small my-3">— or continue with —</div>

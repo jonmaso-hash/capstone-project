@@ -1,7 +1,21 @@
 import requests
 from django.core.files.base import ContentFile
 
+from allauth.account.adapter import DefaultAccountAdapter
 from allauth.socialaccount.adapter import DefaultSocialAccountAdapter
+
+from .forms import validate_public_username
+
+
+class PublicUsernameAdapter(DefaultAccountAdapter):
+    def clean_username(self, username, shallow=False):
+        validate_public_username(username)
+        return super().clean_username(username, shallow=shallow)
+
+    def populate_username(self, request, user):
+        if '@' in (user.username or ''):
+            user.username = self.generate_unique_username([user.first_name, user.last_name, 'member'])
+        super().populate_username(request, user)
 
 
 class SocialAccountAdapter(DefaultSocialAccountAdapter):

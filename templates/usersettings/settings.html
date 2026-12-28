@@ -112,11 +112,11 @@
                         <i class="bi bi-at me-1"></i> Username
                     </h5>
                     <p class="small text-secondary mb-3">
-                        This is part of your public profile link — <code>interlinkfoundry.com/accounts/profile/{{ request.user.username }}/</code> — pick something you're comfortable sharing with investors and founders.
+                        Your public profile link is <code>{% url 'accounts:profile' request.user.username %}</code>. Choose a username without an @ sign.
                     </p>
                     <form method="post" action="{% url 'usersettings:update_username' %}" class="d-flex align-items-center gap-2 flex-wrap">
                         {% csrf_token %}
-                        <input type="text" name="username" value="{{ request.user.username }}" class="form-control form-control-sm" style="max-width: 260px;" required>
+                        <input type="text" name="username" aria-label="Public username" maxlength="150" value="{{ request.user.username }}" class="form-control form-control-sm" style="max-width: 260px;" required>
                         <button type="submit" class="btn btn-outline-primary btn-sm rounded-pill px-3">
                             <i class="bi bi-pencil-fill me-1"></i>Save
                         </button>

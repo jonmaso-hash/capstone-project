@@ -157,7 +157,7 @@ class MembershipClarityTests(TestCase):
         response = self.page('billing:billing_page', user)
         self.assertContains(response, reverse('zelda_api:ic_memo', args=[own.pk]))
         self.assertNotContains(response, reverse('zelda_api:ic_memo', args=[external.pk]))
-        self.assertContains(response, 'A new Zelda IC Memo bought in the intelligence catalog is a separate analysis and purchase')
+        self.assertContains(response, 'A Zelda IC Memo purchase generates a new analysis of the evidence you select.')
 
     def test_roleless_and_staff_intake_do_not_invent_a_premium_allowance(self):
         user = get_user_model().objects.create_user('w02_roleless', password='x')

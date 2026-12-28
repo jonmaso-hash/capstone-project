@@ -217,6 +217,7 @@ MIDDLEWARE = [
 
 AUTHENTICATION_BACKENDS = [
     "django.contrib.auth.backends.ModelBackend",
+    "accounts.backends.LegacyUsernameBackend",
     "allauth.account.auth_backends.AuthenticationBackend",
 ]
 
@@ -502,9 +503,7 @@ LOGIN_REDIRECT_URL = 'accounts:post_login_router'
 # offered to social-login users — they always sign back in via the provider.
 ACCOUNT_SIGNUP_FIELDS = ["email*", "username*"]
 
-# Pulls the provider's profile photo into UserSettings.profile_picture on
-# first signup (accounts/adapters.py) — separate from ACCOUNT_ADAPTER, which
-# this app doesn't currently override.
+ACCOUNT_ADAPTER = 'accounts.adapters.PublicUsernameAdapter'
 SOCIALACCOUNT_ADAPTER = 'accounts.adapters.SocialAccountAdapter'
 
 LINKEDIN_OIDC_SERVER_URL = 'https://www.linkedin.com/oauth'

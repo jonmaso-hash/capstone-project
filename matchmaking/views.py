@@ -1593,6 +1593,7 @@ def founder_bulletin_board(request):
     return render(request, 'matchmaking/bulletin_board.html', {
         'pitches': pitches,
         'selected_sector': selected_sector,
+        'sectors': ('SaaS', 'FinTech', 'HealthTech', 'AI', 'CleanTech', 'EdTech'),
         'pulse_events': get_foundry_pulse_events(),
         'investor_profile': investor_profile,
     })
@@ -3710,21 +3711,32 @@ PITCH_VIDEO_TABS = {
 }
 
 
+def _visible_full_pitch_profiles(user):
+    visible = (
+        Q(pitch_video__isnull=False)
+        & ~Q(pitch_video='')
+        & ~Q(pitch_video_visibility='PROFILE_ONLY')
+        & ~Q(review_status='DENIED')
+    )
+    founders = Application.objects.discoverable().filter(visible)
+    sellers = SellerApplication.objects.discoverable().filter(visible)
+    if not getattr(user, 'match_investor_profile', None):
+        founders = founders.exclude(pitch_video_visibility='ROLE_ONLY')
+    if not getattr(user, 'match_buyer_profile', None):
+        sellers = sellers.exclude(pitch_video_visibility='ROLE_ONLY')
+    return founders, sellers
+
+
+def _has_full_pitches(user):
+    founders, sellers = _visible_full_pitch_profiles(user)
+    return founders.exists() or sellers.exists()
+
+
 def pitch_videos_entry(request):
-    """
-    GET /matchmaking/videos/ -- where the "Pitch Videos" nav item points.
-
-    Only redirects. ?tab=30sec opens Explore and ?tab=full opens the Pitch
-    Videos section, so a link can choose either on purpose. Without a valid
-    tab, signed-out visitors start on 30 sec (Explore is the no-account hook)
-    and signed-in users on Full Pitch.
-
-    Nothing about ranking, visibility, moderation or tracking lives here --
-    both underlying pages are unchanged.
-    """
+    """Open the selected pitch length, or start where there is content to watch."""
     tab = request.GET.get('tab')
     if tab not in PITCH_VIDEO_TABS:
-        tab = 'full' if request.user.is_authenticated else '30sec'
+        tab = 'full' if request.user.is_authenticated and _has_full_pitches(request.user) else '30sec'
     return redirect(PITCH_VIDEO_TABS[tab])
 
 
@@ -3747,33 +3759,10 @@ def pitch_videos_section(request):
         liked_seller_ids = set(request.user.liked_seller_pitch_videos.values_list('id', flat=True))
         saved_seller_ids = set(request.user.saved_seller_pitch_videos.values_list('id', flat=True))
 
-    # pitch_video is null=True, blank=True — existing rows may have either
-    # NULL or '' for "no video", and exclude(pitch_video='') alone doesn't
-    # catch NULL (three-valued SQL logic drops those rows from the negation
-    # too, but .exclude() on a nullable field lets NULL rows straight
-    # through unfiltered), which crashes FieldFile.url in the template.
-    # PROFILE_ONLY is always excluded (owner opted the video out of this
-    # section entirely, keeping it on their profile page); ROLE_ONLY is
-    # excluded unless the viewer actually holds the matching role, so
-    # anonymous visitors and same-role peers never see it here either.
-    founder_qs = Application.objects.discoverable().exclude(
-        review_status='DENIED'
-    ).exclude(pitch_video='').exclude(pitch_video__isnull=True).exclude(
-        pitch_video_visibility='PROFILE_ONLY'
-    ).select_related('user')
-    if not investor_profile:
-        founder_qs = founder_qs.exclude(pitch_video_visibility='ROLE_ONLY')
-
-    seller_qs = SellerApplication.objects.discoverable().exclude(
-        review_status='DENIED'
-    ).exclude(pitch_video='').exclude(pitch_video__isnull=True).exclude(
-        pitch_video_visibility='PROFILE_ONLY'
-    ).select_related('user')
-    if not buyer_profile:
-        seller_qs = seller_qs.exclude(pitch_video_visibility='ROLE_ONLY')
+    founder_qs, seller_qs = _visible_full_pitch_profiles(request.user)
 
     founders = _rank_pitch_video_profiles(
-        founder_qs, lambda f, inv: evaluate_venture_match(f, inv), investor_profile
+        founder_qs.select_related('user'), lambda f, inv: evaluate_venture_match(f, inv), investor_profile
     )
     for f in founders:
         f.viewer_has_liked = f.id in liked_founder_ids
@@ -3783,7 +3772,7 @@ def pitch_videos_section(request):
 
     # Anonymous-reachable, and ranked by evaluate_deal_match for a signed-in
     # buyer -- so a hidden price must neither print nor move a seller's rank.
-    seller_qs = attach_visible_fields(request.user, seller_qs)
+    seller_qs = attach_visible_fields(request.user, seller_qs.select_related('user'))
     sellers = _rank_pitch_video_profiles(
         seller_qs, lambda s, buy: evaluate_deal_match(s, buy), buyer_profile
     )
@@ -3796,7 +3785,8 @@ def pitch_videos_section(request):
     # Buyers came here primarily for sellers, everyone else primarily for
     # founders — just controls which tab is active by default, both lists
     # are always rendered.
-    default_tab = 'sellers' if buyer_profile and not investor_profile else 'founders'
+    prefer_sellers = buyer_profile and not investor_profile
+    default_tab = 'sellers' if sellers and (prefer_sellers or not founders) else 'founders'
 
     return render(request, 'matchmaking/pitch_videos.html', {
         'founders': founders,
@@ -4099,6 +4089,7 @@ def explore_feed(request):
     return render(request, 'matchmaking/explore.html', {
         'cards': cards,
         'show_demo': not cards or request.GET.get('demo') == '1',
+        'has_full_pitches': _has_full_pitches(request.user),
         'start_id': start_id,
         'reason_choices': ProfileVideoReport.REASON_CHOICES,
     })

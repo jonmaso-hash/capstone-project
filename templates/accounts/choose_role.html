@@ -13,15 +13,13 @@
             </div>
 
             <div class="card shadow-sm border-0 rounded-4 p-4 mb-4">
-                {% include "accounts/_role_cards.html" %}
 
                 <form method="post">
                     {% csrf_token %}
-                    <input type="hidden" name="role" id="selectedRole" value="">
-                    <button type="submit" id="roleSubmitBtn" class="btn btn-primary w-100 rounded-pill fw-bold py-2" disabled>
+                    {% include "accounts/_role_cards.html" %}
+                    <button type="submit" class="btn btn-primary w-100 rounded-pill fw-bold py-2">
                         Continue
                     </button>
-                    <p class="text-muted small text-center mt-2 mb-0">Pick a role above to continue</p>
                 </form>
             </div>
         </div>

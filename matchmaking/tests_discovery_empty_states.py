@@ -1,7 +1,12 @@
+from datetime import timedelta
+
 from bs4 import BeautifulSoup
 from django.contrib.auth import get_user_model
 from django.test import TestCase
 from django.urls import reverse
+from django.utils import timezone
+
+from jobs.models import JobListing
 
 from .models import Application
 
@@ -27,8 +32,12 @@ class DiscoveryEmptyStateTests(TestCase):
         self.client.force_login(self.owner)
         page = self.client.get(reverse('matchmaking:founder_dashboard'))
         self.assertContains(page, 'Your founder profile is archived.')
-        alert = BeautifulSoup(page.content, 'html.parser').select_one('.alert-warning')
-        self.assertEqual(alert.a['href'], reverse('usersettings:home') + '#archive-delete')
+        step = BeautifulSoup(page.content, 'html.parser').select_one('#dashboard-next-action')
+        self.assertEqual(step['href'], reverse('usersettings:home') + '#archive-delete')
+        home = self.client.get(reverse('pages:home'))
+        self.assertContains(home, 'Your founder profile is archived.')
+        home_step = BeautifulSoup(home.content, 'html.parser').select_one('#home-next-action')
+        self.assertEqual(home_step['href'], step['href'])
         self.assertNotContains(page, 'Review profile criteria')
         self.profile.refresh_from_db()
         self.assertTrue(self.profile.is_archived)
@@ -50,3 +59,27 @@ class DiscoveryEmptyStateTests(TestCase):
         soup = BeautifulSoup(page.content, 'html.parser')
         self.assertEqual(soup.select_one('#smart-filter-keywords')['value'], 'robotics')
         self.assertEqual(soup.select_one('#smart-filter-location')['value'], 'San Diego')
+
+
+class DiscoveryNavigationInventoryTests(TestCase):
+    def test_empty_bulletin_and_job_links_return_when_listings_become_visible(self):
+        user = get_user_model().objects.create_user('inventory-owner')
+        self.client.force_login(user)
+        profile, = Application.objects.bulk_create([
+            Application(user=user, company_name='Hidden startup', archived_at=timezone.now()),
+        ])
+        job = JobListing.objects.create(poster=user, title='Designer', company_name='Startup',
+                                        expires_at=timezone.now() - timedelta(days=1))
+        bulletin_url = reverse('matchmaking:bulletin_board')
+        jobs_url = reverse('jobs:index')
+
+        def navigation_links():
+            response = self.client.get(reverse('pages:home'))
+            soup = BeautifulSoup(response.content, 'html.parser')
+            return {link['href'] for link in soup.select('nav[aria-label="Main Navigation"] a[href]')}
+
+        self.assertNotIn(bulletin_url, navigation_links())
+        self.assertNotIn(jobs_url, navigation_links())
+        Application.objects.filter(pk=profile.pk).update(archived_at=None)
+        JobListing.objects.filter(pk=job.pk).update(expires_at=timezone.now() + timedelta(days=1))
+        self.assertTrue({bulletin_url, jobs_url} <= navigation_links())

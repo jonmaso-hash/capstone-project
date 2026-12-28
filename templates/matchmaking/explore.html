@@ -131,7 +131,9 @@
     <a class="ep-brand" href="{% url 'pages:home' %}">Interlink Foundry <span class="ep-sub">· Explore</span></a>
     <div class="ep-topbar-actions">
         {# Explore is the 30 sec side of Pitch Videos; this switches to the full-length pitches. #}
+        {% if has_full_pitches %}
         <a class="btn btn-outline-light" href="{% url 'matchmaking:pitch_videos' %}">Full Pitch</a>
+        {% endif %}
         {% if cards and not show_demo %}
             <a class="btn btn-outline-light" href="{% url 'explore' %}?demo=1">Watch demo</a>
         {% endif %}
@@ -191,6 +193,7 @@
     <h1 id="interlink-demo-heading" class="h3">Interlink product demo</h1>
     {% if not cards %}<p>There are no public member pitches to watch right now. Start with this 24-second introduction.</p>{% endif %}
     {% include "includes/interlink_demo_pitch.html" with video_class="ep-demo-video" only %}
+    {% include "includes/interlink_demo_transcript.html" %}
     <details class="mt-3">
         <summary>Read the demo transcript</summary>
         <p class="mt-2">Interlink Foundry brings discovery, matchmaking, and research together. Watch short pitches from founders and sellers, explore profiles to find people to connect with, and use Zelda to review business evidence and find questions to ask.</p>
