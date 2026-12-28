@@ -160,6 +160,30 @@ class OwnedReportAccessTests(TestCase):
         create.assert_not_called()
         self.assertEqual(ZeldaOrder.objects.filter(user=self.user).count(), 1)
 
+    def test_entity_visuals_keep_outages_distinct_and_show_recorded_dates_in_order(self):
+        from zelda_api.entity_verification_models import EntityVerificationReport as Report
+
+        report = Report.objects.create(document=self.doc, checked_at=timezone.now(), findings=[
+            {'check': 'sec_incorporation', 'result': Report.PUBLIC_RECORD,
+             'events': [('Formation year stated in SEC Form D', 2011), ('SEC Form D filed', '2022-08-19')]},
+            {'check': 'sec_person', 'result': Report.COULDNT_CHECK, 'reason': Report.SOURCE_UNAVAILABLE},
+            {'check': 'company_name', 'result': Report.NOT_FOUND},
+        ])
+        order = self.order('ready', entity_report=report)
+        self.client.force_login(self.user)
+        response = self.client.get(reverse('billing:zelda_report', args=[order.id, 'entity']))
+
+        self.assertContains(response, 'Public-record check outcomes')
+        self.assertContains(response, 'Event timeline')
+        self.assertContains(response, '<time datetime="2011">2011</time>', html=True)
+        chart = response.context['report_chart']
+        self.assertEqual(chart['maximum'], 3)
+        self.assertEqual(dict(chart['rows']), {'Public record': 1, 'Not found': 1, Report.SOURCE_UNAVAILABLE_LABEL: 1})
+        self.assertEqual([event['label'] for event in response.context['report_timeline']], [
+            'Formation year stated in SEC Form D', 'SEC Form D filed', 'Evidence received',
+            'Public sources checked', 'Purchased report ready',
+        ])
+
     def test_library_separates_ready_reports_from_unfinished_orders(self):
         from zelda_api.library import build_library
         self.order('ready', session='cs_lib_ready')

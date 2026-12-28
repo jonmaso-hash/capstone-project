@@ -1144,6 +1144,13 @@ def truth_delta_ui_view(request, document_id):
     context['report_nav'] = build_report_nav(request.user, document.uploaded_by, REPORT_EVIDENCE)
     from billing.report_feedback import feedback_url
     context['report_feedback_url'] = feedback_url(document=document, report_key='truth_delta')
+    from .report_visuals import entity_visuals, timeline
+    if report or no_claims:
+        context['verification_completed_at'] = report.created_at if report else document.verification_no_claims_at
+        context['report_timeline'] = timeline(
+            ('Evidence received', document.created_at),
+            ('Claim verification completed', context['verification_completed_at']),
+        )
 
     # Entity Integrity is shown to whoever may view that report -- the business
     # owner, staff, or someone granted it -- and never depends on the founder's
@@ -1155,6 +1162,8 @@ def truth_delta_ui_view(request, document_id):
     context['entity_report'] = entity_report
     context['identity_check_failed_message'] = CHECK_FAILED_MESSAGE
     context['entity_rows'] = display_rows(entity_report) if entity_report else []
+    if entity_report and entity_report.status == entity_report.COMPLETE:
+        context['entity_chart'], context['entity_timeline'] = entity_visuals(entity_report, context['entity_rows'])
     identity_subject = subject_for_document(document)
     context['identity_check_subject_id'] = (
         identity_subject.id if can_request_identity_check(request.user, identity_subject) else None
@@ -1712,8 +1721,10 @@ def valuation_report_view(request, document_id):
 
     from .report_nav import build_report_nav, VALUATION as REPORT_VALUATION
     from billing.report_feedback import feedback_url
+    from django.utils.timezone import get_current_timezone_name
     return render(request, 'zelda_valuation_report.html', {
         'document': document,
+        'report_timezone': get_current_timezone_name(),
         'report_nav': build_report_nav(request.user, document.uploaded_by, REPORT_VALUATION),
         'report_feedback_url': feedback_url(document=document, report_key='valuation'),
     })

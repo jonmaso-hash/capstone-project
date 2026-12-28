@@ -15,6 +15,7 @@ from .document_access import company_document_filter
 from .truth_delta_models import TruthDeltaReport
 from .work_done import work_done_summary
 from .memo_lists import memo_list_items, memo_text
+from .report_visuals import claim_chart, memo_sections_chart, timeline
 
 # Same ordered section list as loadMemo() in
 # templates/includes/zelda_ai_assistant_enhanced.html (~line 1199) — kept in
@@ -125,7 +126,8 @@ def truth_delta_signal(pitch_deck_doc):
     both embed the *same* numbers and neither duplicates the engine.
     """
     report = pitch_deck_doc.truthdeltareport_set.first() if pitch_deck_doc else None
-    if not report:
+    if not report or (pitch_deck_doc.verification_no_claims_at and
+                      pitch_deck_doc.verification_no_claims_at > report.created_at):
         return None
     # Claim counts (RA-104): "Claims checked" and "(of N)" count the same rows.
     counts = coverage_counts(report.claim_stats())
@@ -531,9 +533,18 @@ def build_ic_memo_context(founder_application, tier='full', viewer=None):
 
     from .disclaimers import DUE_DILIGENCE_DISCLAIMER
 
+    report_chart = None
+    report_timeline = []
+    if memo_meta:
+        section_limit = len(MEMO_SECTIONS) if tier == 'full' else len(LITE_MEMO_SECTION_KEYS)
+        report_chart = claim_chart((truth_delta or {}).get('counts')) or memo_sections_chart(len(memo_sections), section_limit)
+        report_timeline = timeline(('Evidence received', pitch_deck_doc.created_at), ('Memo generated', memo_meta['generated_at']))
+
     return {
         'application': founder_application,
         'company_name': founder_application.company_name,
+        'report_chart': report_chart,
+        'report_timeline': report_timeline,
         'pitch_deck_doc': pitch_deck_doc,
         'memo_sections': memo_sections,
         'memo_meta': memo_meta,
@@ -560,6 +571,16 @@ def render_ic_memo_markdown(context):
             lines.append(f"**Information Readiness:** {meta['readiness_score']}/100 — how complete the information is for review, not an assessment of whether to invest  ")
         lines.append(f"**Citations:** {meta['citations_count']}  ")
         lines.append(f"**Generated:** {meta['generated_at']:%Y-%m-%d}")
+        lines.append('')
+
+    chart = context.get('report_chart')
+    if chart:
+        lines += [f"## {chart['title']}", '| Outcome | Count |', '| --- | ---: |']
+        lines += [f"| {label} | {value} / {chart['maximum']} |" for label, value in chart['rows']]
+        lines.append('')
+    if context.get('report_timeline'):
+        lines.append('## Event timeline')
+        lines += [f"- **{event['date'].isoformat()}** — {event['label']}" for event in context['report_timeline']]
         lines.append('')
 
     if context['memo_sections']:
