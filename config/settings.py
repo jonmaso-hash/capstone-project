@@ -327,6 +327,7 @@ DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 STATIC_URL = "static/"
 STATICFILES_DIRS = [BASE_DIR / "static"]
 STATIC_ROOT = env.str('STATIC_ROOT', default=os.path.join(BASE_DIR, 'staticfiles'))
+WHITENOISE_MIMETYPES = {'.vtt': 'text/vtt'}
 
 # Static files are served by WhiteNoise from the container in every
 # environment -- S3, when configured below, holds uploads only. In production

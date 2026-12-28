@@ -26,7 +26,9 @@ from pathlib import Path
 
 from django.conf import settings
 from django.contrib.staticfiles import finders
-from django.test import SimpleTestCase
+from django.http import HttpResponseNotFound
+from django.test import RequestFactory, SimpleTestCase, override_settings
+from whitenoise.middleware import WhiteNoiseMiddleware
 
 ROOT = Path(settings.BASE_DIR)
 MANIFEST = 'whitenoise.storage.CompressedManifestStaticFilesStorage'
@@ -159,6 +161,14 @@ class StaticStorageTests(SimpleTestCase):
 
     def test_dev_and_ci_use_the_plain_storage_that_needs_no_collectstatic(self):
         self.assertEqual(_settings_with(DEBUG='True')['staticfiles'], PLAIN)
+
+    @override_settings(DEBUG=False, STATIC_ROOT=ROOT / 'static', WHITENOISE_USE_FINDERS=False)
+    def test_whitenoise_serves_demo_captions_as_webvtt(self):
+        app = WhiteNoiseMiddleware(lambda request: HttpResponseNotFound())
+        response = app(RequestFactory().get('/static/video/interlink-demo-pitch.en.vtt'))
+        self.addCleanup(response.close)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response['Content-Type'].split(';')[0], 'text/vtt')
 
     def test_the_static_directory_is_listed_once(self):
         resolved = [Path(d).resolve() for d in settings.STATICFILES_DIRS]
