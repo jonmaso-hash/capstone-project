@@ -1,4 +1,6 @@
 """Browser resource policy for the application's actual integrations."""
+import re
+
 from django.utils.csp import CSP
 
 # allauth's Google confirmation page POSTs to its own URL, which answers with a
@@ -15,7 +17,12 @@ STRIPE_CHECKOUT_ORIGIN = 'https://checkout.stripe.com'
 STRIPE_BILLING_PORTAL_ORIGIN = 'https://billing.stripe.com'
 
 
-def policies(bucket='', region='us-east-1'):
+
+def google_analytics_measurement_id(value, debug):
+    value = value.strip()
+    return value if not debug and re.fullmatch(r'G-[A-Z0-9]{4,20}', value) else ''
+
+def policies(bucket='', region='us-east-1', *, google_analytics=False):
     # Signed S3 URLs may use either global or regional virtual-host addressing.
     storage = [f'https://{bucket}.s3.amazonaws.com',
                f'https://{bucket}.s3.{region}.amazonaws.com'] if bucket else []
@@ -45,6 +52,14 @@ def policies(bucket='', region='us-east-1'):
         'frame-src': [CSP.NONE],
         'manifest-src': [CSP.SELF],
     }
+    if google_analytics:
+        enforced['script-src'].append('https://www.googletagmanager.com')
+        enforced['connect-src'] += [
+            'https://www.googletagmanager.com',
+            'https://*.google-analytics.com',
+            'https://*.analytics.google.com',
+            'https://www.google.com',
+        ]
     # Browser console diagnostics only: no user URLs, snippets or tokens are
     # uploaded to a reporting service. This candidate does not block handlers.
     report_only = {**enforced, 'script-src-attr': [CSP.NONE]}

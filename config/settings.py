@@ -247,6 +247,7 @@ TEMPLATES = [
                 'notifications.context_processors.notifications',
                 'ops.context_processors.active_announcements',
                 'growth.context_processors.launch_tracking',
+                'pages.analytics.analytics_context',
             ],
         },
     },
@@ -390,8 +391,13 @@ else:
 # --- CORE PLATFORM SECURITY & AUTH ROUTING ---
 # Native Django CSP keeps template nonces and response headers tied to one
 # request. Event attributes remain a staged compatibility exception.
-from config.browser_policy import policies as browser_policies
-SECURE_CSP, SECURE_CSP_REPORT_ONLY = browser_policies(AWS_STORAGE_BUCKET_NAME, AWS_S3_REGION_NAME)
+from config.browser_policy import google_analytics_measurement_id, policies as browser_policies
+GA_MEASUREMENT_ID = google_analytics_measurement_id(env('GA_MEASUREMENT_ID', default=''), DEBUG)
+SECURE_CSP, SECURE_CSP_REPORT_ONLY = browser_policies(
+    AWS_STORAGE_BUCKET_NAME,
+    AWS_S3_REGION_NAME,
+    google_analytics=bool(GA_MEASUREMENT_ID),
+)
 SECURE_REFERRER_POLICY = 'strict-origin-when-cross-origin'
 SECURE_CROSS_ORIGIN_OPENER_POLICY = 'same-origin-allow-popups'
 

@@ -1,0 +1,13 @@
+{% if show_analytics_banner %}
+<section class="position-fixed bottom-0 start-0 end-0 p-3" style="z-index: 1040;" aria-label="Analytics preferences">
+    <div class="container">
+        <div class="d-flex flex-wrap align-items-center justify-content-between gap-3 bg-white text-dark border rounded-4 shadow p-3">
+            <p class="small mb-0">
+                Allow Google Analytics to help us understand how visitors use our public pages.
+                <a href="{% url 'pages:privacy' %}#analytics-preferences">Analytics preferences</a>
+            </p>
+            {% include "includes/analytics_consent_form.html" %}
+        </div>
+    </div>
+</section>
+{% endif %}

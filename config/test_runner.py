@@ -374,6 +374,8 @@ class InterlinkTestRunner(DiscoverRunner):
         self._fast_hashers = override_settings(
             PASSWORD_HASHERS=['django.contrib.auth.hashers.MD5PasswordHasher'])
         self._fast_hashers.enable()
+        self._no_google_analytics = override_settings(GA_MEASUREMENT_ID='')
+        self._no_google_analytics.enable()
         # force_login bypasses authentication by design. For unrelated tests,
         # also provision a verified MFA fixture. MFA tests opt out and exercise
         # the real enrollment/challenge; password logins are never patched.
@@ -390,7 +392,7 @@ class InterlinkTestRunner(DiscoverRunner):
 
     def teardown_test_environment(self, **kwargs):
         self._staff_mfa_fixture.stop()
-        for name in ('_fast_hashers', '_local_cache'):
+        for name in ('_no_google_analytics', '_fast_hashers', '_local_cache'):
             override = getattr(self, name, None)
             if override is not None:
                 override.disable()

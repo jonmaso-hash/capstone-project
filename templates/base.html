@@ -56,6 +56,7 @@
         .field-info-icon:hover { color: #198754; }
     </style>
     {% block css %}{% endblock css %}
+    {% include "includes/google_analytics.html" %}
 </head>
 <body class="d-flex flex-column min-vh-100">
     <a class="skip-link" href="#main-content">Skip to content</a>
@@ -121,6 +122,9 @@
             <div class="small text-muted mb-2">
                 <a href="{% url 'pages:contact' %}" class="text-decoration-none text-muted mx-2">Support</a> |
                 <a href="{% url 'pages:privacy' %}" class="text-decoration-none text-muted mx-2">Privacy</a> |
+                {% if analytics_preferences_available %}
+                <a href="{% url 'pages:privacy' %}#analytics-preferences" class="text-decoration-none text-muted mx-2">Analytics preferences</a> |
+                {% endif %}
                 <a href="{% url 'pages:terms' %}" class="text-decoration-none text-muted mx-2">Terms</a> |
                 <a href="{% url 'pages:regulatory_positioning' %}" class="text-decoration-none text-muted mx-2">Regulatory Positioning</a> |
                 <span class="mx-2">San Diego, CA</span>
@@ -243,5 +247,6 @@
         </div>
     </div>
 
+    {% include "includes/analytics_consent_banner.html" %}
 </body>
 </html>
