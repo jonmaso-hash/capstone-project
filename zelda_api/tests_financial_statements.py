@@ -568,6 +568,8 @@ class ValuationReportGateTests(TestCase):
             ('Outlook\n2026 revenue: $1,200,000\nCustomers\n' + sales, sales),
             ('Revenue Budget: $1,200,000\nIn 2025 we came in under budget and sold $240,000 to 85 machine shops.',
              'In 2025 we came in under budget and sold $240,000 to 85 machine shops.'),
+            ('In 2025 we budgeted carefully and sold $240,000. We budgeted $1,200,000 for next year.',
+             'In 2025 we budgeted carefully and sold $240,000.'),
             ('2025 revenue was $240,000 and we project $1.2 million in 2026.', '2025 revenue was $240,000'),
             ('2025 revenue was $240,000, and we expect $1.2 million in 2026.', '2025 revenue was $240,000'),
         )
@@ -586,7 +588,7 @@ class ValuationReportGateTests(TestCase):
 
     def test_mixed_year_table_keeps_only_aligned_actual_cells(self):
         tables = (
-            '2025A / 2026E\nUSD\nRevenue $240,000 $1,200,000\nCustomers 85 110\nNet income $60,000',
+            '2025A / 2026E\nUSD\nActual Revenue $240,000 $1,200,000\nCustomers 85 110\nNet income $60,000',
             '| Metric | 2026P | 2025A |\n|Revenue|$1,200,000|$240,000|\n'
             '| Customers | 110 | 85 |\n| Net income | | $60,000 |',
         )
@@ -597,7 +599,7 @@ class ValuationReportGateTests(TestCase):
                 report, prompt = self.generate(raw, claude_reply(
                     financial_summary='Company-reported 2025 revenue of $240,000 from 85 customers (page 2).',
                 ))
-                self.assertIn('2025a revenue: $240,000', prompt.lower())
+                self.assertRegex(prompt.lower(), r'2025a (?:actual )?revenue: \$240,000')
                 self.assertIn('2025a customers: 85', prompt.lower())
                 self.assertIn('We make spindle kits for machine shops.', prompt)
                 self.assertNotIn('$1,200,000', prompt)

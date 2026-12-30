@@ -155,7 +155,8 @@ _BUDGET_LABEL = re.compile(
 )
 _FUTURE_ACTION = (
     r'(?:we|management|the company|our team)\s+(?:(?:now|currently)\s+)?'
-    r'(?:projects?|expects?|anticipates?|forecasts?|plans?\s+to|budgeted)\b'
+    r'(?:(?:projects?|expects?|anticipates?|forecasts?|plans?\s+to)\b'
+    r'|budgeted(?=\s+(?:[$€£¥]|\d|(?:annual\s+)?(?:revenue|sales|expenses)\b)))'
 )
 _FUTURE_STATEMENT = re.compile(rf'\b{_FUTURE_ACTION}', re.IGNORECASE)
 _PROJECTION_TITLE = re.compile(
@@ -295,12 +296,12 @@ def valuation_historical_text(text):
                         and not _table_cells(next_line))):
                 in_forecast_section = False
                 columns = ()
-            if not in_forecast_section or _ACTUAL_RESULTS.match(label):
+            if not in_forecast_section:
                 kept.append(part)
             elif columns:
                 kept.extend(_actual_cells(part, columns))
-            else:
-                omitted = True
+            elif _ACTUAL_RESULTS.match(label):
+                kept.append(part)
     return '\n'.join(kept), omitted
 
 
