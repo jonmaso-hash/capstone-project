@@ -137,9 +137,20 @@ _COLUMN_YEAR_TOKEN = re.compile(
     rf"|FY\s*['’]?(?P<fiscal>{_COLUMN_YEAR}|\d{{2}})|(?P<year>{_COLUMN_YEAR})|(?P<short_actual>\d{{2}})(?=A\b))"
     r"(?:\s+actual|A)?(?![\w/])", re.IGNORECASE,
 )
-_COLUMN_YEAR_HINT = re.compile(rf"(?<!\d){_COLUMN_YEAR}(?!\d)|\bFY\s*['’]?\d{{2,4}}(?!\d)|\b\d{{2}}[AEP]\b",
+_COLUMN_YEAR_HINT = re.compile(rf"(?<!\d){_COLUMN_YEAR}(?!\d)|\bFY\s*['’]?\d{{2,4}}(?!\d)|\b\d{{2}}[AEPF]\b",
                                re.IGNORECASE)
 _COLUMN_LABEL = re.compile(rf'\b(?:total|{_USD_WORD}|actuals?|years?|amounts?)\b|[\s:|,/–—-]', re.IGNORECASE)
+_RELATIVE_YEAR = re.compile(
+    r'\b(?P<relative>prior|previous|last|preceding|current|this)(?:\s+(?:fiscal\s+)?year)?\b',
+    re.IGNORECASE,
+)
+_FORECAST_YEAR = re.compile(rf"(?<![\w/])(?:FY\s*['’]?(?:{_COLUMN_YEAR}|\d{{2}})|{_COLUMN_YEAR})[EPF]\b",
+                            re.IGNORECASE)
+_PROJECTION_TITLE = re.compile(
+    r'^\s*(?:projected|forecast|pro forma)\s+(?:consolidated\s+)?'
+    r'(?:income statement|statement of (?:income|operations)|profit\s*(?:and|&)\s*loss|p\s*&\s*l)\b',
+    re.IGNORECASE | re.MULTILINE,
+)
 _LEGAL_NAME = re.compile(r'\b(?:LLC|LLP|LP|Inc|Corporation|Corp|Co|Ltd|Limited|PLC)\.?$', re.IGNORECASE)
 _CONTENTS_HEADING = re.compile(r'(?:table of )?contents\s*:?$', re.IGNORECASE)
 
@@ -150,7 +161,12 @@ def names_deferred_revenue(text):
 
 
 def names_forecast(text):
-    return bool(_NON_HISTORICAL.search(text or ''))
+    return bool(_NON_HISTORICAL.search(text or '') or _FORECAST_YEAR.search(text or ''))
+
+
+def projection_page(text):
+    """An explicit projection title or estimated/planned/forecast year label."""
+    return bool(_PROJECTION_TITLE.search(text) or _FORECAST_YEAR.search(text))
 
 
 def _non_historical_heading(text):
@@ -402,8 +418,19 @@ def _annual_periods(header):
     return ()
 
 
-def _column_years(line):
+def _column_years(line, relative=None):
     """Return printed year labels, or None for an unclear year-bearing row."""
+    if relative is not None and _RELATIVE_YEAR.search(line):
+        # Compare relative labels with the dates in the caption. A prior
+        # year must actually be the adjoining fiscal year in that caption.
+        def resolve(match):
+            label = match['relative'].lower()
+            year = relative[0] if label in ('current', 'this') else relative[1]
+            return str(year) if year is not None else 'unresolved year'
+
+        line = _RELATIVE_YEAR.sub(resolve, _ANNUAL_HEADER.sub('', line))
+        if 'unresolved year' in line:
+            return None
     if not _COLUMN_YEAR_HINT.search(line) or _LEGAL_NAME.search(line):
         return ()
     years = tuple(int(match['date'] or match['fiscal'] or match['year'] or match['short_actual'])
@@ -432,7 +459,9 @@ def _columns_agree(header_lines, periods):
     abbreviated = {year % 100: year for year in expected}
     if len(abbreviated) < len(set(expected)):
         abbreviated = {}
-    rows = [_column_years(line) for line in _without_written_dates(header_lines) if not _scale_declaration(line)]
+    current = max(expected)
+    relative = (current, current - 1 if current - 1 in expected else None)
+    rows = [_column_years(line, relative) for line in _without_written_dates(header_lines) if not _scale_declaration(line)]
     # A row may span multiple lines in extracted PDFs. A multi-label line
     # stands alone, while consecutive single-label lines form a column row.
     for single, group in groupby(rows, key=lambda row: row is not None and len(row) == 1):
@@ -476,7 +505,8 @@ def _table_rows(lines):
         if not line:
             continue
         label, rest = _label(line)
-        if (_non_historical_heading(label) or _TABLE_BOUNDARY.search(label) or _ANNUAL_HEADER.search(line)
+        if (_non_historical_heading(label) or _FORECAST_YEAR.search(line)
+                or _TABLE_BOUNDARY.search(label) or _ANNUAL_HEADER.search(line)
                 or (label not in _METRIC_BY_LABEL and _column_years(line)) or _PERIOD_END.match(line)):
             return
         if not rest and label not in _TABLE_SECTIONS:
@@ -517,6 +547,10 @@ def _statement_on_page(number, text, as_of):
         if (any(_CONTENTS_HEADING.fullmatch(line) for line in preceding)
                 and not (_ANNUAL_HEADER.search(header) or any(_CALENDAR_YEAR.fullmatch(line) for line in header_lines))):
             # A TOC entry does not make later traction figures its rows.
+            continue
+        if projection_page(header):
+            # A forecast table is still source material for a document
+            # review, but it cannot supply historical valuation inputs.
             continue
         table = list(_table_rows(body[first_row:]))
         if not table:

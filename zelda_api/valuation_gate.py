@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 
 from .disclaimers import VALUATION_MISSING_TABLE_NOTICE, VALUATION_REJECTED_TABLE_NOTICE
-from .financial_statements import _percent, inspect_income_statement, statement_source
+from .financial_statements import _percent, inspect_income_statement, projection_page, statement_source
 from .utils import split_pages
 
 MIN_QUOTE_CHARS = 15
@@ -81,7 +81,7 @@ def _quote(sections):
 def _source_page(quote, raw_text):
     """The one PDF page whose text contains the quote verbatim, else None."""
     needle = _normal(quote)
-    pages = [number for number, text in split_pages(raw_text or '') if needle in _normal(text)]
+    pages = [number for number, text in split_pages(raw_text or '') if not projection_page(text) and needle in _normal(text)]
     return pages[0] if len(pages) == 1 else None
 
 
@@ -114,6 +114,8 @@ def _basis(sentence, page):
 
 def _evidence_sentences(raw_text):
     for page, text in split_pages(raw_text or ''):
+        if projection_page(text):
+            continue
         # Decimal points ("7.5x") are not followed by a space, so they never split.
         for sentence in re.split(r'(?<=[.!?])\s+', re.sub(r'\s+', ' ', text).strip()):
             if len(sentence) >= MIN_QUOTE_CHARS and _SINGLE.search(sentence):

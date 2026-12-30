@@ -18,7 +18,7 @@ from django.test import SimpleTestCase, TestCase
 from django.urls import reverse
 from django.utils import timezone
 
-from .financial_statements import names_deferred_revenue, read_income_statement
+from .financial_statements import inspect_income_statement, names_deferred_revenue, read_income_statement
 from .intelligence_pipeline import ZeldaIntelligencePipelineV2
 from .utils import page_marker, split_pages
 from .valuation_gate import govern_net_margin
@@ -229,6 +229,31 @@ class IncomeStatementParsingTests(SimpleTestCase):
         )
         self.assertIsNone(read_income_statement(unclear))
 
+    def test_relative_column_labels_cannot_reverse_the_annual_caption(self):
+        for heading in ('Prior Year / Current Year', 'Previous Fiscal Year | This Year', 'Last Year\nCurrent Year'):
+            with self.subTest(heading=heading):
+                raw = private_company_statement(caption=f'Years ended December 31, 2025 and 2024\n{heading}',
+                                                revenue='$200,000 $240,000.50')
+                self.assertEqual(inspect_income_statement(raw), (None, True))
+                corrected = raw.replace('2025 and 2024', '2024 and 2025')
+                statement = read_income_statement(corrected)
+                self.assertIsNotNone(statement)
+                self.assertEqual(statement.latest('net_sales').value, Decimal('240000.50'))
+                self.assertEqual(round(statement.net_sales_growth().value), 20)
+
+        inline = private_company_statement(caption='Years ended December 31, 2025 and 2024  Prior Year Current Year',
+                                           revenue='$200,000 $240,000.50')
+        self.assertEqual(inspect_income_statement(inline), (None, True))
+        unclear = private_company_statement(caption='Year ended December 31, 2025\nPrior Year')
+        self.assertEqual(inspect_income_statement(unclear), (None, True))
+
+    def test_forecast_year_suffixes_do_not_count_as_a_rejected_historical_table(self):
+        for suffix in ('E', 'P', 'F'):
+            with self.subTest(suffix=suffix):
+                raw = private_company_statement(caption=f'2023{suffix} 2024{suffix} 2025{suffix}',
+                                                revenue='$200,000 $240,000 $400,000')
+                self.assertEqual(inspect_income_statement(raw), (None, False))
+
     def test_plan_estimate_target_or_outlook_are_not_actuals(self):
         for heading in ('2025 Plan', 'Estimated', 'Target for 2025', 'Outlook', 'Estimate: Annual results'):
             with self.subTest(heading=heading):
@@ -438,6 +463,55 @@ class ValuationReportGateTests(TestCase):
                 self.assertEqual(report.financial_summary, 'This deck discusses traction.')
                 self.assertEqual(report.risk_report, 'Customer concentration is unclear.')
                 self.assertIsNone(report.valuation_low)
+
+    def test_deck_review_receives_page_text_without_extracted_insights(self):
+        raw = (f'{page_marker("page", 1)}\nHarbor Tools LLC\nContents\nProfit and Loss\nTraction\n'
+               f'{page_marker("page", 2)}\nHarbor Tools makes spindle kits for machine shops.\n'
+               'It sold $240,000 of kits to 85 machine shops.\n'
+               'Comparable transactions closed at 2x to 4x EV/Revenue.')
+        report, prompt = self.generate(raw, claude_reply(
+            business_overview='Harbor Tools makes spindle kits.',
+            financial_summary='Company-reported sales of $240,000 to 85 machine shops (page 2). Period unstated.',
+        ))
+        self.assertIn('Text from page 2:', prompt)
+        self.assertIn('Harbor Tools makes spindle kits for machine shops.', prompt)
+        self.assertIn('It sold $240,000 of kits to 85 machine shops.', prompt)
+        self.assertIn('Company-reported sales', report.financial_summary)
+        self.assertIsNone(report.valuation_low)
+        self.assertIsNone(report.valuation_high)
+
+    def test_projection_table_gets_a_document_review_without_using_projected_amounts_as_actuals(self):
+        raw = (f'{page_marker("page", 1)}\nHarbor Tools makes spindle kits.\n'
+               f'{page_marker("page", 2)}\nHarbor Tools LLC\nIncome Statement\nUSD\n2026E 2027P 2028F\n'
+               'Total Revenue $900,000 $999,999 $1,500,000\n')
+        doc = DocumentSource.objects.create(filename='deck.pdf', source_entity='Harbor Tools',
+                                            uploaded_by=self.user, document_type='business_valuation',
+                                            raw_text_full=raw)
+        chunk = DocumentChunk.objects.create(document=doc, chunk_index=1, page_number=2, token_count=12,
+                                             raw_text='Total Revenue $900,000 $999,999 $1,500,000')
+        insight = IntelligenceInsight.objects.create(document=doc, category='Revenue', confidence_score=95,
+                                                     insight_text='Total Revenue $999,999')
+        insight.source_chunks.add(chunk)
+        with mock.patch('anthropic.Anthropic') as anthropic:
+            anthropic.return_value.messages.create.return_value = claude_reply(business_overview='Harbor Tools makes kits.')
+            self.assertNotIn('error', self.pipeline._generate_valuation_report(doc, {'confidence': 0.5}))
+            prompt = anthropic.return_value.messages.create.call_args.kwargs['messages'][0]['content']
+        self.assertIn('Harbor Tools makes spindle kits.', prompt)
+        self.assertIn('Projection-labelled page omitted from historical evidence.', prompt)
+        self.assertNotIn('$999,999', prompt)
+        self.assertNotIn('$900,000', prompt)
+        report = BusinessValuationReport.objects.get(document=doc)
+        self.assertEqual(report.business_overview, 'Harbor Tools makes kits.')
+        self.assertIsNone(report.valuation_low)
+
+    def test_quote_from_a_projection_page_is_not_a_valuation_multiple(self):
+        multiple = 'Comparable companies trade at 8x EV/Revenue.'
+        projections = f'{page_marker("page", 2)}\nProjected Income Statement\n2027P 2028P\n{multiple}'
+        report, _ = self.generate(private_company_statement() + projections,
+                                  claude_reply(multiple_basis={'quote': multiple}))
+        self.assertIn('FY2025', report.financial_summary)
+        self.assertIsNone(report.valuation_low)
+        self.assertIsNone(report.valuation_high)
 
     def test_zero_or_negative_revenue_preserves_figures_without_an_enterprise_value(self):
         multiple = f'{page_marker("page", 2)}\nComparable transactions closed at 2x to 3x EV/Revenue.\n'
@@ -723,6 +797,7 @@ class InsightSourceSentenceScopeTests(TestCase):
 
     def test_prompt_leaves_out_an_insight_whose_source_the_principal_may_not_read(self):
         doc = self.doc()
+        doc.raw_text_full = f'{page_marker("page", 2)}\nOwner-only submitted text.'
         self.saved(doc, SERIES_B_LINE)
         facts = self.facts(doc, ZeldaIntelligencePipelineV2.owner_task_principal(doc))
         prompts = {}
@@ -734,6 +809,8 @@ class InsightSourceSentenceScopeTests(TestCase):
                 prompts[who] = anthropic.return_value.messages.create.call_args.kwargs['messages'][0]['content']
         self.assertIn('1. [Funding | 95% confidence] $25 million in a Series B', prompts['owner'])  # control
         self.assertNotIn('[Funding | 95% confidence]', prompts['viewer'])
+        self.assertIn('Owner-only submitted text.', prompts['owner'])
+        self.assertNotIn('Owner-only submitted text.', prompts['viewer'])
 
     def test_no_principal_reads_nothing_and_confirms_nothing(self):
         doc = self.doc()
