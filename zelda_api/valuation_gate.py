@@ -15,7 +15,7 @@ import re
 from dataclasses import dataclass
 from decimal import Decimal
 
-from .financial_statements import _money, _percent
+from .financial_statements import SCALE_FACTORS, _money, _percent, statement_source
 from .utils import split_pages
 
 MIN_QUOTE_CHARS = 15
@@ -138,18 +138,14 @@ def range_basis_label(valuation_summary):
     return EV_RANGE_LABEL if (valuation_summary or '').startswith(EV_SUMMARY_PREFIX) else ''
 
 
-def _reported(value):
-    return f'{value.normalize():,f}'
-
-
 def apply_statement_facts(facts, statement, document_id):
     """Statement figures replace sentence-derived revenue and growth, with their provenance."""
     sales = statement.latest('net_sales')
-    facts['revenue'] = f'{sales.amount()} ({sales.line_item}, {sales.period_label}, PDF page {sales.source_page})'
+    facts['revenue'] = f'{sales.amount()} ({sales.line_item}, {sales.period_label}, {statement_source(sales.source_page)})'
     facts['arr'] = facts['mrr'] = None
     growth = statement.net_sales_growth()
     if growth:
-        facts['growth_rate'] = f'{_percent(growth.value, 0)}% ({growth.name}, PDF page {growth.source_page})'
+        facts['growth_rate'] = f'{_percent(growth.value, 0)}% ({growth.name}, {statement_source(growth.source_page)})'
     facts['verified_financials'] = [statement.heading(), *statement.summary_lines()]
     facts['_provenance']['revenue'] = {
         'status': 'statement', 'source': 'document', 'document_value': facts['revenue'], 'profile_value': None,
@@ -157,8 +153,10 @@ def apply_statement_facts(facts, statement, document_id):
         'scope': sales.scope, 'period_end': sales.period_end.isoformat(), 'currency': sales.currency,
         'scale': sales.scale, 'source_page': sales.source_page,
     }
-    facts['missing_fields'] = [field for field in facts['missing_fields']
-                               if field not in ('Revenue / ARR / MRR', 'Growth rate')]
+    resolved = {'Revenue / ARR / MRR'}
+    if growth:
+        resolved.add('Growth rate')
+    facts['missing_fields'] = [field for field in facts['missing_fields'] if field not in resolved]
     return facts
 
 
@@ -202,7 +200,8 @@ def govern_net_margin(text, statement):
             if not all(ratios):
                 continue
             citation = '; '.join(dict.fromkeys(
-                f'{r.name} {_percent(r.value, 1)}%, computed as {r.formula}, PDF page {r.source_page}' for r in ratios))
+                f'{r.name} {_percent(r.value, 1)}%, computed as {r.formula}, {statement_source(r.source_page)}'
+                for r in ratios))
             body, punctuation, space = _SENTENCE_END.match(sentence).groups()
             out.append(f'{body} (verified: {citation}){punctuation}{space}')
         if not line.strip():
@@ -231,6 +230,8 @@ def gate_valuation(sections, facts, statement, raw_text):
     if not sales:
         missing.append('Annual revenue from a financial statement that states its period, currency and scale. '
                        'Deferred revenue, segment figures and amounts with no stated period do not qualify.')
+    elif sales.value <= 0:
+        missing.append('Positive annual revenue for the EV/Revenue method. The statement reports zero or negative revenue.')
     basis = ev_revenue_basis(sections, raw_text)
     if not basis:
         missing.append('An enterprise-value-to-revenue multiple stated in the submitted documents (for example '
@@ -239,26 +240,28 @@ def gate_valuation(sections, facts, statement, raw_text):
                        'multiples, and equity or price multiples do not apply to annual net sales.')
     if not missing:
         # Computed here; the model's valuation_low/high are never used.
-        low, high = (sales.value * basis.low).quantize(Decimal(1)), (sales.value * basis.high).quantize(Decimal(1))
+        low, high = sales.value * basis.low, sales.value * basis.high
+        if high < MAX_STORABLE_VALUE:
+            low, high = low.quantize(Decimal(1)), high.quantize(Decimal(1))
         if high >= MAX_STORABLE_VALUE:
             missing.append('A computed enterprise value below $10 trillion, the largest value a report can store.')
     if not missing:
         sections['valuation_low'], sections['valuation_high'] = low, high
-        unit = sales.scale[:-1]
+        scale = SCALE_FACTORS[sales.scale]
         sections['valuation_summary'] = '\n'.join([
             f'{EV_SUMMARY_PREFIX} for {company}: {_money(low)}' + ('' if low == high else f' to {_money(high)}') + '.',
             'This is enterprise value, not equity value: no adjustment for cash, debt or other claims was made.',
             '', METHOD,
             f'Formula: enterprise value = {sales.line_item}, {sales.period_label} × EV/Revenue multiple.',
-            f'• Low: ${_reported(sales.reported)} {unit} × {basis.low}x = ${_reported(sales.reported * basis.low)} {unit}',
+            f'• Low: {sales.reported_text()} × {basis.low}x = {sales.in_reported_units(low / scale)}',
             *([] if low == high else [
-                f'• High: ${_reported(sales.reported)} {unit} × {basis.high}x = '
-                f'${_reported(sales.reported * basis.high)} {unit}']),
+                f'• High: {sales.reported_text()} × {basis.high}x = '
+                f'{sales.in_reported_units(high / scale)}']),
             '', 'Sources:',
             f'• {sales.line_item}: {statement.statement} of {sales.entity} ({sales.currency}; reported in '
-            f'{sales.scale}; PDF page {sales.source_page}).',
-            f'• EV/Revenue multiple of {basis.text()}, quoted from the submitted documents (PDF page '
-            f'{basis.source_page}): "{basis.quote}"',
+            f'{sales.scale}; {statement_source(sales.source_page)}).',
+            f'• EV/Revenue multiple of {basis.text()}, quoted from the submitted documents '
+            f'({statement_source(basis.source_page)}): "{basis.quote}"',
             'Assumptions: the quoted multiple is applied as stated to verified annual net sales. No other multiple, '
             'discount or growth rate was assumed.',
         ])

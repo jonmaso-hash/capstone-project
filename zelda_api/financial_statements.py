@@ -1,14 +1,14 @@
-"""Consolidated income-statement figures read from a filing's own page text.
+"""Annual income-statement figures read from the submitted page text.
 
 Pure parsing: no model call, no network, no company-specific values. A figure
-qualifies only when its page carries a consolidated statement of operations
-(or income/earnings) title, states the scale ("In millions") and currency,
-and labels every column with an annual period-end date. Anything less is left
+qualifies only when its page carries an income statement or profit and loss
+title, identifies the currency and units, and states the annual period for
+each column. Anything less is left
 out rather than guessed: a prose sentence that names the statement, a
 quarterly table, a deferred-revenue balance or a row whose column count does
 not match the header never becomes revenue.
 
-Each figure keeps its line item, entity and consolidated scope, period,
+Each figure keeps its line item, entity and any stated consolidation scope, period,
 currency, scale and source page, so a report can show where it came from.
 """
 import re
@@ -19,18 +19,29 @@ from decimal import Decimal, ROUND_HALF_UP
 from .utils import split_pages
 
 STATEMENT_TITLES = {
-    'CONSOLIDATEDSTATEMENTSOFOPERATIONS': 'Consolidated Statements of Operations',
-    'CONSOLIDATEDSTATEMENTSOFINCOME': 'Consolidated Statements of Income',
-    'CONSOLIDATEDSTATEMENTSOFEARNINGS': 'Consolidated Statements of Earnings',
+    'STATEMENTOFOPERATIONS': 'Statement of Operations',
+    'STATEMENTSOFOPERATIONS': 'Statements of Operations',
+    'STATEMENTOFINCOME': 'Statement of Income',
+    'STATEMENTSOFINCOME': 'Statements of Income',
+    'STATEMENTOFEARNINGS': 'Statement of Earnings',
+    'STATEMENTSOFEARNINGS': 'Statements of Earnings',
+    'INCOMESTATEMENT': 'Income Statement',
+    'PROFITANDLOSS': 'Profit and Loss',
+    'PROFITLOSS': 'Profit and Loss',
+    'PROFITANDLOSSSTATEMENT': 'Profit and Loss Statement',
+    'PROFITLOSSSTATEMENT': 'Profit and Loss Statement',
+    'PL': 'P&L',
 }
 
-SCALE_FACTORS = {'thousands': Decimal(10) ** 3, 'millions': Decimal(10) ** 6, 'billions': Decimal(10) ** 9}
+SCALE_FACTORS = {
+    'dollars': Decimal(1), 'thousands': Decimal(10) ** 3, 'millions': Decimal(10) ** 6, 'billions': Decimal(10) ** 9,
+}
 
 # Row labels, compared after lower-casing and collapsing spaces. Exact labels
 # only: "net sales by reportable segment" or "deferred revenue" never match.
 ROW_LABELS = {
     'net_sales': ('total net sales', 'net sales', 'total net revenues', 'net revenues', 'net revenue',
-                  'total revenues', 'total revenue', 'revenues', 'revenue'),
+                  'total revenues', 'total revenue', 'total sales', 'revenues', 'revenue'),
     'gross_margin': ('total gross margin', 'gross margin', 'gross profit'),
     'net_income': ('net income', 'net income (loss)', 'net (loss) income', 'net earnings', 'net loss'),
 }
@@ -38,16 +49,29 @@ METRIC_NAMES = {'net_sales': 'Total net sales', 'gross_margin': 'Gross margin', 
 
 _DEFERRED_REVENUE = re.compile(r'\b(?:deferred|unearned)\s+revenues?\b|\bcontract\s+liabilit', re.IGNORECASE)
 _MONTHS = ('january february march april may june july august september october november december').split()
+_MONTH_NUMBERS = {label: number for number, month in enumerate(_MONTHS, 1) for label in (month, month[:3])}
+_MONTH_NUMBERS['sept'] = 9
 # No \b before the month: PDF text runs columns together ("2026September 27,").
-_PERIOD_END = re.compile(r'(?<![A-Za-z])(' + '|'.join(_MONTHS) + r')\s+(\d{1,2}),\s*(\d{4})', re.IGNORECASE)
+_PERIOD_END = re.compile(r'(?<![A-Za-z])(' + '|'.join(_MONTH_NUMBERS) + r')\.?\s+(\d{1,2})(?:,\s*|\s+)(\d{4})',
+                         re.IGNORECASE)
 _ANNUAL_HEADER = re.compile(r'\b(?:fiscal\s+)?years?\s+ended\b|\btwelve\s+months\s+ended\b', re.IGNORECASE)
+_CALENDAR_YEAR = re.compile(r'(?:for\s+)?Jan(?:uary)?\.?\s*[-–—]\s*Dec(?:ember)?\.?\s+(\d{4})', re.IGNORECASE)
 _INTERIM_HEADER = re.compile(r'\b(?:three|six|nine)\s+months\s+ended\b|\bquarters?\s+ended\b', re.IGNORECASE)
-_SCALE = re.compile(r'\(\s*in\s+(thousands|millions|billions)\b', re.IGNORECASE)
-_FOREIGN_CURRENCY = re.compile(r'[€£¥]|\b(?:euros?|pounds\s+sterling|yen|renminbi|RMB|canadian\s+dollars|'
-                               r'australian\s+dollars|swiss\s+francs)\b', re.IGNORECASE)
-_GROUPED_NUMBER = re.compile(r'^\(?\d{1,3}(?:,\d{3})*\)?$')
+_NON_HISTORICAL = re.compile(r'\b(?:project(?:ed|ions?)|forecasts?|budgets?|pro\s+forma)\b', re.IGNORECASE)
+_SCALE = re.compile(r'\bin\s+(thousands|millions|billions)\b', re.IGNORECASE)
+_ABBREVIATED_SCALE = re.compile(r"(?:\$|\bUSD\s*|[('’]\s*|\bin\s+)0{3,}s?\b|\bin\s+\$?[kmb]\b",
+                                re.IGNORECASE)
+_USD = re.compile(r'\b(?:USD|U\.?S\.?\s+dollars?)\b|\bUS\$', re.IGNORECASE)
+_FOREIGN_CURRENCY = re.compile(
+    r'[€£¥]|\b(?:CA?|AU?)\$|\b(?:CAD|AUD|EUR|GBP|JPY|CNY|CHF|NZD|HKD|SGD|MXN|INR|'
+    r'euros?|pounds\s+sterling|yen|renminbi|RMB|canadian\s+dollars|australian\s+dollars|swiss\s+francs)\b',
+    re.IGNORECASE,
+)
+_NUMBER = r'(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?'
+_MONEY_VALUE = re.compile(rf'(?:\({_NUMBER}\)|[-−]?{_NUMBER})')
 _HAS_GROUPED_NUMBER = re.compile(r'\d{1,3},\d{3}')
 _DASHES = {'—', '–', '-'}
+_METRIC_BY_LABEL = {label: metric for metric, labels in ROW_LABELS.items() for label in labels}
 
 
 def names_deferred_revenue(text):
@@ -61,13 +85,15 @@ def _letters(line):
 
 def _label(line):
     """The row label: text before the first value, lower-cased, spaces collapsed."""
-    match = re.search(r'\$|\(?\d', line)
+    match = re.search(r'\s(?=[-−]?(?:US)?\$|\(\s*\$?\d|[-−]?\d|[–—]|-(?:\s|$))', line, re.IGNORECASE)
     label = line[:match.start()] if match else line
-    return re.sub(r'\s+', ' ', label).strip().rstrip(':').strip().lower(), (line[match.start():] if match else '')
+    return re.sub(r'\s+', ' ', label).strip().rstrip(':').strip().lower(), (line[match.end():] if match else '')
 
 
 def _values(rest, columns):
     """Exactly `columns` numbers from a row, rejoining digit groups a PDF split ("194,1 16")."""
+    rest = re.sub(r'US\$', '$', rest, flags=re.IGNORECASE)
+    rest = re.sub(r'(?<=[(\-−])\$\s*', '', rest)
     tokens = rest.replace('$', ' ').split()
     values, i = [], 0
     while i < len(tokens):
@@ -76,14 +102,14 @@ def _values(rest, columns):
             values.append(Decimal(0))
             i += 1
             continue
-        if _GROUPED_NUMBER.match(token):
+        if _MONEY_VALUE.fullmatch(token):
             joined, i = token, i + 1
-        elif i + 1 < len(tokens) and _GROUPED_NUMBER.match(token + tokens[i + 1]):
+        elif ',' in token and i + 1 < len(tokens) and _MONEY_VALUE.fullmatch(token + tokens[i + 1]):
             joined, i = token + tokens[i + 1], i + 2
         else:
             return None
         negative = joined.startswith('(')
-        number = Decimal(joined.strip('()').replace(',', ''))
+        number = Decimal(joined.strip('()').replace(',', '').replace('−', '-'))
         values.append(-number if negative else number)
     return values if len(values) == columns else None
 
@@ -100,6 +126,10 @@ def _money(value):
 
 def _percent(value, places):
     return value.quantize(Decimal(1).scaleb(-places), rounding=ROUND_HALF_UP)
+
+
+def statement_source(page):
+    return f'PDF page {page}' if page is not None else 'submitted document'
 
 
 @dataclass(frozen=True)
@@ -132,7 +162,12 @@ class StatementFigure:
         return _money(self.value)
 
     def reported_text(self):
-        return f'${self.reported:,} {self.scale[:-1]}'
+        return self.in_reported_units(self.reported)
+
+    def in_reported_units(self, amount):
+        unit = '' if self.scale == 'dollars' else f' {self.scale[:-1]}'
+        sign = '-' if amount < 0 else ''
+        return f'{sign}${abs(amount).normalize():,f}{unit}'
 
 
 @dataclass(frozen=True)
@@ -205,10 +240,11 @@ class IncomeStatement:
     def summary_lines(self):
         """Report bullets; each carries its line item, period, currency, scale and page."""
         lines = []
+        source = statement_source(self.source_page)
 
         def figure(f):
             return (f'• {f.line_item}, {f.period_label}: {f.amount()} '
-                    f'({f.currency}; reported as {f.reported_text()}; PDF page {f.source_page})')
+                    f'({f.currency}; reported as {f.reported_text()}; {source})')
 
         for f in (self.latest('net_sales'), self.prior('net_sales')):
             if f:
@@ -216,14 +252,14 @@ class IncomeStatement:
         growth = self.net_sales_growth()
         if growth:
             lines.append(f'• {growth.name}: {_percent(growth.value, 0)}% ({_percent(growth.value, 2)}% before rounding; '
-                         f'computed as {growth.formula}; PDF page {growth.source_page})')
+                         f'computed as {growth.formula}; {source})')
         margin = self.latest('gross_margin')
         if margin:
             lines.append(figure(margin))
         percentage = self.gross_margin_percentage()
         if percentage:
             lines.append(f'• {percentage.name}: {_percent(percentage.value, 1)}% '
-                         f'(computed as {percentage.formula}; PDF page {percentage.source_page})')
+                         f'(computed as {percentage.formula}; {source})')
         income = self.latest('net_income')
         if income:
             lines.append(figure(income))
@@ -231,63 +267,91 @@ class IncomeStatement:
                            if ratio.name.endswith(f'FY{income.fiscal_year}')), None)
             if latest:
                 lines.append(f'• {latest.name}: {_percent(latest.value, 1)}% '
-                             f'(computed as {latest.formula}; PDF page {latest.source_page})')
+                             f'(computed as {latest.formula}; {source})')
         return lines
 
     def heading(self):
-        return (f'Verified from the {self.statement} of {self.entity} (consolidated; {self.currency}; '
-                f'amounts reported in {self.scale}; PDF page {self.source_page}):')
+        scope = self.latest('net_sales').scope
+        return (f'Verified from the {self.statement} of {self.entity} ({scope}; {self.currency}; '
+                f'amounts reported in {self.scale}; {statement_source(self.source_page)}):')
+
+
+def _annual_periods(header):
+    if _INTERIM_HEADER.search(header) or _NON_HISTORICAL.search(header):
+        return ()
+    try:
+        if _ANNUAL_HEADER.search(header):
+            return tuple(date(int(year), _MONTH_NUMBERS[month.lower()], int(day))
+                         for month, day, year in _PERIOD_END.findall(header))
+        match = _CALENDAR_YEAR.fullmatch(header.strip())
+        return (date(int(match[1]), 12, 31),) if match else ()
+    except ValueError:
+        return ()
 
 
 def _statement_on_page(number, text):
     lines = [line.strip() for line in text.splitlines()]
     for index, line in enumerate(lines):
-        statement = STATEMENT_TITLES.get(_letters(line))
+        title = _letters(line)
+        consolidated = title.startswith('CONSOLIDATED')
+        statement = STATEMENT_TITLES.get(title.removeprefix('CONSOLIDATED'))
         if not statement:
             continue
+        if consolidated:
+            statement = f'Consolidated {statement}'
+        scope = 'consolidated' if consolidated else 'consolidation not stated'
         body = lines[index + 1:]
-        first_row = next((i for i, row in enumerate(body) if _HAS_GROUPED_NUMBER.search(row)), None)
+        first_row = next((i for i, row in enumerate(body) if _label(row)[0] in _METRIC_BY_LABEL), None)
         if first_row is None:
             continue
-        header = ' '.join(body[:first_row])
-        scale = _SCALE.search(header)
-        period_ends = []
-        for month, day, year in _PERIOD_END.findall(header):
-            period_ends.append(date(int(year), _MONTHS.index(month.lower()) + 1, int(day)))
-        # Fail closed: no scale, no annual period header, an interim header,
-        # or a currency other than dollars means no figure from this table.
-        if (not scale or not period_ends or len(set(period_ends)) != len(period_ends)
-                or not _ANNUAL_HEADER.search(header) or _INTERIM_HEADER.search(header)
-                or _FOREIGN_CURRENCY.search(header)):
+        header_lines = body[:first_row]
+        header = ' '.join(header_lines)
+        historical_header = ' '.join([*lines[:index], header])
+        if _NON_HISTORICAL.search(historical_header):
             continue
+        period_ends = _annual_periods(header)
+        if not period_ends:
+            # Many bookkeeping exports give a full calendar-year caption on
+            # its own line and put currency or the Total heading elsewhere.
+            captions = [periods for line in header_lines if (periods := _annual_periods(line))]
+            if len(captions) == 1 and not _INTERIM_HEADER.search(header):
+                period_ends = captions[0]
+        if not period_ends or len(set(period_ends)) != len(period_ends):
+            continue
+        # Take the first unit per line so "in millions, except shares in
+        # thousands" supplies the money unit, not a second competing scale.
+        scales = {match[1].lower() for line in header_lines if (match := _SCALE.search(line))}
         rows = body[first_row:]
-        if not any('$' in row for row in rows):
+        usd = bool(_USD.search(header) or any(_USD.search(row) for row in rows if _label(row)[0] in _METRIC_BY_LABEL))
+        if (len(scales) > 1 or _ABBREVIATED_SCALE.search(header) or _FOREIGN_CURRENCY.search(header)
+                or any(_FOREIGN_CURRENCY.search(row) for row in rows)):
             continue
+        # Preserve existing filing support for an explicitly scaled $ table.
+        # A private-company statement must identify USD on the page.
+        if not usd and not (consolidated and scales and any('$' in row for row in rows)):
+            continue
+        scale = next(iter(scales), 'dollars')
         entity = next((prior for prior in reversed(lines[:index]) if prior), '')
-        entity = entity if 0 < len(entity) <= 80 and not _HAS_GROUPED_NUMBER.search(entity) else 'the filer'
+        entity = entity if 0 < len(entity) <= 80 and not _HAS_GROUPED_NUMBER.search(entity) else 'the reporting entity'
         figures = {}
         for row in rows:
             label, rest = _label(row)
-            if not rest or names_deferred_revenue(label):
+            metric = _METRIC_BY_LABEL.get(label)
+            if not rest or not metric:
                 continue
-            for metric, labels in ROW_LABELS.items():
-                if label not in labels:
-                    continue
-                values = _values(rest, len(period_ends))
-                if values is None:
-                    continue
-                current = figures.get(metric)
-                # The table's own total wins over a plain row of the same metric.
-                if current and not (label.startswith('total') and not current[0].line_item.lower().startswith('total')):
-                    continue
-                line_item = re.sub(r'\s+', ' ', row[:len(row) - len(rest)]).strip().rstrip(':')
-                figures[metric] = tuple(
-                    StatementFigure(metric, line_item, entity, 'consolidated', statement, end, 'annual',
-                                    'USD', scale.group(1).lower(), value, number)
-                    for end, value in zip(period_ends, values))
+            values = _values(rest, len(period_ends))
+            if values is None:
+                continue
+            current = figures.get(metric)
+            # The table's own total wins over a plain row of the same metric.
+            if current and not (label.startswith('total') and not current[0].line_item.lower().startswith('total')):
+                continue
+            line_item = re.sub(r'\s+', ' ', row[:len(row) - len(rest)]).strip().rstrip(':')
+            figures[metric] = tuple(
+                StatementFigure(metric, line_item, entity, scope, statement, end, 'annual', 'USD', scale, value, number)
+                for end, value in zip(period_ends, values))
         if 'net_sales' in figures:
-            return IncomeStatement(entity, statement, 'USD', scale.group(1).lower(), number,
-                                   tuple(period_ends), figures)
+            return IncomeStatement(entity, statement, 'USD', scale, number, period_ends, figures)
     return None
 
 

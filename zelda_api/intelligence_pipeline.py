@@ -2134,7 +2134,7 @@ class ZeldaIntelligencePipelineV2:
             # report errors) if the owner can no longer be a principal.
             principal = self.owner_task_principal(document_source)
             structured_context = self._build_structured_context(document_source, insights, principal)
-            # A filing's own consolidated statement outranks any sentence-level
+            # An annual income statement outranks any sentence-level
             # revenue: it carries the line item, period, currency, scale and page.
             statement = read_income_statement(document_source.raw_text_full or '')
             if statement:

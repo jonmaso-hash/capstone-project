@@ -15,6 +15,8 @@ from unittest import mock
 
 from django.contrib.auth import get_user_model
 from django.test import SimpleTestCase, TestCase
+from django.urls import reverse
+from django.utils import timezone
 
 from .financial_statements import names_deferred_revenue, read_income_statement
 from .intelligence_pipeline import ZeldaIntelligencePipelineV2
@@ -35,6 +37,11 @@ def statement_page(header='Years Ended', dates='December 31, 2026 December 31, 2
                    rows='Total revenues $ 12,500 $ 10,000\nGross profit 5,000 4,000\nNet income $ 1,250 $ 900'):
     return (page_marker('page', 7) + '\nExample Holdings, Inc.\nCONSOLIDATED STATEMENTS OF INCOME\n'
             f'{scale}\n{header}\n{dates}\n{rows}\n')
+
+
+def private_company_statement(caption='January – December 2025', currency='USD', revenue='$240,000.50'):
+    return (f'{page_marker("page", 1)}\nExample Tooling LLC\nProfit and Loss\n{caption}\n{currency}\nTotal\n'
+            f'Total Revenue {revenue}\nGross Profit 96,000.00\nNet Income ($12,000.25)\n')
 
 
 class IncomeStatementParsingTests(SimpleTestCase):
@@ -100,6 +107,29 @@ class IncomeStatementParsingTests(SimpleTestCase):
         statement = read_income_statement(statement_page(rows='Total revenues $ 12,500 $ 10,000\nNet income $ 1,250'))
         self.assertIsNotNone(statement.latest('net_sales'))
         self.assertIsNone(statement.latest('net_income'))
+
+    def test_private_p_and_l_in_whole_us_dollars_keeps_fiscal_period_and_cents(self):
+        for caption in ('January – December 2025', 'Jan - Dec 2025', 'For the Year Ended Dec. 31, 2025'):
+            with self.subTest(caption=caption):
+                statement = read_income_statement(private_company_statement(caption=caption))
+                sales = statement.latest('net_sales')
+                self.assertEqual(sales.value, Decimal('240000.50'))
+                self.assertEqual(sales.period_end, date(2025, 12, 31))
+                self.assertEqual((sales.currency, sales.scale, sales.scope, sales.source_page),
+                                 ('USD', 'dollars', 'consolidation not stated', 1))
+                self.assertEqual(statement.latest('net_income').value, Decimal('-12000.25'))
+
+    def test_private_p_and_l_refuses_unknown_currency_scale_or_non_historical_period(self):
+        for caption, currency in (
+            ('January – December 2025', ''),
+            ('January – December 2025', 'CAD'),
+            ('January – December 2025', 'USD ($000s)'),
+            ('January – September 2025', 'USD'),
+            ('Year Ended February 30, 2025', 'USD'),
+            ('Budget for the Year Ended December 31, 2025', 'USD'),
+        ):
+            with self.subTest(caption=caption, currency=currency):
+                self.assertIsNone(read_income_statement(private_company_statement(caption, currency)))
 
 
 MISSING_MULTIPLE = 'An enterprise-value-to-revenue multiple stated in the submitted documents'
@@ -192,6 +222,41 @@ class ValuationReportGateTests(TestCase):
         self.assertEqual(report.valuation_low, Decimal('3351838000000'))
         self.assertEqual(report.valuation_low, report.valuation_high)
         self.assertIn('(PDF page 90): "Precedent transactions closed at 7x EV/Sales', report.valuation_summary)
+
+    def test_private_p_and_l_produces_saved_range_and_chart_from_a_stated_multiple(self):
+        from billing.models import ZeldaOrder
+
+        multiple = f'{page_marker("page", 2)}\nComparable transactions closed at 2x to 4x EV/Revenue.\n'
+        report, _ = self.generate(private_company_statement() + multiple, claude_reply())
+
+        self.assertEqual(report.valuation_low, Decimal('480001.00'))
+        self.assertEqual(report.valuation_high, Decimal('960002.00'))
+        self.assertIn('Total Revenue, FY2025', report.financial_summary)
+        self.assertIn('• High: $240,000.5 × 4x = $960,002', report.valuation_summary)
+        self.assertIn('PDF page 2', report.valuation_summary)
+
+        document = report.document
+        document.valuation_tier = 'full'
+        document.save(update_fields=['valuation_tier'])
+        order = ZeldaOrder.objects.create(
+            user=self.user, source_document=document, valuation_document=document, product='valuation',
+            reports=['valuation'], amount=99, status='ready', paid_at=timezone.now(),
+        )
+        self.client.force_login(self.user)
+        page = self.client.get(reverse('billing:zelda_report', args=[order.pk, 'valuation']))
+        self.assertContains(page, 'Estimated valuation range')
+        self.assertContains(page, 'Valuation generated')
+        self.assertEqual(page.context['report_chart']['rows'],
+                         [('Low estimate', Decimal('480001.00')), ('High estimate', Decimal('960002.00'))])
+
+    def test_zero_or_negative_revenue_preserves_figures_without_an_enterprise_value(self):
+        multiple = f'{page_marker("page", 2)}\nComparable transactions closed at 2x to 3x EV/Revenue.\n'
+        for revenue in ('$0.00', '-$500.00'):
+            with self.subTest(revenue=revenue):
+                report, _ = self.generate(private_company_statement(revenue=revenue) + multiple, claude_reply())
+                self.assertIsNone(report.valuation_low)
+                self.assertIn('Total Revenue, FY2025', report.financial_summary)
+                self.assertIn('Positive annual revenue', report.valuation_summary)
 
     def test_irrelevant_8x_quote_is_not_a_basis(self):
         quote = 'Unit shipments of the new product line grew 8x over five years.'
