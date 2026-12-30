@@ -18,6 +18,7 @@ from itertools import groupby
 
 from django.utils import timezone
 
+from .deck_lines import SLIDE_HEADING, SLIDE_TITLE
 from .utils import split_pages
 
 STATEMENT_TITLES = {
@@ -68,7 +69,7 @@ _CALENDAR_YEAR = re.compile(
     r'Dec(?:ember)?\.?(?P<last_day>\s+31,?)?\s+(?P<year>\d{4})', re.IGNORECASE,
 )
 _INTERIM_HEADER = re.compile(r'\b(?:three|six|nine)\s+months\s+ended\b|\bquarters?\s+ended\b', re.IGNORECASE)
-_NON_HISTORICAL = re.compile(r'\b(?:project(?:ed|ions?)|forecasts?|budgets?|pro\s+forma)\b', re.IGNORECASE)
+_NON_HISTORICAL = re.compile(r'\b(?:project(?:ed|ions?)|forecasts?|pro\s+forma)\b', re.IGNORECASE)
 _PLAN_HEADING = re.compile(r'\b(?:plans?|planned|estimat(?:e[ds]?|ion)|targets?|targeted|outlook)\b', re.IGNORECASE)
 _SCALE_WORD = r'thousands|millions|billions'
 _USD_WORD = r'(?:USD|U\.?S\.?\s+dollars?)'
@@ -146,6 +147,17 @@ _RELATIVE_YEAR = re.compile(
 )
 _FORECAST_YEAR = re.compile(rf"(?<![\w/])(?:FY\s*['’]?(?:{_COLUMN_YEAR}|\d{{2}})|{_COLUMN_YEAR})[EPF]\b",
                             re.IGNORECASE)
+_BUDGET_LABEL = re.compile(
+    rf'^\s*(?:(?:FY\s*)?{_COLUMN_YEAR}\s+)?'
+    r'(?:(?:annual|operating|financial|revenue|sales|capital)\s+)?'
+    r'(?:budgets?\s*(?:$|[:$\d–—]|\b(?:for|revenue|sales|expenses)\b)|budgeted\s+(?:revenue|sales|expenses))',
+    re.IGNORECASE,
+)
+_FUTURE_ACTION = (
+    r'(?:we|management|the company|our team)\s+(?:(?:now|currently)\s+)?'
+    r'(?:projects?|expects?|anticipates?|forecasts?|plans?\s+to|budgeted)\b'
+)
+_FUTURE_STATEMENT = re.compile(rf'\b{_FUTURE_ACTION}', re.IGNORECASE)
 _PROJECTION_TITLE = re.compile(
     r'^\s*(?:projected|forecast|pro forma)\s+(?:consolidated\s+)?'
     r'(?:income statement|statement of (?:income|operations)|profit\s*(?:and|&)\s*loss|p\s*&\s*l)\b',
@@ -166,7 +178,23 @@ _ACTUAL_SECTION = re.compile(
 )
 _INLINE_FIGURE = re.compile(r'[$€£¥]\s*\d|\b\d{1,3}(?:,\d{3})+\b|\d\s*%|\b\d+(?:\.\d+)?\s*(?:thousand|million|billion)\b',
                              re.IGNORECASE)
-_VALUATION_SENTENCE_BREAK = re.compile(r'(?<=[.!?;])\s+')
+_VALUATION_SENTENCE_BREAK = re.compile(
+    rf'(?<=[.!?;])\s+|(?:,\s*|\s+(?:[–—]\s*)?)(?:(?:and|but|while|whereas)\s+)?(?={_FUTURE_ACTION})',
+    re.IGNORECASE,
+)
+_STATUS_COLUMN = re.compile(
+    rf"(?<!\w)(?:FY\s*['’]?(?:{_COLUMN_YEAR}|\d{{2}})|{_COLUMN_YEAR})(?P<status>[AEPF])\b", re.IGNORECASE,
+)
+_TABLE_CELL = re.compile(
+    rf'(?<![\w.,])(?:[–—-](?![\d$])|\(?[-−]?(?:US\$|\$)?[ \t]*{_NUMBER}'
+    r'(?:[ \t]*%|[ \t]*(?:thousand|million|billion|mm|[kmb])\b)?\)?)(?![\w.,])',
+    re.IGNORECASE,
+)
+_MIXED_COLUMN_LABEL = re.compile(r'\b(?:line item|metric|period)\b', re.IGNORECASE)
+_TABLE_ROW_HEADING = re.compile(
+    r'\b(?:revenue|earnings|sales|costs?|expenses?|profit|loss|margin|EBITDA|EBIT|'
+    r'assets|liabilities|cash flow|income|operating cash)\b', re.IGNORECASE,
+)
 _LEGAL_NAME = re.compile(r'\b(?:LLC|LLP|LP|Inc|Corporation|Corp|Co|Ltd|Limited|PLC)\.?$', re.IGNORECASE)
 _CONTENTS_HEADING = re.compile(r'(?:table of )?contents\s*:?$', re.IGNORECASE)
 
@@ -177,7 +205,9 @@ def names_deferred_revenue(text):
 
 
 def names_forecast(text):
-    return bool(_NON_HISTORICAL.search(text or '') or _FORECAST_YEAR.search(text or ''))
+    text = text or ''
+    return bool(_NON_HISTORICAL.search(text) or _FORECAST_YEAR.search(text)
+                or _FUTURE_STATEMENT.search(text) or _BUDGET_LABEL.match(text))
 
 
 def projection_page(text):
@@ -185,34 +215,92 @@ def projection_page(text):
     return bool(_PROJECTION_TITLE.search(text) or _FORECAST_YEAR.search(text))
 
 
+def _heading_text(line):
+    """Recognize short slide headings in the document's text layer."""
+    label = line.strip().lstrip('#*•- ').rstrip(':').strip()
+    numbered = SLIDE_HEADING.fullmatch(label)
+    if numbered:
+        return numbered[2]
+    if SLIDE_TITLE.fullmatch(label) and len(label.split()) <= 5:
+        return label
+    return ''
+
+
+def _mixed_year_columns(line):
+    columns = list(_STATUS_COLUMN.finditer(line))
+    statuses = {m['status'].upper() for m in columns}
+    remainder = _MIXED_COLUMN_LABEL.sub('', _STATUS_COLUMN.sub('', line))
+    if 'A' not in statuses or len(statuses) < 2 or _COLUMN_LABEL.sub('', remainder):
+        return ()
+    return tuple(m[0] for m in columns)
+
+
+def _table_cells(line):
+    cells = tuple(m[0].strip() for m in _TABLE_CELL.finditer(line))
+    return cells if not re.sub(r'[\s|]', '', _TABLE_CELL.sub('', line)) else ()
+
+
+def _actual_cells(line, columns):
+    if '|' in line:
+        label, *cells = (cell.strip() for cell in line.strip().strip('|').split('|'))
+        if not all(_TABLE_CELL.fullmatch(cell) for cell in cells):
+            return []
+    else:
+        label, rest = _label(line.strip())
+        cells = _table_cells(rest)
+    if not label or not label[0].isalpha() or len(cells) != len(columns):
+        return []
+    return [f'{year} {label}: {value}' for year, value in zip(columns, cells)
+            if year[-1].upper() == 'A' and value not in _DASHES]
+
+
 def valuation_historical_text(text):
     """Keep actual evidence on a mixed page and exclude its forecast lines.
 
     A forecast heading or year-column row owns the following unlabeled
-    rows until the source marks them as actuals. A self-contained forecast
-    figure does not turn the rest of the page into a forecast section.
+    rows until the next section. A mixed table supplies only its explicitly
+    actual columns, and only when each value lines up with a column label.
     """
     kept = []
     in_forecast_section = False
+    columns = ()
     omitted = False
-    for line in text.splitlines():
-        # Split an inline actual/forecast pair at sentence boundaries.
-        # Keep undecorated historical lines verbatim for page citations.
-        parts = _VALUATION_SENTENCE_BREAK.split(line) if names_forecast(line) or _FORECAST_TARGET.search(line) else [line]
+    lines = [line for line in text.splitlines() if line.strip()]
+    for line, next_line in zip(lines, lines[1:] + ['']):
+        if mixed_columns := _mixed_year_columns(line):
+            columns = mixed_columns
+            in_forecast_section = omitted = True
+            continue
+        heading = _heading_text(line)
+        # Keep the verbatim historical clause when an inline forecast is
+        # joined to it with punctuation or a conjunction.
+        split = not heading and (names_forecast(line) or _FORECAST_TARGET.search(line))
+        parts = _VALUATION_SENTENCE_BREAK.split(line) if split else [line]
         for part in parts:
             label = part.strip().lstrip('*•- ')
-            forecast_title = _PROJECTION_TITLE.match(label) or _FORECAST_SECTION.fullmatch(label)
+            forecast_title = _PROJECTION_TITLE.match(label) or _FORECAST_SECTION.fullmatch(heading or label)
             if forecast_title or names_forecast(label) or _FORECAST_TARGET.search(label):
                 omitted = True
                 if forecast_title or not _INLINE_FIGURE.search(label):
                     in_forecast_section = True
+                    columns = ()
                 continue
-            if _ACTUAL_SECTION.fullmatch(label):
+            unit = label.strip('() ')
+            if in_forecast_section and (_scale_declaration(label) or _USD.fullmatch(unit) or _UNIT_MENTION.fullmatch(unit)):
+                if columns or _mixed_year_columns(next_line):
+                    kept.append(part)
+                continue
+            if (_ACTUAL_SECTION.fullmatch(heading or label)
+                    or (heading and not _TABLE_ROW_HEADING.search(heading) and not _LEGAL_NAME.search(heading)
+                        and not _table_cells(next_line))):
                 in_forecast_section = False
-            if in_forecast_section and label and not _ACTUAL_RESULTS.match(label):
-                omitted = True
-            else:
+                columns = ()
+            if not in_forecast_section or _ACTUAL_RESULTS.match(label):
                 kept.append(part)
+            elif columns:
+                kept.extend(_actual_cells(part, columns))
+            else:
+                omitted = True
     return '\n'.join(kept), omitted
 
 

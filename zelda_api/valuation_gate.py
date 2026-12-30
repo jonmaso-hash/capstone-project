@@ -79,11 +79,11 @@ def _quote(sections):
     return quote.strip() if isinstance(quote, str) and len(quote.strip()) >= MIN_QUOTE_CHARS else None
 
 
-def _source_page(quote, raw_text):
+def _source_page(quote, pages):
     """The one PDF page whose text contains the quote verbatim, else None."""
     needle = _normal(quote)
-    pages = [number for number, text in split_pages(raw_text or '') if not projection_page(text) and needle in _normal(text)]
-    return pages[0] if len(pages) == 1 else None
+    matches = [number for number, original, historical in pages if needle in original and needle in _normal(historical)]
+    return matches[0] if len(matches) == 1 else None
 
 
 def _bounds(quote):
@@ -113,13 +113,11 @@ def _basis(sentence, page):
     return MultipleBasis(bounds[0], bounds[1], sentence, page) if bounds else None
 
 
-def _evidence_sentences(raw_text):
-    for page, text in split_pages(raw_text or ''):
-        if projection_page(text):
-            continue
+def _evidence_sentences(pages):
+    for page, original, historical in pages:
         # Decimal points ("7.5x") are not followed by a space, so they never split.
-        for sentence in re.split(r'(?<=[.!?])\s+', re.sub(r'\s+', ' ', text).strip()):
-            if len(sentence) >= MIN_QUOTE_CHARS and _SINGLE.search(sentence):
+        for sentence in re.split(r'(?<=[.!?])\s+', historical):
+            if len(sentence) >= MIN_QUOTE_CHARS and _SINGLE.search(sentence) and _normal(sentence) in original:
                 yield page, sentence
 
 
@@ -132,10 +130,12 @@ def ev_revenue_basis(sections, raw_text):
     or non-annual period, and contain exactly one multiple or one range. If the
     candidates disagree on the bounds, the basis is ambiguous and none is used.
     """
-    candidates = [basis for basis in (_basis(sentence, page) for page, sentence in _evidence_sentences(raw_text))
+    pages = [(page, _normal(text), re.sub(r'\s+', ' ', valuation_historical_text(text)[0]).strip())
+             for page, text in split_pages(raw_text or '') if not projection_page(text)]
+    candidates = [basis for basis in (_basis(sentence, page) for page, sentence in _evidence_sentences(pages))
                   if basis]
     quote = _quote(sections)
-    page = _source_page(quote, raw_text) if quote else None
+    page = _source_page(quote, pages) if quote else None
     quoted = _basis(quote, page) if page is not None else None
     if quoted:
         candidates.insert(0, quoted)

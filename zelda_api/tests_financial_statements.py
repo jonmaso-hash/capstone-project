@@ -561,11 +561,65 @@ class ValuationReportGateTests(TestCase):
         self.assertNotIn('$2,800', report.risk_report)
         self.assertNotIn('$200,000', report.risk_report)
 
+    def test_forecast_sections_and_clauses_keep_separately_reported_actuals(self):
+        sales = 'We sold $240,000 to 85 machine shops in 2025.'
+        cases = (
+            ('Forecast\nUSD\n2026 revenue: $1,200,000\nTraction\n' + sales, sales),
+            ('Outlook\n2026 revenue: $1,200,000\nCustomers\n' + sales, sales),
+            ('Revenue Budget: $1,200,000\nIn 2025 we came in under budget and sold $240,000 to 85 machine shops.',
+             'In 2025 we came in under budget and sold $240,000 to 85 machine shops.'),
+            ('2025 revenue was $240,000 and we project $1.2 million in 2026.', '2025 revenue was $240,000'),
+            ('2025 revenue was $240,000, and we expect $1.2 million in 2026.', '2025 revenue was $240,000'),
+        )
+        for body, actual in cases:
+            with self.subTest(body=body):
+                raw = f'{page_marker("page", 2)}\nHarbor Tools LLC\n{body}'
+                report, prompt = self.generate(raw, claude_reply(
+                    financial_summary='Company-reported revenue of $240,000 in 2025 (page 2).',
+                ))
+                self.assertIn(actual, prompt)
+                self.assertIn('Forecast lines omitted from historical evidence.', prompt)
+                self.assertNotIn('$1,200,000', prompt)
+                self.assertNotIn('$1.2 million', prompt)
+                self.assertIn('Company-reported revenue of $240,000', report.financial_summary)
+                self.assertIsNone(report.valuation_low)
+
+    def test_mixed_year_table_keeps_only_aligned_actual_cells(self):
+        tables = (
+            '2025A / 2026E\nUSD\nRevenue $240,000 $1,200,000\nCustomers 85 110\nNet income $60,000',
+            '| Metric | 2026P | 2025A |\n|Revenue|$1,200,000|$240,000|\n'
+            '| Customers | 110 | 85 |\n| Net income | | $60,000 |',
+        )
+        for table in tables:
+            with self.subTest(table=table):
+                raw = (f'{page_marker("page", 2)}\nHarbor Tools LLC\n{table}\nProduct\n'
+                       'We make spindle kits for machine shops.')
+                report, prompt = self.generate(raw, claude_reply(
+                    financial_summary='Company-reported 2025 revenue of $240,000 from 85 customers (page 2).',
+                ))
+                self.assertIn('2025a revenue: $240,000', prompt.lower())
+                self.assertIn('2025a customers: 85', prompt.lower())
+                self.assertIn('We make spindle kits for machine shops.', prompt)
+                self.assertNotIn('$1,200,000', prompt)
+                self.assertNotIn('$60,000', prompt)
+                self.assertIn('85 customers (page 2)', report.financial_summary)
+                self.assertIsNone(report.valuation_low)
+
     def test_quote_from_a_projection_page_is_not_a_valuation_multiple(self):
         multiple = 'Comparable companies trade at 8x EV/Revenue.'
         projections = f'{page_marker("page", 2)}\nProjected Income Statement\n2027P 2028P\n{multiple}'
         report, _ = self.generate(private_company_statement() + projections,
                                   claude_reply(multiple_basis={'quote': multiple}))
+        self.assertIn('FY2025', report.financial_summary)
+        self.assertIsNone(report.valuation_low)
+        self.assertIsNone(report.valuation_high)
+
+    def test_forecast_clause_is_not_a_valuation_basis_even_if_quote_omits_the_qualifier(self):
+        multiple = 'our enterprise value will be 8x annual revenue'
+        projections = f'{page_marker("page", 2)}\nIn 2026 we expect {multiple}.\n'
+        report, prompt = self.generate(private_company_statement() + projections,
+                                       claude_reply(multiple_basis={'quote': multiple}))
+        self.assertNotIn(multiple, prompt)
         self.assertIn('FY2025', report.financial_summary)
         self.assertIsNone(report.valuation_low)
         self.assertIsNone(report.valuation_high)
@@ -669,9 +723,13 @@ class DeferredRevenueFactTests(TestCase):
 
     def prompt_for(self, sentence):
         user = get_user_model().objects.create_user(f'prompt_{abs(hash(sentence))}', password='x')
+        # Page 42 describes projected recognition of deferred revenue. Give
+        # each synthetic sentence its own page so the test isolates the
+        # deferred-revenue guard from the mixed-page forecast guard.
+        raw = f'{FIXTURE}\n{page_marker("page", 90)}\n{sentence}'
         doc = DocumentSource.objects.create(filename='f.pdf', source_entity='Apple Inc.', uploaded_by=user,
-                                            document_type='business_valuation', raw_text_full=FIXTURE)
-        chunk = DocumentChunk.objects.create(document=doc, chunk_index=0, page_number=42, raw_text=sentence,
+                                            document_type='business_valuation', raw_text_full=raw)
+        chunk = DocumentChunk.objects.create(document=doc, chunk_index=0, page_number=90, raw_text=sentence,
                                              token_count=40)
         insight = IntelligenceInsight.objects.create(document=doc, category='Revenue', confidence_score=95,
                                                      insight_text='$14.8 billion and $13.7 billion, respectively')
