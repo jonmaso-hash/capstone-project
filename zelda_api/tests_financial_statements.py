@@ -97,6 +97,23 @@ class IncomeStatementParsingTests(SimpleTestCase):
         self.assertIsNone(read_income_statement(pages(35, edit=lambda t: t.replace('$', ''))))
         self.assertIsNone(read_income_statement(statement_page(scale='(In thousands of euros)')))
 
+    def test_public_filing_dollar_scale_notes_and_share_units(self):
+        for edit in (
+            lambda text: text.replace('(In millions,', '(In millions of dollars,'),
+            lambda text: text.replace('Shares used in computing earnings per share:',
+                                      'Shares used in computing earnings per share (in thousands):'),
+            lambda text: text.replace('Shares used in computing earnings per share:',
+                                      'Shares used in computing earnings per share:\n(in thousands)'),
+            lambda text: text.replace('Shares used in computing earnings per share:',
+                                      'Weighted-average number of common shares outstanding (in thousands):'),
+            lambda text: text.replace('which are reflected in thousands, and per-share amounts',
+                                      'which are reflected in\nthousands, and\nper-share amounts'),
+        ):
+            with self.subTest(edit=edit):
+                statement = read_income_statement(pages(35, edit=edit))
+                self.assertIsNotNone(statement)
+                self.assertEqual(statement.latest('net_sales').value, Decimal('478834000000'))
+
     def test_scale_and_split_digit_groups(self):
         statement = read_income_statement(statement_page(rows='Total revenues $ 12,5 00 $ 10,000\nNet income $ 1,250 $ 900'))
         self.assertEqual(statement.latest('net_sales').value, Decimal('12500000'))
@@ -158,6 +175,19 @@ class IncomeStatementParsingTests(SimpleTestCase):
             private_company_statement() + '\n2026 Forecast\n(Thousands of U.S. dollars)\nTotal Revenue 900\n'
         ))
 
+    def test_explicit_usd_shorthand_is_scaled_and_ambiguous_shorthand_withheld(self):
+        for currency, revenue in (
+            ('(USD K)', 240000), ('USD ($K)', 240000), ('USD (k)', 240000),
+            ('(USD M)', 240000000), ('USD $MM', 240000000), ('(USD mm)', 240000000),
+        ):
+            with self.subTest(currency=currency):
+                statement = read_income_statement(private_company_statement(currency=currency, revenue='240'))
+                self.assertIsNotNone(statement)
+                self.assertEqual(statement.latest('net_sales').value, Decimal(revenue))
+        for currency in ('USD K or MM', 'USD: (K)', 'USD / MM', 'USD\n$ (MM)', 'USD\nK USD'):
+            with self.subTest(currency=currency):
+                self.assertIsNone(read_income_statement(private_company_statement(currency=currency, revenue='240')))
+
     def test_quickbooks_total_income_and_percentage_column(self):
         raw = private_company_statement().replace('Total\n', 'Total % of Income\n').replace(
             'Total Revenue $240,000.50', 'Income\nTotal Income $240,000.50 100.00%'
@@ -174,6 +204,26 @@ class IncomeStatementParsingTests(SimpleTestCase):
         self.assertEqual(statement.latest('net_sales').value, Decimal('240000.50'))
         self.assertEqual(statement.prior('net_sales').period_end, date(2024, 12, 31))
         self.assertEqual(statement.prior('net_sales').value, Decimal('200000'))
+
+    def test_explicit_column_year_order_must_agree_with_the_annual_caption(self):
+        for year_order in ('2024 2025', '2024\n2025', 'FY 2024 | FY 2025', '2024 Actual 2025 Actual'):
+            with self.subTest(year_order=year_order):
+                raw = private_company_statement(caption=f'Years ended December 31, 2025 and 2024\n{year_order}').replace(
+                    'Total Revenue $240,000.50', 'Total Revenue $200,000 $240,000.50'
+                )
+                self.assertIsNone(read_income_statement(raw))
+                corrected = raw.replace('2025 and 2024', '2024 and 2025')
+                statement = read_income_statement(corrected)
+                self.assertEqual(statement.latest('net_sales').value, Decimal('240000.50'))
+                self.assertEqual(round(statement.net_sales_growth().value), 20)
+
+    def test_plan_estimate_target_or_outlook_are_not_actuals(self):
+        for heading in ('2025 Plan', 'Estimated', 'Target for 2025', 'Outlook', 'Estimate: Annual results'):
+            with self.subTest(heading=heading):
+                statement = private_company_statement(caption=f'{heading}\nYear Ended December 31, 2025')
+                self.assertIsNone(read_income_statement(statement))
+        actuals = private_company_statement().replace('Example Tooling LLC', 'Target Corporation')
+        self.assertIsNotNone(read_income_statement(actuals))
 
     def test_reporting_period_must_have_ended_before_the_report_date(self):
         raw = private_company_statement(caption='Year Ended December 31, 2028')
@@ -215,7 +265,8 @@ class ValuationReportGateTests(TestCase):
         with mock.patch('anthropic.Anthropic') as anthropic:
             anthropic.return_value.messages.create.return_value = reply
             result = self.pipeline._generate_valuation_report(doc, {'confidence': 0.5})
-            prompt = anthropic.return_value.messages.create.call_args.kwargs['messages'][0]['content']
+            call = anthropic.return_value.messages.create.call_args
+            prompt = call.kwargs['messages'][0]['content'] if call else ''
         self.assertNotIn('error', result)
         return BusinessValuationReport.objects.get(document=doc), prompt
 
@@ -326,6 +377,36 @@ class ValuationReportGateTests(TestCase):
                 self.assertIn(shown, report.financial_summary + report.valuation_summary)
                 if absent:
                     self.assertNotIn(absent, report.financial_summary + report.valuation_summary + prompt)
+
+    def test_rejected_statements_cannot_put_future_or_reversed_figures_in_any_report_section(self):
+        multiple = f'{page_marker("page", 2)}\nComparable transactions closed at 2x to 4x EV/Revenue.\n'
+        for raw in (
+            private_company_statement(caption='Year Ended December 31, 2099'),
+            private_company_statement(caption='Years Ended December 31, 2025 and 2024\n2024 2025',
+                                      revenue='$200,000 $240,000.50'),
+            private_company_statement(caption='Outlook\nYear Ended December 31, 2025'),
+        ):
+            with self.subTest(raw=raw):
+                report, prompt = self.generate(raw + multiple, claude_reply(
+                    business_overview='Revenue was $240,000.50.',
+                    financial_summary='Revenue was $240,000.50 and net loss was $12,000.25.',
+                    risk_report='Revenue declined and the company is operating at a loss.',
+                ))
+                self.assertIsNone(report.valuation_low)
+                self.assertIsNone(report.valuation_high)
+                self.assertEqual(prompt, '')
+                self.assertIn('No historical figures could be verified', report.financial_summary)
+                report_text = ' '.join([report.business_overview, report.financial_summary,
+                                        report.risk_report, report.valuation_summary])
+                for inaccurate in ('$240,000.50', '$12,000.25', 'operating at a loss', 'Revenue declined'):
+                    self.assertNotIn(inaccurate, report_text)
+
+    def test_usd_k_produces_the_scaled_saved_range(self):
+        multiple = f'{page_marker("page", 2)}\nComparable transactions closed at 2x to 4x EV/Revenue.\n'
+        report, _ = self.generate(private_company_statement(currency='(USD K)', revenue='240') + multiple,
+                                  claude_reply())
+        self.assertEqual((report.valuation_low, report.valuation_high), (480000, 960000))
+        self.assertIn('$480,000 to $960,000', report.valuation_summary)
 
     def test_zero_or_negative_revenue_preserves_figures_without_an_enterprise_value(self):
         multiple = f'{page_marker("page", 2)}\nComparable transactions closed at 2x to 3x EV/Revenue.\n'

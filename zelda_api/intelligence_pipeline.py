@@ -2127,26 +2127,39 @@ class ZeldaIntelligencePipelineV2:
                 document=document_source
             ).order_by('-confidence_score')
 
-            from .financial_statements import read_income_statement
+            from .financial_statements import inspect_income_statement
             from .valuation_gate import apply_statement_facts, gate_valuation
 
             # A background job: acts as the document's owner. Refuses (and the
             # report errors) if the owner can no longer be a principal.
             principal = self.owner_task_principal(document_source)
-            structured_context = self._build_structured_context(document_source, insights, principal)
             # An annual income statement outranks any sentence-level
             # revenue: it carries the line item, period, currency, scale and page.
-            statement = read_income_statement(document_source.raw_text_full or '')
-            if statement:
-                apply_statement_facts(structured_context, statement, document_source.id)
-            sections = self._call_claude_for_valuation(document_source, structured_context, insights, principal)
+            raw_text = document_source.raw_text_full or ''
+            statement, found_statement = inspect_income_statement(raw_text)
+            if found_statement and statement is None:
+                # A rejected P&L can still produce extracted Revenue or
+                # Profit insights. Keep those figures out of the report and
+                # avoid asking the model to decide whether they are actuals.
+                structured_context = {'company': document_source.source_entity}
+                sections = {
+                    'business_overview': f'This report covers {document_source.source_entity}.',
+                    'financial_summary': 'No historical figures could be verified from the submitted income statement.',
+                    'risk_report': 'Provide a statement for a completed year with clearly labeled currency, units, '
+                                   'and reporting columns.',
+                }
+            else:
+                structured_context = self._build_structured_context(document_source, insights, principal)
+                if statement:
+                    apply_statement_facts(structured_context, statement, document_source.id)
+                sections = self._call_claude_for_valuation(document_source, structured_context, insights, principal)
 
             if 'error' in sections:
                 # Same reasoning as _generate_memo's identical check — without
                 # this, update_or_create's .get(..., default) fallbacks would
                 # silently write a "successful" report full of placeholder text.
                 raise Exception(sections['error'])
-            sections = gate_valuation(sections, structured_context, statement, document_source.raw_text_full or '')
+            sections = gate_valuation(sections, structured_context, statement, raw_text)
 
             report, created = BusinessValuationReport.objects.update_or_create(
                 document=document_source,
@@ -2161,7 +2174,7 @@ class ZeldaIntelligencePipelineV2:
                 }
             )
 
-            logger.info(f"Claude valuation report generated for document {document_source.id}")
+            logger.info(f"Valuation report generated for document {document_source.id}")
 
             return {
                 'report_id': report.id,

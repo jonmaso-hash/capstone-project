@@ -14,6 +14,7 @@ import re
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal, ROUND_HALF_UP
+from itertools import groupby
 
 from django.utils import timezone
 
@@ -68,26 +69,42 @@ _CALENDAR_YEAR = re.compile(
 )
 _INTERIM_HEADER = re.compile(r'\b(?:three|six|nine)\s+months\s+ended\b|\bquarters?\s+ended\b', re.IGNORECASE)
 _NON_HISTORICAL = re.compile(r'\b(?:project(?:ed|ions?)|forecasts?|budgets?|pro\s+forma)\b', re.IGNORECASE)
+_PLAN_HEADING = re.compile(r'\b(?:plans?|planned|estimat(?:e[ds]?|ion)|targets?|targeted|outlook)\b', re.IGNORECASE)
 _SCALE_WORD = r'thousands|millions|billions'
 _USD_WORD = r'(?:USD|U\.?S\.?\s+dollars?)'
+_SHORT_UNIT = r'mm|k|m|b'
+_SHORT_SCALES = {'k': 'thousands', 'm': 'millions', 'mm': 'millions', 'b': 'billions'}
 _SCALES = (
-    re.compile(rf'(?:(?:amounts\s+)?in\s+(?:{_USD_WORD}\s+)?|{_USD_WORD}\s+)(?P<scale>{_SCALE_WORD})', re.IGNORECASE),
+    re.compile(
+        rf'(?:amounts\s+)?in\s+(?:{_USD_WORD}\s+)?(?P<scale>{_SCALE_WORD})(?:\s+of\s+(?:{_USD_WORD}|dollars))?'
+        r'(?:,?\s+except (?:(?:number of shares, which are reflected in thousands, and |share and ))?'
+        r'per[- ]share (?:amounts|data))?', re.IGNORECASE,
+    ),
+    re.compile(rf'{_USD_WORD}\s+(?P<scale>{_SCALE_WORD})', re.IGNORECASE),
     re.compile(rf'{_USD_WORD}\s*\(\s*(?P<scale>{_SCALE_WORD})\s*\)', re.IGNORECASE),
     re.compile(rf'(?P<scale>{_SCALE_WORD})\s+of\s+{_USD_WORD}', re.IGNORECASE),
-    # SEC share counts are a different unit. Allow the explicit exception
-    # while keeping the statement's money scale.
-    re.compile(
-        rf'(?:amounts\s+)?in\s+(?P<scale>{_SCALE_WORD}),?\s+except '
-        r'(?:number of shares, which are reflected in thousands, and )?per[- ]share (?:amounts|data)',
-        re.IGNORECASE,
-    ),
+    re.compile(rf'{_USD_WORD}\s+\$?\s*(?P<scale>{_SHORT_UNIT})', re.IGNORECASE),
+    re.compile(rf'{_USD_WORD}\s*\(\s*\$?\s*(?P<scale>{_SHORT_UNIT})\s*\)', re.IGNORECASE),
 )
 _UNIT_MENTION = re.compile(
     r"\b(?:thousands?|millions?|billions?|hundreds?|trillions?)\b|"
     r"(?:\$|\bUSD\s*|[('’]\s*|\bin\s+)0{3,}s?\b"
-    r"|\bin\s+(?:USD\s+)?(?:\$?[kmb]|1,?000(?:s|\s+(?:of\s+)?dollars?))\b",
+    rf"|(?:\b{_USD_WORD}\b[\s:(/,-]*\$?|\$[\s:(/,-]*|\bin\s+)\s*(?:{_SHORT_UNIT})\b"
+    rf"|\b(?:{_SHORT_UNIT})\b[\s:(/,-]*(?:{_USD_WORD}\b|\$)"
+    r"|\bin\s+(?:USD\s+)?1,?000(?:s|\s+(?:of\s+)?dollars?)\b",
     re.IGNORECASE,
 )
+_WRAPPED_UNIT = re.compile(
+    rf'^[ \t]*\((?:in\b|amounts\s+in\b|{_USD_WORD}\b|(?:{_SCALE_WORD})\b)[^()]{{1,220}}\)[ \t]*$',
+    re.IGNORECASE | re.MULTILINE,
+)
+_SHARE_COUNT_HEADING = re.compile(
+    r'(?:share counts?|(?:(?:basic|diluted)\s+)?(?:weighted[- ]average\s+)?(?:number of\s+)?'
+    r'(?:(?:common|ordinary)\s+)?shares(?:\s+(?:outstanding|issued|used(?: in computing earnings per share)?))?'
+    r'(?:\s*[-–—,:]?\s*(?:basic and diluted|basic|diluted))?)',
+    re.IGNORECASE,
+)
+_SHARE_COUNT_UNIT = re.compile(rf'\(\s*in\s+(?:{_SCALE_WORD})\s*\)', re.IGNORECASE)
 _USD = re.compile(rf'\b{_USD_WORD}\b|\bUS\$', re.IGNORECASE)
 _FOREIGN_CURRENCY = re.compile(
     r'[€£¥]|\b(?:CA?|AU?)\$|\b(?:CAD|AUD|EUR|GBP|JPY|CNY|CHF|NZD|HKD|SGD|MXN|INR|'
@@ -109,7 +126,10 @@ _TABLE_BOUNDARY = re.compile(
     re.IGNORECASE,
 )
 _PERCENT_HEADING = re.compile(r'%\s+of\s+(?:total\s+)?income\b', re.IGNORECASE)
-_YEAR_COLUMNS = re.compile(r'(?:19|20)\d{2}(?:\s+(?:19|20)\d{2})*')
+_COLUMN_YEAR = r'(?:19|20)\d{2}'
+_YEAR_CELL = rf'(?:FY\s*)?{_COLUMN_YEAR}(?:\s+actual)?'
+_YEAR_COLUMNS = re.compile(rf'{_YEAR_CELL}(?:(?:\s*[,|/]\s*|\s+){_YEAR_CELL})*', re.IGNORECASE)
+_COLUMN_YEAR_VALUE = re.compile(_COLUMN_YEAR)
 
 
 def names_deferred_revenue(text):
@@ -119,6 +139,14 @@ def names_deferred_revenue(text):
 
 def names_forecast(text):
     return bool(_NON_HISTORICAL.search(text or ''))
+
+
+def _non_historical_heading(text):
+    qualifier = _PLAN_HEADING.search(text)
+    return names_forecast(text) or bool(
+        qualifier and (_PLAN_HEADING.fullmatch(text.strip('(): ')) or _COLUMN_YEAR_VALUE.search(text)
+                       or text[qualifier.end():].lstrip().startswith((':', '–', '—', '-')))
+    )
 
 
 def _letters(line):
@@ -338,7 +366,7 @@ class IncomeStatement:
 
 
 def _annual_periods(header):
-    if _INTERIM_HEADER.search(header) or names_forecast(header):
+    if _INTERIM_HEADER.search(header):
         return ()
     try:
         if _ANNUAL_HEADER.search(header):
@@ -360,6 +388,25 @@ def _annual_periods(header):
     return ()
 
 
+def _column_years(line):
+    if not _YEAR_COLUMNS.fullmatch(line):
+        return ()
+    years = tuple(map(int, _COLUMN_YEAR_VALUE.findall(line)))
+    # A bare year on its own line can be the end of a wrapped date.
+    return years if len(years) > 1 or line.upper().startswith('FY') else ()
+
+
+def _explicit_year_orders(header_lines):
+    for bare_years, group in groupby(header_lines, key=lambda line: bool(_COLUMN_YEAR_VALUE.fullmatch(line))):
+        if bare_years:
+            # Some PDF exports put each column label on a separate line.
+            years = tuple(map(int, group))
+            if len(years) > 1:
+                yield years
+        else:
+            yield from (years for line in group if (years := _column_years(line)))
+
+
 def _scale_declaration(line):
     declaration = line[1:-1].strip() if line.startswith('(') and line.endswith(')') else line
     return next((match for pattern in _SCALES if (match := pattern.fullmatch(declaration))), None)
@@ -369,9 +416,19 @@ def _page_scale(lines, statement_end):
     """A scale after the next section starts cannot establish this table's units."""
     scales = set()
     for index, line in enumerate(lines):
+        # A share-count unit applies to the identified share row or to its
+        # immediately following unit label, never to money in the statement.
+        share_unit = _SHARE_COUNT_UNIT.search(line)
+        if share_unit:
+            label = line[:share_unit.start()].rstrip(' :')
+            if not label and index and _SHARE_COUNT_UNIT.fullmatch(line):
+                label = lines[index - 1].rstrip(' :')
+            if _SHARE_COUNT_HEADING.fullmatch(label):
+                line = line[:share_unit.start()] + line[share_unit.end():]
         match = _scale_declaration(line)
         if match and index < statement_end:
-            scales.add(match['scale'].lower())
+            unit = match['scale'].lower()
+            scales.add(_SHORT_SCALES.get(unit, unit))
         elif _UNIT_MENTION.search(line):
             return None
     return next(iter(scales), 'dollars') if len(scales) <= 1 else None
@@ -383,7 +440,7 @@ def _table_rows(lines):
         if not line:
             continue
         label, rest = _label(line)
-        if (names_forecast(line) or _TABLE_BOUNDARY.search(label) or _ANNUAL_HEADER.search(line)
+        if (_non_historical_heading(label) or _TABLE_BOUNDARY.search(label) or _ANNUAL_HEADER.search(line)
                 or _YEAR_COLUMNS.fullmatch(line) or _PERIOD_END.match(line)):
             return
         if not rest and label not in _TABLE_SECTIONS:
@@ -394,13 +451,22 @@ def _table_rows(lines):
 
 
 def _statement_on_page(number, text, as_of):
+    # Join only parenthesized text that forms a complete unit declaration.
+    # PDF line wraps must not turn one scale into several independent notes.
+    def join_unit_note(match):
+        joined = ' '.join(match[0].split())
+        return joined if _scale_declaration(joined) else match[0]
+
+    text = _WRAPPED_UNIT.sub(join_unit_note, text)
     lines = [line.strip() for line in text.splitlines()]
+    found_statement = False
     for index, line in enumerate(lines):
         title = _letters(line)
         consolidated = title.startswith('CONSOLIDATED')
         statement = STATEMENT_TITLES.get(title.removeprefix('CONSOLIDATED'))
         if not statement:
             continue
+        found_statement = True
         if consolidated:
             statement = f'Consolidated {statement}'
         scope = 'consolidated' if consolidated else 'consolidation not stated'
@@ -410,8 +476,11 @@ def _statement_on_page(number, text, as_of):
             continue
         header_lines = body[:first_row]
         header = ' '.join(header_lines)
-        historical_header = ' '.join([*lines[:index], header])
-        if names_forecast(historical_header) or any(_TABLE_BOUNDARY.search(line) for line in header_lines):
+        preceding = [line for line in lines[:index] if line]
+        # A standalone qualifier can precede the title. Do not interpret the
+        # company's own name as a projected financial period.
+        if (preceding and _non_historical_heading(preceding[-1])) or any(
+                _non_historical_heading(line) or _TABLE_BOUNDARY.search(line) for line in header_lines):
             continue
         period_ends = _annual_periods(header)
         if not period_ends:
@@ -422,6 +491,9 @@ def _statement_on_page(number, text, as_of):
                 period_ends = captions[0]
         if (not period_ends or len(set(period_ends)) != len(period_ends)
                 or any(end >= as_of for end in period_ends)):
+            continue
+        expected_years = tuple(end.year for end in period_ends)
+        if any(years != expected_years for years in _explicit_year_orders(header_lines)):
             continue
         table = list(_table_rows(body[first_row:]))
         if not table:
@@ -465,7 +537,7 @@ def _statement_on_page(number, text, as_of):
                 old_total = current[0].line_item.lower().startswith('total')
                 if new_total == old_total and values != [figure.reported for figure in current]:
                     # No safe choice between competing amounts in one table.
-                    return None
+                    return None, found_statement
                 if not new_total or old_total:
                     continue
             line_item = re.sub(r'\s+', ' ', row[:len(row) - len(rest)]).strip().rstrip(':')
@@ -473,15 +545,22 @@ def _statement_on_page(number, text, as_of):
                 StatementFigure(metric, line_item, entity, scope, statement, end, 'annual', 'USD', scale, value, number)
                 for end, value in zip(period_ends, values))
         if 'net_sales' in figures:
-            return IncomeStatement(entity, statement, 'USD', scale, number, period_ends, figures)
-    return None
+            return IncomeStatement(entity, statement, 'USD', scale, number, period_ends, figures), found_statement
+    return None, found_statement
+
+
+def inspect_income_statement(raw_text, *, as_of=None):
+    """Return the qualifying historical statement and whether a statement title was present."""
+    as_of = as_of or timezone.localdate()
+    found_statement = False
+    for number, text in split_pages(raw_text or ''):
+        statement, found_on_page = _statement_on_page(number, text, as_of)
+        if statement:
+            return statement, True
+        found_statement |= found_on_page
+    return None, found_statement
 
 
 def read_income_statement(raw_text, *, as_of=None):
-    """The first page holding a qualifying historical income statement, else None."""
-    as_of = as_of or timezone.localdate()
-    for number, text in split_pages(raw_text or ''):
-        statement = _statement_on_page(number, text, as_of)
-        if statement:
-            return statement
-    return None
+    """The first qualifying historical income statement, else None."""
+    return inspect_income_statement(raw_text, as_of=as_of)[0]
