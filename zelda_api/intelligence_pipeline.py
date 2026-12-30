@@ -205,7 +205,7 @@ EVIDENCE_LEVEL_INSTRUCTION = (
 # so the semantics can be read and tested without this file. See
 # zelda_api/financial_metrics.py and tests_financial_fact_semantics.py.
 from .financial_metrics import PRICING_TERMS, revenue_field_for, states_other_metric, unit_price
-from .financial_statements import names_deferred_revenue
+from .financial_statements import names_deferred_revenue, names_forecast
 from .capital_events import describes_capital_return
 
 
@@ -2193,7 +2193,7 @@ class ZeldaIntelligencePipelineV2:
             if sentence is None:
                 return False
             source = f'{ins.insight_text} {sentence}'
-            if names_deferred_revenue(source):
+            if names_deferred_revenue(source) or names_forecast(source):
                 return False
             return not (ins.category == 'Funding' and describes_capital_return(source))
 
@@ -2235,8 +2235,9 @@ class ZeldaIntelligencePipelineV2:
     Deferred revenue is never revenue, and a figure with no stated period is never annual revenue.
     verified_financials list only what Zelda verified; never say the documents omit a figure
     because it is absent from that list.
-    10. Do not compute ratios yourself. State a net margin only as it appears in verified_financials;
-    if it is not there, leave net margin out.
+    10. Do not compute ratios yourself. For historical revenue and margins, use the verified
+    financials as authoritative. If they are absent, leave historical amounts and margins out of
+    the risk and overview sections. Never treat forecasts or budget figures as actual results.
     11. A share repurchase (buyback) authorization or a dividend returns capital to shareholders.
     It is never a capital raise, a funding round or proceeds."""
 

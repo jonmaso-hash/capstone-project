@@ -33,7 +33,7 @@ def pages(*numbers, edit=None):
     return edit(text) if edit else text
 
 
-def statement_page(header='Years Ended', dates='December 31, 2026 December 31, 2025', scale='(In thousands)',
+def statement_page(header='Years Ended', dates='December 31, 2025 December 31, 2024', scale='(In thousands)',
                    rows='Total revenues $ 12,500 $ 10,000\nGross profit 5,000 4,000\nNet income $ 1,250 $ 900'):
     return (page_marker('page', 7) + '\nExample Holdings, Inc.\nCONSOLIDATED STATEMENTS OF INCOME\n'
             f'{scale}\n{header}\n{dates}\n{rows}\n')
@@ -109,7 +109,8 @@ class IncomeStatementParsingTests(SimpleTestCase):
         self.assertIsNone(statement.latest('net_income'))
 
     def test_private_p_and_l_in_whole_us_dollars_keeps_fiscal_period_and_cents(self):
-        for caption in ('January – December 2025', 'Jan - Dec 2025', 'For the Year Ended Dec. 31, 2025'):
+        for caption in ('January – December 2025', 'Jan - Dec 2025', 'For the Year Ended Dec. 31, 2025',
+                        'January 1 – December 31, 2025', 'For the Year Ended 31 December 2025'):
             with self.subTest(caption=caption):
                 statement = read_income_statement(private_company_statement(caption=caption))
                 sales = statement.latest('net_sales')
@@ -118,6 +119,8 @@ class IncomeStatementParsingTests(SimpleTestCase):
                 self.assertEqual((sales.currency, sales.scale, sales.scope, sales.source_page),
                                  ('USD', 'dollars', 'consolidation not stated', 1))
                 self.assertEqual(statement.latest('net_income').value, Decimal('-12000.25'))
+                self.assertEqual(sales.amount(), '$240,000.50')
+                self.assertEqual(statement.latest('net_income').amount(), '-$12,000.25')
 
         scaled = read_income_statement(private_company_statement(currency='Amounts in USD thousands'))
         self.assertEqual(scaled.latest('net_sales').value, Decimal('240000500'))
@@ -128,12 +131,65 @@ class IncomeStatementParsingTests(SimpleTestCase):
             ('January – December 2025', 'CAD'),
             ('January – December 2025', 'USD ($000s)'),
             ('January – December 2025', 'USD, in hundreds'),
+            ('January – December 2025', 'USD, figures appear to be in thousands'),
             ('January – September 2025', 'USD'),
             ('Year Ended February 30, 2025', 'USD'),
             ('Budget for the Year Ended December 31, 2025', 'USD'),
         ):
             with self.subTest(caption=caption, currency=currency):
                 self.assertIsNone(read_income_statement(private_company_statement(caption, currency)))
+
+    def test_unit_declarations_above_in_and_below_the_table_are_honored(self):
+        original = private_company_statement(currency='', revenue='240')
+        for raw in (
+            original.replace('Profit and Loss\n', '(Thousands of U.S. dollars)\nProfit and Loss\n'),
+            original.replace('Total\n', 'USD (thousands)\nTotal\n'),
+            original + '(Thousands of U.S. dollars)\n',
+        ):
+            with self.subTest(raw=raw):
+                figure = read_income_statement(raw).latest('net_sales')
+                self.assertEqual(figure.value, Decimal('240000'))
+                self.assertEqual(figure.entity, 'Example Tooling LLC')
+        for footnote in ('Some amounts are in millions.', 'Amounts may be in thousands.'):
+            with self.subTest(footnote=footnote):
+                self.assertIsNone(read_income_statement(private_company_statement() + footnote))
+        self.assertIsNone(read_income_statement(original + 'USD (thousands)\n(In millions)'))
+        self.assertIsNone(read_income_statement(
+            private_company_statement() + '\n2026 Forecast\n(Thousands of U.S. dollars)\nTotal Revenue 900\n'
+        ))
+
+    def test_quickbooks_total_income_and_percentage_column(self):
+        raw = private_company_statement().replace('Total\n', 'Total % of Income\n').replace(
+            'Total Revenue $240,000.50', 'Income\nTotal Income $240,000.50 100.00%'
+        ).replace('Gross Profit 96,000.00', 'Gross Profit 96,000.00 40.00%')
+        statement = read_income_statement(raw)
+        self.assertEqual(statement.latest('net_sales').value, Decimal('240000.50'))
+        self.assertEqual(round(statement.gross_margin_percentage().value, 1), Decimal('40.0'))
+
+    def test_shared_year_end_date_applies_to_both_amount_columns(self):
+        raw = private_company_statement(caption='Years ended December 31, 2025 and 2024').replace(
+            'Total Revenue $240,000.50', 'Total Revenue $240,000.50 $200,000'
+        )
+        statement = read_income_statement(raw)
+        self.assertEqual(statement.latest('net_sales').value, Decimal('240000.50'))
+        self.assertEqual(statement.prior('net_sales').period_end, date(2024, 12, 31))
+        self.assertEqual(statement.prior('net_sales').value, Decimal('200000'))
+
+    def test_reporting_period_must_have_ended_before_the_report_date(self):
+        raw = private_company_statement(caption='Year Ended December 31, 2028')
+        self.assertIsNone(read_income_statement(raw, as_of=date(2028, 12, 30)))
+        self.assertIsNone(read_income_statement(raw, as_of=date(2028, 12, 31)))
+        self.assertIsNotNone(read_income_statement(raw, as_of=date(2029, 1, 1)))
+
+    def test_later_tables_cannot_overwrite_an_earlier_revenue_row_in_plain_text(self):
+        raw = private_company_statement().replace(page_marker('page', 1), '').replace(
+            'Total Revenue', 'Revenue'
+        ).replace('Net Income ($12,000.25)\n', '')
+        for heading in ('2026 Forecast', 'Comparison table', 'Notes to the accounts'):
+            with self.subTest(heading=heading):
+                statement = read_income_statement(raw + f'\n{heading}\nTotal revenue 900,000\n')
+                self.assertEqual(statement.latest('net_sales').value, Decimal('240000.50'))
+                self.assertEqual(round(statement.gross_margin_percentage().value, 1), Decimal('40.0'))
 
 
 MISSING_MULTIPLE = 'An enterprise-value-to-revenue multiple stated in the submitted documents'
@@ -236,7 +292,8 @@ class ValuationReportGateTests(TestCase):
         self.assertEqual(report.valuation_low, Decimal('480001.00'))
         self.assertEqual(report.valuation_high, Decimal('960002.00'))
         self.assertIn('Total Revenue, FY2025', report.financial_summary)
-        self.assertIn('• High: $240,000.5 × 4x = $960,002', report.valuation_summary)
+        self.assertIn('• High: $240,000.50 × 4x = $960,002', report.valuation_summary)
+        self.assertIn('$480,001 to $960,002', report.valuation_summary)
         self.assertIn('PDF page 2', report.valuation_summary)
 
         document = report.document
@@ -252,6 +309,23 @@ class ValuationReportGateTests(TestCase):
         self.assertContains(page, 'Valuation generated')
         self.assertEqual(page.context['report_chart']['rows'],
                          [('Low estimate', Decimal('480001.00')), ('High estimate', Decimal('960002.00'))])
+
+    def test_scales_later_tables_and_future_periods_do_not_produce_wrong_saved_ranges(self):
+        multiple = f'{page_marker("page", 2)}\nComparable transactions closed at 2x to 4x EV/Revenue.\n'
+        scaled = private_company_statement(currency='(Thousands of U.S. dollars)', revenue='240')
+        forecast = private_company_statement().replace('Total Revenue', 'Revenue') + '\n2026 Forecast — Total revenue 900,000\n'
+        future = private_company_statement(caption='Year Ended December 31, 2099')
+        for raw, low, high, shown, absent in (
+            (scaled, 480000, 960000, '$240,000', None),
+            (forecast, 480001, 960002, '40.0%', '10.7%'),
+            (future, None, None, 'No numeric valuation is given', '$240,000.50'),
+        ):
+            with self.subTest(raw=raw):
+                report, prompt = self.generate(raw + multiple, claude_reply())
+                self.assertEqual((report.valuation_low, report.valuation_high), (low, high))
+                self.assertIn(shown, report.financial_summary + report.valuation_summary)
+                if absent:
+                    self.assertNotIn(absent, report.financial_summary + report.valuation_summary + prompt)
 
     def test_zero_or_negative_revenue_preserves_figures_without_an_enterprise_value(self):
         multiple = f'{page_marker("page", 2)}\nComparable transactions closed at 2x to 3x EV/Revenue.\n'

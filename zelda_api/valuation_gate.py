@@ -15,7 +15,7 @@ import re
 from dataclasses import dataclass
 from decimal import Decimal
 
-from .financial_statements import SCALE_FACTORS, _money, _percent, statement_source
+from .financial_statements import _percent, statement_source
 from .utils import split_pages
 
 MIN_QUOTE_CHARS = 15
@@ -228,7 +228,7 @@ def gate_valuation(sections, facts, statement, raw_text):
     missing = []
     sales = statement.latest('net_sales') if statement else None
     if not sales:
-        missing.append('Annual revenue from a financial statement that states its period, currency and scale. '
+        missing.append('Annual revenue from a financial statement for a completed year that states its period, currency and scale. '
                        'Deferred revenue, segment figures and amounts with no stated period do not qualify.')
     elif sales.value <= 0:
         missing.append('Positive annual revenue for the EV/Revenue method. The statement reports zero or negative revenue.')
@@ -247,16 +247,15 @@ def gate_valuation(sections, facts, statement, raw_text):
             missing.append('A computed enterprise value below $10 trillion, the largest value a report can store.')
     if not missing:
         sections['valuation_low'], sections['valuation_high'] = low, high
-        scale = SCALE_FACTORS[sales.scale]
         sections['valuation_summary'] = '\n'.join([
-            f'{EV_SUMMARY_PREFIX} for {company}: {_money(low)}' + ('' if low == high else f' to {_money(high)}') + '.',
+            f'{EV_SUMMARY_PREFIX} for {company}: {sales.format_amount(low)}'
+            + ('' if low == high else f' to {sales.format_amount(high)}') + '.',
             'This is enterprise value, not equity value: no adjustment for cash, debt or other claims was made.',
             '', METHOD,
             f'Formula: enterprise value = {sales.line_item}, {sales.period_label} × EV/Revenue multiple.',
-            f'• Low: {sales.reported_text()} × {basis.low}x = {sales.in_reported_units(low / scale)}',
+            f'• Low: {sales.formula_amount(sales.value)} × {basis.low}x = {sales.formula_amount(low)}',
             *([] if low == high else [
-                f'• High: {sales.reported_text()} × {basis.high}x = '
-                f'{sales.in_reported_units(high / scale)}']),
+                f'• High: {sales.formula_amount(sales.value)} × {basis.high}x = {sales.formula_amount(high)}']),
             '', 'Sources:',
             f'• {sales.line_item}: {statement.statement} of {sales.entity} ({sales.currency}; reported in '
             f'{sales.scale}; {statement_source(sales.source_page)}).',
