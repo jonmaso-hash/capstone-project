@@ -2153,14 +2153,21 @@ class ZeldaIntelligencePipelineV2:
                 forecast_pages = {page for page, text in split_pages(raw_text) if valuation_historical_text(text)[1]}
                 if forecast_pages:
                     from django.db.models import Q
+                    from .retrieval import document_chunks
 
                     on_forecast_page = Q(page_number__in=forecast_pages - {None})
                     if None in forecast_pages:
                         on_forecast_page |= Q(page_number__isnull=True)
                     # The saved insights can conflate rows on a mixed page.
                     # Its actuals are supplied separately as source excerpts.
-                    forecast_chunks = document_source.chunks.filter(on_forecast_page)
-                    insights = insights.exclude(source_chunks__in=forecast_chunks)
+                    forecast_chunk_ids = set(
+                        document_chunks(principal, document_source).filter(on_forecast_page).values_list('pk', flat=True)
+                    )
+                    if forecast_chunk_ids:
+                        insights = [
+                            insight for insight in insights
+                            if forecast_chunk_ids.isdisjoint(insight.source_chunks.values_list('pk', flat=True))
+                        ]
                 structured_context = self._build_structured_context(document_source, insights, principal)
                 if statement:
                     apply_statement_facts(structured_context, statement, document_source.id)
