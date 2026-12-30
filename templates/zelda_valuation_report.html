@@ -247,7 +247,7 @@ function scorecardHtml(data) {
 }
 
 function renderPreview(data) {
-    const riskTeaser = data.risk_count > 0
+    const riskTeaser = data.risk_count > 0 && !data.valuation_warning
         ? `<div class="card border-0 shadow-sm rounded-4 mb-4">
                <div class="card-body p-4">
                    <h6 class="fw-bold text-uppercase small text-muted mb-2">Risk Analysis</h6>
@@ -273,7 +273,7 @@ function renderPreview(data) {
                     ? `<p class="text-success small fw-semibold mb-1"><i class="bi bi-check-circle-fill me-1"></i>Calculated successfully</p>
                        <p class="text-muted mb-0">The exact range is included in the full Zelda AI report.</p>`
                     : `<p class="fw-semibold small mb-1 zelda-no-range-note">No numeric range</p>
-                       <p class="text-muted mb-0">${escapeHtml(data.no_range_note || '')}</p>`}
+                       <p class="text-muted mb-0">${escapeHtml(data.valuation_warning || data.no_range_note || '')}</p>`}
             </div>
         </div>
         <div class="card border-0 shadow-sm rounded-4 mb-4" style="background: linear-gradient(135deg, #fff8e1, #ffffff);">

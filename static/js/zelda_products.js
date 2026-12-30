@@ -95,13 +95,17 @@
         return Array.from(panel.querySelectorAll('[name="pack-report"]:checked')).map(input => input.value);
     }
 
+    function includesValuation(product, reports) {
+        return product === 'valuation' || product === 'complete_bundle'
+            || (product === 'three_pack' && reports.includes('valuation'));
+    }
+
     function checkoutEvidenceBlockReason(panel, reports) {
         const product = panel.dataset.product;
         if (product === 'ic_memo') {
             return evidence?.pitch_deck_block_reason || '';
         }
-        if (product === 'valuation' || product === 'complete_bundle'
-            || (product === 'three_pack' && reports.includes('valuation'))) {
+        if (includesValuation(product, reports)) {
             return evidence?.valuation_block_reason || '';
         }
         return '';
@@ -177,7 +181,11 @@
                 const blockReason = checkoutEvidenceBlockReason(panel, reports);
                 checkout.disabled = awaitingEvidence || !packValid || Boolean(blockReason);
                 const evidenceStatus = panel.querySelector('.zelda-valuation-evidence-status');
-                if (evidenceStatus) evidenceStatus.textContent = blockReason;
+                const warning = includesValuation(panel.dataset.product, reports) ? evidence?.valuation_warning : '';
+                if (evidenceStatus) {
+                    evidenceStatus.textContent = blockReason || warning || '';
+                    evidenceStatus.classList.toggle('text-warning-emphasis', Boolean(warning && !blockReason));
+                }
             }
 
             const redeem = panel.querySelector('.zelda-credit-redeem');

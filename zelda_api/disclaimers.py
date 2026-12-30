@@ -55,6 +55,16 @@ NO_RANGE_PREVIEW = (
     "the verified financials and lists the inputs a range would need."
 )
 
+UNVERIFIED_STATEMENT_SUMMARY = 'No historical figures could be verified from the submitted income statement.'
+VALUATION_REJECTED_TABLE_NOTICE = (
+    'Zelda could not verify the revenue table in this upload. The valuation will explain what evidence is missing '
+    'without a numeric range or financial analysis. Upload a readable statement for a completed year with clear '
+    'currency, units and year columns before paying if you want a full analysis.'
+)
+VALUATION_MISSING_TABLE_NOTICE = (
+    'Zelda could not verify annual revenue in this upload. You can still get a document review without a numeric range.'
+)
+
 
 def verifying_source_names():
     """

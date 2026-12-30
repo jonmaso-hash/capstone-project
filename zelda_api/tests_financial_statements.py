@@ -100,6 +100,7 @@ class IncomeStatementParsingTests(SimpleTestCase):
     def test_public_filing_dollar_scale_notes_and_share_units(self):
         for edit in (
             lambda text: text.replace('(In millions,', '(In millions of dollars,'),
+            lambda text: text.replace('(In millions,', '(Dollars in millions,'),
             lambda text: text.replace('Shares used in computing earnings per share:',
                                       'Shares used in computing earnings per share (in thousands):'),
             lambda text: text.replace('Shares used in computing earnings per share:',
@@ -178,15 +179,18 @@ class IncomeStatementParsingTests(SimpleTestCase):
     def test_explicit_usd_shorthand_is_scaled_and_ambiguous_shorthand_withheld(self):
         for currency, revenue in (
             ('(USD K)', 240000), ('USD ($K)', 240000), ('USD (k)', 240000),
-            ('(USD M)', 240000000), ('USD $MM', 240000000), ('(USD mm)', 240000000),
+            ('USD $MM', 240000000), ('(USD mm)', 240000000),
         ):
             with self.subTest(currency=currency):
                 statement = read_income_statement(private_company_statement(currency=currency, revenue='240'))
                 self.assertIsNotNone(statement)
                 self.assertEqual(statement.latest('net_sales').value, Decimal(revenue))
-        for currency in ('USD K or MM', 'USD: (K)', 'USD / MM', 'USD\n$ (MM)', 'USD\nK USD'):
+        for currency in ('USD K or MM', 'USD: (K)', 'USD / MM', 'USD\n$ (MM)', 'USD\nK USD', '(USD M)', 'USD $M'):
             with self.subTest(currency=currency):
                 self.assertIsNone(read_income_statement(private_company_statement(currency=currency, revenue='240')))
+
+        scale = read_income_statement(private_company_statement(currency='USD\n(Dollars in thousands)', revenue='240'))
+        self.assertEqual(scale.latest('net_sales').value, Decimal('240000'))
 
     def test_quickbooks_total_income_and_percentage_column(self):
         raw = private_company_statement().replace('Total\n', 'Total % of Income\n').replace(
@@ -206,7 +210,9 @@ class IncomeStatementParsingTests(SimpleTestCase):
         self.assertEqual(statement.prior('net_sales').value, Decimal('200000'))
 
     def test_explicit_column_year_order_must_agree_with_the_annual_caption(self):
-        for year_order in ('2024 2025', '2024\n2025', 'FY 2024 | FY 2025', '2024 Actual 2025 Actual'):
+        for year_order in ('2024 2025', '2024\n2025', 'FY 2024 | FY 2025', '2024 Actual 2025 Actual',
+                           'FY24 FY25', '2024A 2025A', '24A 25A', 'Total 2024 2025', '12/31/2024 12/31/2025',
+                           'USD 2024 2025', '2024 – 2025'):
             with self.subTest(year_order=year_order):
                 raw = private_company_statement(caption=f'Years ended December 31, 2025 and 2024\n{year_order}').replace(
                     'Total Revenue $240,000.50', 'Total Revenue $200,000 $240,000.50'
@@ -217,13 +223,21 @@ class IncomeStatementParsingTests(SimpleTestCase):
                 self.assertEqual(statement.latest('net_sales').value, Decimal('240000.50'))
                 self.assertEqual(round(statement.net_sales_growth().value), 20)
 
+        unclear = private_company_statement(
+            caption='Years ended December 31, 2025 and 2024\n2025?? 2024 Actual',
+            revenue='$240,000.50 $200,000',
+        )
+        self.assertIsNone(read_income_statement(unclear))
+
     def test_plan_estimate_target_or_outlook_are_not_actuals(self):
         for heading in ('2025 Plan', 'Estimated', 'Target for 2025', 'Outlook', 'Estimate: Annual results'):
             with self.subTest(heading=heading):
                 statement = private_company_statement(caption=f'{heading}\nYear Ended December 31, 2025')
                 self.assertIsNone(read_income_statement(statement))
-        actuals = private_company_statement().replace('Example Tooling LLC', 'Target Corporation')
-        self.assertIsNotNone(read_income_statement(actuals))
+        for company in ('Target Corporation', 'Outlook Media 2020 LLC'):
+            with self.subTest(company=company):
+                actuals = private_company_statement().replace('Example Tooling LLC', company)
+                self.assertIsNotNone(read_income_statement(actuals))
 
     def test_reporting_period_must_have_ended_before_the_report_date(self):
         raw = private_company_statement(caption='Year Ended December 31, 2028')
@@ -407,6 +421,23 @@ class ValuationReportGateTests(TestCase):
                                   claude_reply())
         self.assertEqual((report.valuation_low, report.valuation_high), (480000, 960000))
         self.assertIn('$480,000 to $960,000', report.valuation_summary)
+
+    def test_contents_entry_without_revenue_rows_keeps_the_normal_model_review(self):
+        raw = (f'{page_marker("page", 1)}\nHarbor Tools LLC\nContents\nProfit and Loss\nTraction\n'
+               f'{page_marker("page", 2)}\nHarbor Tools serves 15 industrial customers.\n'
+               'Comparable transactions closed at 2x to 4x EV/Revenue.')
+        for evidence in (raw, raw.replace('Traction\n', 'Traction\nRevenue $12,000\n')):
+            with self.subTest(evidence=evidence):
+                report, prompt = self.generate(evidence, claude_reply(
+                    business_overview='Harbor Tools makes industrial equipment.',
+                    financial_summary='This deck discusses traction.',
+                    risk_report='Customer concentration is unclear.',
+                ))
+                self.assertTrue(prompt)
+                self.assertEqual(report.business_overview, 'Harbor Tools makes industrial equipment.')
+                self.assertEqual(report.financial_summary, 'This deck discusses traction.')
+                self.assertEqual(report.risk_report, 'Customer concentration is unclear.')
+                self.assertIsNone(report.valuation_low)
 
     def test_zero_or_negative_revenue_preserves_figures_without_an_enterprise_value(self):
         multiple = f'{page_marker("page", 2)}\nComparable transactions closed at 2x to 3x EV/Revenue.\n'

@@ -15,13 +15,21 @@ import re
 from dataclasses import dataclass
 from decimal import Decimal
 
-from .financial_statements import _percent, statement_source
+from .disclaimers import VALUATION_MISSING_TABLE_NOTICE, VALUATION_REJECTED_TABLE_NOTICE
+from .financial_statements import _percent, inspect_income_statement, statement_source
 from .utils import split_pages
 
 MIN_QUOTE_CHARS = 15
 # BusinessValuationReport.valuation_low/high: DecimalField(max_digits=15,
 # decimal_places=2). A larger value fails on Postgres (SQLite would accept it).
 MAX_STORABLE_VALUE = Decimal(10) ** 13
+
+def valuation_evidence_warning(raw_text):
+    statement, found_revenue_table = inspect_income_statement(raw_text)
+    if statement:
+        return ''
+    return VALUATION_REJECTED_TABLE_NOTICE if found_revenue_table else VALUATION_MISSING_TABLE_NOTICE
+
 
 METHOD = ('Method: Zelda applies a valuation multiple only to annual financial inputs verified from the submitted '
           'financial statements, and only when the submitted documents themselves state an enterprise-value-to-revenue '

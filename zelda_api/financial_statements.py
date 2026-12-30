@@ -73,18 +73,22 @@ _PLAN_HEADING = re.compile(r'\b(?:plans?|planned|estimat(?:e[ds]?|ion)|targets?|
 _SCALE_WORD = r'thousands|millions|billions'
 _USD_WORD = r'(?:USD|U\.?S\.?\s+dollars?)'
 _SHORT_UNIT = r'mm|k|m|b'
-_SHORT_SCALES = {'k': 'thousands', 'm': 'millions', 'mm': 'millions', 'b': 'billions'}
+# A single M may mean thousands or millions. Recognize it as a unit
+# marker below, but never give it a conversion factor.
+_SHORT_SCALES = {'k': 'thousands', 'mm': 'millions', 'b': 'billions'}
+_PARSED_SHORT_UNIT = '|'.join(_SHORT_SCALES)
 _SCALES = (
     re.compile(
-        rf'(?:amounts\s+)?in\s+(?:{_USD_WORD}\s+)?(?P<scale>{_SCALE_WORD})(?:\s+of\s+(?:{_USD_WORD}|dollars))?'
+        rf'(?:(?:amounts|dollars|{_USD_WORD})\s+)?in\s+(?:{_USD_WORD}\s+)?'
+        rf'(?P<scale>{_SCALE_WORD})(?:\s+of\s+(?:{_USD_WORD}|dollars))?'
         r'(?:,?\s+except (?:(?:number of shares, which are reflected in thousands, and |share and ))?'
         r'per[- ]share (?:amounts|data))?', re.IGNORECASE,
     ),
     re.compile(rf'{_USD_WORD}\s+(?P<scale>{_SCALE_WORD})', re.IGNORECASE),
     re.compile(rf'{_USD_WORD}\s*\(\s*(?P<scale>{_SCALE_WORD})\s*\)', re.IGNORECASE),
     re.compile(rf'(?P<scale>{_SCALE_WORD})\s+of\s+{_USD_WORD}', re.IGNORECASE),
-    re.compile(rf'{_USD_WORD}\s+\$?\s*(?P<scale>{_SHORT_UNIT})', re.IGNORECASE),
-    re.compile(rf'{_USD_WORD}\s*\(\s*\$?\s*(?P<scale>{_SHORT_UNIT})\s*\)', re.IGNORECASE),
+    re.compile(rf'{_USD_WORD}\s+\$?\s*(?P<scale>{_PARSED_SHORT_UNIT})', re.IGNORECASE),
+    re.compile(rf'{_USD_WORD}\s*\(\s*\$?\s*(?P<scale>{_PARSED_SHORT_UNIT})\s*\)', re.IGNORECASE),
 )
 _UNIT_MENTION = re.compile(
     r"\b(?:thousands?|millions?|billions?|hundreds?|trillions?)\b|"
@@ -95,7 +99,7 @@ _UNIT_MENTION = re.compile(
     re.IGNORECASE,
 )
 _WRAPPED_UNIT = re.compile(
-    rf'^[ \t]*\((?:in\b|amounts\s+in\b|{_USD_WORD}\b|(?:{_SCALE_WORD})\b)[^()]{{1,220}}\)[ \t]*$',
+    rf'^[ \t]*\((?:in\b|(?:amounts|dollars)\s+in\b|{_USD_WORD}\b|(?:{_SCALE_WORD})\b)[^()]{{1,220}}\)[ \t]*$',
     re.IGNORECASE | re.MULTILINE,
 )
 _SHARE_COUNT_HEADING = re.compile(
@@ -127,9 +131,17 @@ _TABLE_BOUNDARY = re.compile(
 )
 _PERCENT_HEADING = re.compile(r'%\s+of\s+(?:total\s+)?income\b', re.IGNORECASE)
 _COLUMN_YEAR = r'(?:19|20)\d{2}'
-_YEAR_CELL = rf'(?:FY\s*)?{_COLUMN_YEAR}(?:\s+actual)?'
-_YEAR_COLUMNS = re.compile(rf'{_YEAR_CELL}(?:(?:\s*[,|/]\s*|\s+){_YEAR_CELL})*', re.IGNORECASE)
 _COLUMN_YEAR_VALUE = re.compile(_COLUMN_YEAR)
+_COLUMN_YEAR_TOKEN = re.compile(
+    rf"(?<![\w/])(?:\d{{1,2}}/\d{{1,2}}/(?P<date>{_COLUMN_YEAR}|\d{{2}})"
+    rf"|FY\s*['’]?(?P<fiscal>{_COLUMN_YEAR}|\d{{2}})|(?P<year>{_COLUMN_YEAR})|(?P<short_actual>\d{{2}})(?=A\b))"
+    r"(?:\s+actual|A)?(?![\w/])", re.IGNORECASE,
+)
+_COLUMN_YEAR_HINT = re.compile(rf"(?<!\d){_COLUMN_YEAR}(?!\d)|\bFY\s*['’]?\d{{2,4}}(?!\d)|\b\d{{2}}[AEP]\b",
+                               re.IGNORECASE)
+_COLUMN_LABEL = re.compile(rf'\b(?:total|{_USD_WORD}|actuals?|years?|amounts?)\b|[\s:|,/–—-]', re.IGNORECASE)
+_LEGAL_NAME = re.compile(r'\b(?:LLC|LLP|LP|Inc|Corporation|Corp|Co|Ltd|Limited|PLC)\.?$', re.IGNORECASE)
+_CONTENTS_HEADING = re.compile(r'(?:table of )?contents\s*:?$', re.IGNORECASE)
 
 
 def names_deferred_revenue(text):
@@ -142,6 +154,8 @@ def names_forecast(text):
 
 
 def _non_historical_heading(text):
+    if _LEGAL_NAME.search(text):
+        return False
     qualifier = _PLAN_HEADING.search(text)
     return names_forecast(text) or bool(
         qualifier and (_PLAN_HEADING.fullmatch(text.strip('(): ')) or _COLUMN_YEAR_VALUE.search(text)
@@ -389,22 +403,44 @@ def _annual_periods(header):
 
 
 def _column_years(line):
-    if not _YEAR_COLUMNS.fullmatch(line):
+    """Return printed year labels, or None for an unclear year-bearing row."""
+    if not _COLUMN_YEAR_HINT.search(line) or _LEGAL_NAME.search(line):
         return ()
-    years = tuple(map(int, _COLUMN_YEAR_VALUE.findall(line)))
-    # A bare year on its own line can be the end of a wrapped date.
-    return years if len(years) > 1 or line.upper().startswith('FY') else ()
+    years = tuple(int(match['date'] or match['fiscal'] or match['year'] or match['short_actual'])
+                  for match in _COLUMN_YEAR_TOKEN.finditer(line))
+    remainder = _COLUMN_YEAR_TOKEN.sub('', line)
+    return years if years and not _COLUMN_LABEL.sub('', remainder) else None
 
 
-def _explicit_year_orders(header_lines):
-    for bare_years, group in groupby(header_lines, key=lambda line: bool(_COLUMN_YEAR_VALUE.fullmatch(line))):
-        if bare_years:
-            # Some PDF exports put each column label on a separate line.
-            years = tuple(map(int, group))
-            if len(years) > 1:
-                yield years
-        else:
-            yield from (years for line in group if (years := _column_years(line)))
+def _without_written_dates(header_lines):
+    # Remove dates that established the reporting periods before looking for
+    # separate column labels. Keep line breaks inside wrapped fiscal dates.
+    header = '\n'.join(line for line in header_lines if not _CALENDAR_YEAR.fullmatch(line))
+    remaining = []
+    offset = 0
+    for match in _PERIOD_END.finditer(header):
+        prior = _SHARED_YEAR.match(header, match.end())
+        end = prior.end() if prior else match.end()
+        remaining.extend((header[offset:match.start()], '\n' * header.count('\n', match.start(), end)))
+        offset = end
+    remaining.append(header[offset:])
+    return ''.join(remaining).splitlines()
+
+
+def _columns_agree(header_lines, periods):
+    expected = tuple(end.year for end in periods)
+    abbreviated = {year % 100: year for year in expected}
+    if len(abbreviated) < len(set(expected)):
+        abbreviated = {}
+    rows = [_column_years(line) for line in _without_written_dates(header_lines) if not _scale_declaration(line)]
+    # A row may span multiple lines in extracted PDFs. A multi-label line
+    # stands alone, while consecutive single-label lines form a column row.
+    for single, group in groupby(rows, key=lambda row: row is not None and len(row) == 1):
+        orders = [tuple(row[0] for row in group)] if single else group
+        for order in orders:
+            if order is None or (order and tuple(abbreviated.get(year, year) for year in order) != expected):
+                return False
+    return True
 
 
 def _scale_declaration(line):
@@ -441,7 +477,7 @@ def _table_rows(lines):
             continue
         label, rest = _label(line)
         if (_non_historical_heading(label) or _TABLE_BOUNDARY.search(label) or _ANNUAL_HEADER.search(line)
-                or _YEAR_COLUMNS.fullmatch(line) or _PERIOD_END.match(line)):
+                or (label not in _METRIC_BY_LABEL and _column_years(line)) or _PERIOD_END.match(line)):
             return
         if not rest and label not in _TABLE_SECTIONS:
             return
@@ -459,14 +495,13 @@ def _statement_on_page(number, text, as_of):
 
     text = _WRAPPED_UNIT.sub(join_unit_note, text)
     lines = [line.strip() for line in text.splitlines()]
-    found_statement = False
+    found_revenue_table = False
     for index, line in enumerate(lines):
         title = _letters(line)
         consolidated = title.startswith('CONSOLIDATED')
         statement = STATEMENT_TITLES.get(title.removeprefix('CONSOLIDATED'))
         if not statement:
             continue
-        found_statement = True
         if consolidated:
             statement = f'Consolidated {statement}'
         scope = 'consolidated' if consolidated else 'consolidation not stated'
@@ -476,11 +511,27 @@ def _statement_on_page(number, text, as_of):
             continue
         header_lines = body[:first_row]
         header = ' '.join(header_lines)
+        if any(_TABLE_BOUNDARY.search(line) for line in header_lines):
+            continue
         preceding = [line for line in lines[:index] if line]
+        if (any(_CONTENTS_HEADING.fullmatch(line) for line in preceding)
+                and not (_ANNUAL_HEADER.search(header) or any(_CALENDAR_YEAR.fullmatch(line) for line in header_lines))):
+            # A TOC entry does not make later traction figures its rows.
+            continue
+        table = list(_table_rows(body[first_row:]))
+        if not table:
+            continue
+        rows = [row for _, row in table]
+        # A title, TOC entry or revenue section heading alone is not a
+        # financial statement. Require a labeled revenue row with an amount.
+        if not any(_METRIC_BY_LABEL.get(label) == 'net_sales' and (re.search(r'\d', rest) or rest.strip() in _DASHES)
+                   for label, rest in map(_label, rows)):
+            continue
+        found_revenue_table = True
         # A standalone qualifier can precede the title. Do not interpret the
         # company's own name as a projected financial period.
         if (preceding and _non_historical_heading(preceding[-1])) or any(
-                _non_historical_heading(line) or _TABLE_BOUNDARY.search(line) for line in header_lines):
+                _non_historical_heading(line) for line in header_lines):
             continue
         period_ends = _annual_periods(header)
         if not period_ends:
@@ -492,13 +543,8 @@ def _statement_on_page(number, text, as_of):
         if (not period_ends or len(set(period_ends)) != len(period_ends)
                 or any(end >= as_of for end in period_ends)):
             continue
-        expected_years = tuple(end.year for end in period_ends)
-        if any(years != expected_years for years in _explicit_year_orders(header_lines)):
+        if not _columns_agree(header_lines, period_ends):
             continue
-        table = list(_table_rows(body[first_row:]))
-        if not table:
-            continue
-        rows = [row for _, row in table]
         end = index + first_row + table[-1][0] + 2
         # A units note can be directly below the last row. Stop before the
         # next heading so its scale can never be mistaken for this table's.
@@ -537,7 +583,7 @@ def _statement_on_page(number, text, as_of):
                 old_total = current[0].line_item.lower().startswith('total')
                 if new_total == old_total and values != [figure.reported for figure in current]:
                     # No safe choice between competing amounts in one table.
-                    return None, found_statement
+                    return None, found_revenue_table
                 if not new_total or old_total:
                     continue
             line_item = re.sub(r'\s+', ' ', row[:len(row) - len(rest)]).strip().rstrip(':')
@@ -545,20 +591,20 @@ def _statement_on_page(number, text, as_of):
                 StatementFigure(metric, line_item, entity, scope, statement, end, 'annual', 'USD', scale, value, number)
                 for end, value in zip(period_ends, values))
         if 'net_sales' in figures:
-            return IncomeStatement(entity, statement, 'USD', scale, number, period_ends, figures), found_statement
-    return None, found_statement
+            return IncomeStatement(entity, statement, 'USD', scale, number, period_ends, figures), found_revenue_table
+    return None, found_revenue_table
 
 
 def inspect_income_statement(raw_text, *, as_of=None):
-    """Return the qualifying historical statement and whether a statement title was present."""
+    """Return the qualifying historical statement and whether a table had revenue rows."""
     as_of = as_of or timezone.localdate()
-    found_statement = False
+    found_revenue_table = False
     for number, text in split_pages(raw_text or ''):
         statement, found_on_page = _statement_on_page(number, text, as_of)
         if statement:
             return statement, True
-        found_statement |= found_on_page
-    return None, found_statement
+        found_revenue_table |= found_on_page
+    return None, found_revenue_table
 
 
 def read_income_statement(raw_text, *, as_of=None):

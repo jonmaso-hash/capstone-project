@@ -21,6 +21,7 @@
         {% else %}
         <form id="order-checkout-form" class="mt-3">
             {% csrf_token %}
+            {% if valuation_warning %}<p class="small text-warning-emphasis">{{ valuation_warning }}</p>{% endif %}
             <button id="order-checkout" type="submit" class="btn btn-primary">Continue to Stripe Checkout</button>
         </form>
         {% endif %}
