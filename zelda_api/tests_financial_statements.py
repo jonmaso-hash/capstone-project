@@ -119,11 +119,15 @@ class IncomeStatementParsingTests(SimpleTestCase):
                                  ('USD', 'dollars', 'consolidation not stated', 1))
                 self.assertEqual(statement.latest('net_income').value, Decimal('-12000.25'))
 
+        scaled = read_income_statement(private_company_statement(currency='Amounts in USD thousands'))
+        self.assertEqual(scaled.latest('net_sales').value, Decimal('240000500'))
+
     def test_private_p_and_l_refuses_unknown_currency_scale_or_non_historical_period(self):
         for caption, currency in (
             ('January – December 2025', ''),
             ('January – December 2025', 'CAD'),
             ('January – December 2025', 'USD ($000s)'),
+            ('January – December 2025', 'USD, in hundreds'),
             ('January – September 2025', 'USD'),
             ('Year Ended February 30, 2025', 'USD'),
             ('Budget for the Year Ended December 31, 2025', 'USD'),

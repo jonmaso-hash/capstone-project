@@ -58,9 +58,12 @@ _ANNUAL_HEADER = re.compile(r'\b(?:fiscal\s+)?years?\s+ended\b|\btwelve\s+months
 _CALENDAR_YEAR = re.compile(r'(?:for\s+)?Jan(?:uary)?\.?\s*[-–—]\s*Dec(?:ember)?\.?\s+(\d{4})', re.IGNORECASE)
 _INTERIM_HEADER = re.compile(r'\b(?:three|six|nine)\s+months\s+ended\b|\bquarters?\s+ended\b', re.IGNORECASE)
 _NON_HISTORICAL = re.compile(r'\b(?:project(?:ed|ions?)|forecasts?|budgets?|pro\s+forma)\b', re.IGNORECASE)
-_SCALE = re.compile(r'\bin\s+(thousands|millions|billions)\b', re.IGNORECASE)
-_ABBREVIATED_SCALE = re.compile(r"(?:\$|\bUSD\s*|[('’]\s*|\bin\s+)0{3,}s?\b|\bin\s+\$?[kmb]\b",
-                                re.IGNORECASE)
+_SCALE = re.compile(r'\b(?:in\s+(?:USD\s+)?|USD\s+)(thousands|millions|billions)\b', re.IGNORECASE)
+_UNSUPPORTED_SCALE = re.compile(
+    r"(?:\$|\bUSD\s*|[('’]\s*|\bin\s+)0{3,}s?\b"
+    r"|\bin\s+(?:USD\s+)?(?:\$?[kmb]|hundreds|trillions|1,?000(?:s|\s+(?:of\s+)?dollars?))\b",
+    re.IGNORECASE,
+)
 _USD = re.compile(r'\b(?:USD|U\.?S\.?\s+dollars?)\b|\bUS\$', re.IGNORECASE)
 _FOREIGN_CURRENCY = re.compile(
     r'[€£¥]|\b(?:CA?|AU?)\$|\b(?:CAD|AUD|EUR|GBP|JPY|CNY|CHF|NZD|HKD|SGD|MXN|INR|'
@@ -323,7 +326,7 @@ def _statement_on_page(number, text):
         scales = {match[1].lower() for line in header_lines if (match := _SCALE.search(line))}
         rows = body[first_row:]
         usd = bool(_USD.search(header) or any(_USD.search(row) for row in rows if _label(row)[0] in _METRIC_BY_LABEL))
-        if (len(scales) > 1 or _ABBREVIATED_SCALE.search(header) or _FOREIGN_CURRENCY.search(header)
+        if (len(scales) > 1 or _UNSUPPORTED_SCALE.search(header) or _FOREIGN_CURRENCY.search(header)
                 or any(_FOREIGN_CURRENCY.search(row) for row in rows)):
             continue
         # Preserve existing filing support for an explicitly scaled $ table.
