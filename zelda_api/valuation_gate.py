@@ -16,7 +16,8 @@ from dataclasses import dataclass
 from decimal import Decimal
 
 from .disclaimers import VALUATION_MISSING_TABLE_NOTICE, VALUATION_REJECTED_TABLE_NOTICE
-from .financial_statements import _percent, inspect_income_statement, projection_page, statement_source
+from .financial_metrics import MONEY_FIGURE
+from .financial_statements import _percent, inspect_income_statement, projection_page, statement_source, valuation_historical_text
 from .utils import split_pages
 
 MIN_QUOTE_CHARS = 15
@@ -180,6 +181,17 @@ _NET_MARGIN_MENTION = re.compile(
 _SENTENCE = re.compile(r'(?:[^.!?\n]|[.!?](?=\d))+(?:[.!?]+(?!\d)\s*|$)')
 _SENTENCE_END = re.compile(r'^(.*?)([.!?]*)(\s*)$', re.DOTALL)
 MODEL_SECTIONS = ('business_overview', 'financial_summary', 'risk_report', 'valuation_summary')
+_PER_CUSTOMER_METRIC = re.compile(
+    r'\b(?:per\s+(?:paying\s+)?(?:customer|client|account|user|(?:machine\s+)?shop)s?|ARPC|ARPU)\b',
+    re.IGNORECASE,
+)
+_INFERRED_AMOUNT = re.compile(r'\b(?:impl(?:ied|ies|ying)|infer(?:red|s|ring)|back[- ]?calculat\w*|works?\s+back)\b',
+                              re.IGNORECASE)
+_PRIOR_REVENUE = re.compile(
+    r'\b(?:(?:prior|previous|last)[-‐‑– ]year(?:[’\x27]s)?\s+(?:annual\s+)?(?:revenue|sales)'
+    r'|(?:revenue|sales)\s+(?:for|in|from)\s+(?:the\s+)?(?:prior|previous|last)[-‐‑– ]year)\b',
+    re.IGNORECASE,
+)
 
 
 def _matching_net_margin(written, margins):
@@ -222,14 +234,56 @@ def govern_net_margin(text, statement):
     return '\n'.join(kept)
 
 
+def _stated_customer_amounts(raw_text):
+    amounts = set()
+    for _, page_text in split_pages(raw_text):
+        historical, _ = valuation_historical_text(page_text)
+        for sentence in _SENTENCE.findall(historical):
+            if _PER_CUSTOMER_METRIC.search(sentence):
+                amounts.update(_written_amounts(sentence))
+    return amounts
+
+
+def _written_amounts(text):
+    return {re.sub(r'[\s,]', '', match[0]).casefold() for match in MONEY_FIGURE.finditer(text)}
+
+
+def _omit_inferred_figures(text, stated_customer_amounts):
+    """Drop unsupported customer ratios and back-calculated prior-year amounts."""
+    lines = []
+    for line in text.splitlines():
+        kept = []
+        for sentence in _SENTENCE.findall(line):
+            amounts = _written_amounts(sentence)
+            if amounts and (
+                (_INFERRED_AMOUNT.search(sentence) and _PRIOR_REVENUE.search(sentence))
+                or (_PER_CUSTOMER_METRIC.search(sentence) and not amounts <= stated_customer_amounts)
+            ):
+                continue
+            kept.append(sentence)
+        remainder = ''.join(kept).strip()
+        # A removed risk sentence can leave only its list marker.
+        if remainder and not re.fullmatch(r'(?:\d+[.)]|[-*•])', remainder):
+            lines.append(remainder)
+        elif not line.strip():
+            lines.append('')
+    return '\n'.join(lines)
+
+
 def gate_valuation(sections, facts, statement, raw_text):
     """Keep a numeric range only when its revenue and its multiple both rest on evidence."""
     sections = dict(sections)
     # Model-written text first; the deterministic sections written below
     # carry their own citations.
+    stated_customer_amounts = None
     for field in MODEL_SECTIONS:
         if isinstance(sections.get(field), str):
-            sections[field] = govern_net_margin(sections[field], statement)
+            text = sections[field]
+            if _PER_CUSTOMER_METRIC.search(text) or (_INFERRED_AMOUNT.search(text) and _PRIOR_REVENUE.search(text)):
+                if stated_customer_amounts is None:
+                    stated_customer_amounts = _stated_customer_amounts(raw_text)
+                text = _omit_inferred_figures(text, stated_customer_amounts)
+            sections[field] = govern_net_margin(text, statement)
     if statement:
         sections['financial_summary'] = '\n'.join([
             statement.heading(), *statement.summary_lines(),

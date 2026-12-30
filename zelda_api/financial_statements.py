@@ -151,6 +151,22 @@ _PROJECTION_TITLE = re.compile(
     r'(?:income statement|statement of (?:income|operations)|profit\s*(?:and|&)\s*loss|p\s*&\s*l)\b',
     re.IGNORECASE | re.MULTILINE,
 )
+_FORECAST_SECTION = re.compile(
+    r'^(?:(?:financial|revenue|sales|operating)\s+)?(?:forecasts?|projections?|plans?|budgets?|outlook)\s*:?$',
+    re.IGNORECASE,
+)
+_FORECAST_TARGET = re.compile(
+    r'\b(?:(?:revenue|sales|earnings|growth|margin)\s+(?:targets?|guidance)|'
+    r'(?:expected|planned)\s+(?:annual\s+)?(?:revenue|sales|earnings))\b', re.IGNORECASE,
+)
+_ACTUAL_RESULTS = re.compile(rf'^(?:(?:FY\s*)?{_COLUMN_YEAR}\s+)?(?:actuals?|historical)\b', re.IGNORECASE)
+_ACTUAL_SECTION = re.compile(
+    rf'(?:(?:FY\s*)?{_COLUMN_YEAR}\s+)?(?:actuals?|historical)(?:\s+(?:results|financials|performance))?\s*:?',
+    re.IGNORECASE,
+)
+_INLINE_FIGURE = re.compile(r'[$€£¥]\s*\d|\b\d{1,3}(?:,\d{3})+\b|\d\s*%|\b\d+(?:\.\d+)?\s*(?:thousand|million|billion)\b',
+                             re.IGNORECASE)
+_VALUATION_SENTENCE_BREAK = re.compile(r'(?<=[.!?;])\s+')
 _LEGAL_NAME = re.compile(r'\b(?:LLC|LLP|LP|Inc|Corporation|Corp|Co|Ltd|Limited|PLC)\.?$', re.IGNORECASE)
 _CONTENTS_HEADING = re.compile(r'(?:table of )?contents\s*:?$', re.IGNORECASE)
 
@@ -167,6 +183,37 @@ def names_forecast(text):
 def projection_page(text):
     """An explicit projection title or estimated/planned/forecast year label."""
     return bool(_PROJECTION_TITLE.search(text) or _FORECAST_YEAR.search(text))
+
+
+def valuation_historical_text(text):
+    """Keep actual evidence on a mixed page and exclude its forecast lines.
+
+    A forecast heading or year-column row owns the following unlabeled
+    rows until the source marks them as actuals. A self-contained forecast
+    figure does not turn the rest of the page into a forecast section.
+    """
+    kept = []
+    in_forecast_section = False
+    omitted = False
+    for line in text.splitlines():
+        # Split an inline actual/forecast pair at sentence boundaries.
+        # Keep undecorated historical lines verbatim for page citations.
+        parts = _VALUATION_SENTENCE_BREAK.split(line) if names_forecast(line) or _FORECAST_TARGET.search(line) else [line]
+        for part in parts:
+            label = part.strip().lstrip('*•- ')
+            forecast_title = _PROJECTION_TITLE.match(label) or _FORECAST_SECTION.fullmatch(label)
+            if forecast_title or names_forecast(label) or _FORECAST_TARGET.search(label):
+                omitted = True
+                if forecast_title or not _INLINE_FIGURE.search(label):
+                    in_forecast_section = True
+                continue
+            if _ACTUAL_SECTION.fullmatch(label):
+                in_forecast_section = False
+            if in_forecast_section and label and not _ACTUAL_RESULTS.match(label):
+                omitted = True
+            else:
+                kept.append(part)
+    return '\n'.join(kept), omitted
 
 
 def _non_historical_heading(text):

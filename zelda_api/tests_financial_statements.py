@@ -497,12 +497,69 @@ class ValuationReportGateTests(TestCase):
             self.assertNotIn('error', self.pipeline._generate_valuation_report(doc, {'confidence': 0.5}))
             prompt = anthropic.return_value.messages.create.call_args.kwargs['messages'][0]['content']
         self.assertIn('Harbor Tools makes spindle kits.', prompt)
-        self.assertIn('Projection-labelled page omitted from historical evidence.', prompt)
+        self.assertIn('Forecast lines omitted from historical evidence.', prompt)
         self.assertNotIn('$999,999', prompt)
         self.assertNotIn('$900,000', prompt)
         report = BusinessValuationReport.objects.get(document=doc)
         self.assertEqual(report.business_overview, 'Harbor Tools makes kits.')
         self.assertIsNone(report.valuation_low)
+
+    def test_mixed_slide_supplies_its_actual_sales_and_customers_without_the_forecast(self):
+        actual = '2025 actual revenue was $240,000 from 85 machine shops.'
+        forecast = '2026E revenue target: $1,200,000.'
+        cases = (
+            f'{actual}\n{forecast}',
+            f'{forecast}\n{actual}',
+            f'{actual} {forecast}',
+            f'{actual.rstrip(".")}; {forecast}',
+            f'Projected Income Statement\n2026E 2027E\nRevenue $1,200,000 $2,000,000\nActual Results\n{actual}',
+            f'Projected Income Statement\n{actual}\nRevenue $1,200,000 $2,000,000',
+        )
+        for body in cases:
+            with self.subTest(body=body):
+                raw = f'{page_marker("page", 2)}\nTraction and outlook\n{body}\n'
+                doc = DocumentSource.objects.create(filename='mixed.pdf', source_entity='Harbor Tools',
+                                                    uploaded_by=self.user, document_type='business_valuation',
+                                                    raw_text_full=raw)
+                chunk = DocumentChunk.objects.create(
+                    document=doc, chunk_index=0, page_number=2, token_count=20, raw_text=body,
+                )
+                forecast_insight = IntelligenceInsight.objects.create(
+                    document=doc, category='Revenue', confidence_score=95, insight_text='Revenue $1,200,000',
+                )
+                forecast_insight.source_chunks.add(chunk)
+                with mock.patch('anthropic.Anthropic') as anthropic:
+                    anthropic.return_value.messages.create.return_value = claude_reply(
+                        financial_summary='Company-reported 2025 revenue was $240,000 from 85 machine shops (page 2).',
+                    )
+                    self.assertNotIn('error', self.pipeline._generate_valuation_report(doc, {'confidence': 0.5}))
+                    prompt = anthropic.return_value.messages.create.call_args.kwargs['messages'][0]['content']
+                self.assertIn('Text from page 2:', prompt)
+                self.assertIn(actual.rstrip('.'), prompt)
+                self.assertNotIn('$1,200,000', prompt)
+                self.assertNotIn('$2,000,000', prompt)
+                self.assertIn('Forecast lines omitted from historical evidence.', prompt)
+                report = BusinessValuationReport.objects.get(document=doc)
+                self.assertIn('85 machine shops', report.financial_summary)
+                self.assertIsNone(report.valuation_low)
+
+    def test_model_calculations_are_removed_but_stated_customer_prices_survive(self):
+        raw = (f'{page_marker("page", 2)}\n2025 actual revenue was $240,000 from 85 shops.\n'
+               'It grew 20%. Support plans cost $50 per customer.\n'
+               '2026E forecast revenue per customer is $2,800.\n')
+        report, _ = self.generate(raw, claude_reply(
+            financial_summary='Revenue rose 20%. This implies approximately $2,824 per customer. '
+                              'Support plans cost $50 per customer.',
+            risk_report='Revenue was $240,000 from 85 shops. Estimated revenue was $2,800 per customer. '
+                        'Implied prior-year revenue was approximately $200,000. Customer concentration is unclear.',
+        ))
+        self.assertIn('Revenue rose 20%.', report.financial_summary)
+        self.assertIn('$50 per customer', report.financial_summary)
+        self.assertNotIn('$2,824', report.financial_summary)
+        self.assertIn('Customer concentration is unclear.', report.risk_report)
+        self.assertIn('$240,000 from 85 shops', report.risk_report)
+        self.assertNotIn('$2,800', report.risk_report)
+        self.assertNotIn('$200,000', report.risk_report)
 
     def test_quote_from_a_projection_page_is_not_a_valuation_multiple(self):
         multiple = 'Comparable companies trade at 8x EV/Revenue.'

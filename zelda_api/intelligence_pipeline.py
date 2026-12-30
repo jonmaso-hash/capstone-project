@@ -205,7 +205,7 @@ EVIDENCE_LEVEL_INSTRUCTION = (
 # so the semantics can be read and tested without this file. See
 # zelda_api/financial_metrics.py and tests_financial_fact_semantics.py.
 from .financial_metrics import PRICING_TERMS, revenue_field_for, states_other_metric, unit_price
-from .financial_statements import names_deferred_revenue, names_forecast, projection_page
+from .financial_statements import names_deferred_revenue, names_forecast, valuation_historical_text
 from .capital_events import describes_capital_return
 
 
@@ -2150,13 +2150,15 @@ class ZeldaIntelligencePipelineV2:
                                    'and reporting columns.',
                 }
             else:
-                forecast_pages = {page for page, text in split_pages(raw_text) if projection_page(text)}
+                forecast_pages = {page for page, text in split_pages(raw_text) if valuation_historical_text(text)[1]}
                 if forecast_pages:
                     from django.db.models import Q
 
                     on_forecast_page = Q(page_number__in=forecast_pages - {None})
                     if None in forecast_pages:
                         on_forecast_page |= Q(page_number__isnull=True)
+                    # The saved insights can conflate rows on a mixed page.
+                    # Its actuals are supplied separately as source excerpts.
                     forecast_chunks = document_source.chunks.filter(on_forecast_page)
                     insights = insights.exclude(source_chunks__in=forecast_chunks)
                 structured_context = self._build_structured_context(document_source, insights, principal)
@@ -2196,8 +2198,8 @@ class ZeldaIntelligencePipelineV2:
             return {'error': f'Valuation report error: {str(e)}'}
 
     @staticmethod
-    def _valuation_excerpts(doc, principal):
-        """Bounded page text for document review when there is no verified statement."""
+    def _valuation_excerpts(doc, principal, *, mixed_only=False):
+        """Bounded historical source text from the authorized upload."""
         from .authorization import authorize
 
         if principal is None or not authorize(principal).text_permitted(doc):
@@ -2206,11 +2208,13 @@ class ZeldaIntelligencePipelineV2:
         excerpts = []
         for page, text in split_pages(doc.raw_text_full):
             label = f'Text from page {page}:' if page else 'Unpaginated text:'
-            if projection_page(text):
-                text = 'Projection-labelled page omitted from historical evidence.'
-            else:
-                text = '\n'.join(line for line in text.splitlines()
-                                 if not (names_deferred_revenue(line) or describes_capital_return(line))).strip()
+            text, omitted = valuation_historical_text(text)
+            if mixed_only and (not omitted or not text.strip()):
+                continue
+            text = '\n'.join(line for line in text.splitlines()
+                             if not (names_deferred_revenue(line) or describes_capital_return(line))).strip()
+            if omitted:
+                text = '\n'.join(filter(None, (text, 'Forecast lines omitted from historical evidence.')))
             if not text:
                 continue
             remaining -= len(label) + 3
@@ -2264,7 +2268,7 @@ class ZeldaIntelligencePipelineV2:
             k: v for k, v in facts.items()
             if k not in ('missing_fields', 'traction_signals', '_provenance', '_unavailable_evidence') and v is not None
         }, indent=2)
-        excerpts = '' if facts.get('verified_financials') else self._valuation_excerpts(doc, principal)
+        excerpts = self._valuation_excerpts(doc, principal, mixed_only=bool(facts.get('verified_financials')))
 
         system_prompt = """You are a senior M&A analyst preparing an evidence-grounded business
     valuation report for a business owner considering a sale.
@@ -2290,7 +2294,8 @@ class ZeldaIntelligencePipelineV2:
     Deferred revenue is never revenue, and a figure with no stated period is never annual revenue.
     verified_financials list only what Zelda verified; never say the documents omit a figure
     because it is absent from that list.
-    10. Do not compute ratios yourself. For historical revenue and margins, use the verified
+    10. Do not calculate metrics yourself, including per-customer averages or prior-year revenue
+    inferred from a growth rate. For historical revenue and margins, use the verified
     financials as authoritative. If they are absent, leave historical amounts and margins out of
     the risk and overview sections. Never treat forecasts or budget figures as actual results.
     11. A share repurchase (buyback) authorization or a dividend returns capital to shareholders.
