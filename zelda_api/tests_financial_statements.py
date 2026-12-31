@@ -578,6 +578,7 @@ class ValuationReportGateTests(TestCase):
              'sold $240,000 in 2025.'),
             ('2025 revenue was $240,000 and we project $1.2 million in 2026.', '2025 revenue was $240,000'),
             ('2025 revenue was $240,000, and we expect $1.2 million in 2026.', '2025 revenue was $240,000'),
+            ('Forecast\nSold $240,000 in 2025, on track for $1.2 million in 2026.', 'Sold $240,000 in 2025'),
         )
         for body, actual in cases:
             with self.subTest(body=body):
@@ -630,6 +631,85 @@ class ValuationReportGateTests(TestCase):
                     self.assertIn('2025 revenue was $240,000', prompt)
                     self.assertNotIn('$1.2 million', prompt)
                     self.assertIsNone(report.valuation_low)
+
+    @mock.patch('zelda_api.financial_statements.timezone.localdate', return_value=date(2026, 12, 30))
+    def test_merged_columns_only_supply_the_unambiguous_dated_actual(self, _localdate):
+        actual = 'Sold $240,000 to 85 shops in 2025'
+        for tail in ('Revenue $1,200,000', '2026 Forecast Revenue $1,200,000'):
+            body = f'Traction 2026 Forecast\n{actual} {tail}'
+            raw = f'{page_marker("page", 2)}\n{body}'
+            with self.subTest(tail=tail):
+                doc = DocumentSource.objects.create(
+                    filename='two-columns.pdf', source_entity='Harbor Tools', uploaded_by=self.user,
+                    document_type='business_valuation', raw_text_full=raw,
+                )
+                chunk = DocumentChunk.objects.create(
+                    document=doc, chunk_index=0, page_number=2, token_count=20, raw_text=body,
+                )
+                insight = IntelligenceInsight.objects.create(
+                    document=doc, category='Revenue', confidence_score=95, insight_text='Revenue $1,200,000',
+                )
+                insight.source_chunks.add(chunk)
+                with mock.patch('anthropic.Anthropic') as anthropic:
+                    anthropic.return_value.messages.create.return_value = claude_reply(
+                        financial_summary='Company-reported 2025 revenue of $240,000 from 85 shops (page 2).',
+                    )
+                    self.assertNotIn('error', self.pipeline._generate_valuation_report(doc, {'confidence': 0.5}))
+                    prompt = anthropic.return_value.messages.create.call_args.kwargs['messages'][0]['content']
+                self.assertIn(actual, prompt)
+                self.assertNotIn('$1,200,000', prompt)
+                report = BusinessValuationReport.objects.get(document=doc)
+                self.assertIn('$240,000', report.financial_summary)
+                self.assertIsNone(report.valuation_low)
+
+    @mock.patch('zelda_api.financial_statements.timezone.localdate', return_value=date(2026, 12, 30))
+    def test_historical_headings_restore_dated_revenue_without_reopening_forecasts(self, _localdate):
+        cases = (
+            ('Traction', '2025 revenue: $240,000 from 85 machine shops.'),
+            ('Customers', '85 machine shops bought $240,000 of tooling from us in 2025.'),
+            ('Results', 'Revenue of $240,000 in 2025.'),
+            ('Past Performance', 'Our 2025 sales were $240,000.'),
+            ('2025 Results', 'Revenue: $240,000.'),
+            ('2025', 'Revenue: $240,000.'),
+        )
+        for heading, actual in cases:
+            with self.subTest(heading=heading):
+                raw = (f'{page_marker("page", 2)}\nOutlook\n2026 revenue $1,200,000\n'
+                       f'{heading}\n{actual}\nKey Assumptions\n2026 revenue $2,000,000')
+                report, prompt = self.generate(raw, claude_reply(
+                    financial_summary='Company-reported 2025 revenue of $240,000 (page 2).',
+                ))
+                self.assertIn(f'{heading}\n{actual}', prompt)
+                self.assertNotIn('$1,200,000', prompt)
+                self.assertNotIn('$2,000,000', prompt)
+                self.assertIn('$240,000', report.financial_summary)
+                self.assertIsNone(report.valuation_low)
+
+    @mock.patch('zelda_api.financial_statements.timezone.localdate', return_value=date(2026, 12, 30))
+    def test_forward_phrasing_and_ambiguous_forecast_rows_are_excluded(self, _localdate):
+        cases = (
+            'Revenue is expected to reach $1.2 million in 2026.',
+            'Sales will double to $1.2 million in 2026.',
+            'We should reach $1.2 million in 2026.',
+            'Revenue of $1.2 million next year.',
+            'Targeting $1.2 million in 2026.',
+            'Aiming for $1.2 million in 2026.',
+            'Forecast\nGenerated $1.2 million in 2026.',
+            'Forecast\nSold $1.2 million with 40% margins.',
+            'Forecast\nSold $1.2 million to 2025 machine shops.',
+            'Forecast\nClosed $2,000,000 in new contracts.',
+            'Forecast\nTraction\n2025 revenue: $240,000\n2026 revenue: $1.2 million',
+            'Forecast\nSold $1.2 million and $2,000,000 in 2025.',
+        )
+        for body in cases:
+            with self.subTest(body=body):
+                raw = f'{page_marker("page", 2)}\nHarbor Tools makes spindle kits.\n{body}'
+                _, prompt = self.generate(raw, claude_reply())
+                self.assertIn('Harbor Tools makes spindle kits.', prompt)
+                for excluded in ('$1.2 million', '$2,000,000', '40% margins'):
+                    self.assertNotIn(excluded, prompt)
+                if '$240,000' in body:
+                    self.assertIn('2025 revenue: $240,000', prompt)
 
     def test_mixed_year_table_keeps_only_aligned_actual_cells(self):
         tables = (
