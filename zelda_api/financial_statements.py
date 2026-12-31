@@ -276,19 +276,25 @@ _AMOUNT_LINK = re.compile(
     r'|\b(?:and|or|but|with|including|representing|generating|at an average of)\b\s*(?:(?:a|an|about)\s+)*$',
     re.IGNORECASE,
 )
-_DETACHED_METRIC = re.compile(
-    r'\b(?:(?:annual|total|net|gross|recurring)\s+)*(?:revenue|sales|ARR|MRR|EBITDA|bookings|pipeline)'
-    r'\s*(?:of\s*|:\s*)?$',
+_METRIC_NAME = (r'(?:(?:annual|total|net|gross|operating|recurring)\s+)*'
+                r'(?:revenue|sales|ARR|MRR|EBITDA|bookings|pipeline|income|profit|loss|margin)')
+_METRIC_END = r'\s*(?:of\s*|:\s*)?$'
+_DETACHED_METRIC = re.compile(rf'\b{_METRIC_NAME}{_METRIC_END}', re.IGNORECASE)
+_PROJECTED_METRIC = re.compile(
+    rf'\b(?:(?:projected|expected|planned|forecast(?:ed)?|targets?|targeted|goals?)(?:\s*:\s*|\s+){_METRIC_NAME}'
+    rf'|{_METRIC_NAME}\s+(?:targets?|goals?|guidance)){_METRIC_END}',
     re.IGNORECASE,
 )
 _LINKED_ACTUAL_METRIC = re.compile(
-    r'\s*(?:,\s*(?:(?:and|with)\s+)?|(?:and|with)\s+)'
-    r'(?:(?:a|an)\s+)?(?:net revenue|gross profit|(?:gross|net|operating) margin|EBITDA)\s*(?:of\s*|:\s*)?',
+    r'\s*(?:[,:]\s*|\b(?:for|with|and)\s+)'
+    rf'(?:(?:(?:then|also)\s+)?(?:{_REALIZED_VERB}|reported\b|posted\b|incurred\b)\s+)?'
+    rf'(?:(?:a|an|the)\s+)?{_METRIC_NAME}{_METRIC_END}',
     re.IGNORECASE,
 )
 _DATED_AMOUNT_DETAIL = re.compile(r'^\s*,?\s*(?:with|including|or|representing|an average of|averaging)\b'
                                   r'\s*(?:(?:a|an|about)\s+)*$',
                                   re.IGNORECASE)
+_DANGLING_CLAUSE_LINK = re.compile(r'(?:[\s,:;]+(?:and|or|but|with|for|of|to|in|a|an)\b)+$', re.IGNORECASE)
 _INLINE_FIGURE = re.compile(r'[$€£¥]\s*\d|\b\d{1,3}(?:,\d{3})+\b|\d\s*%|\b\d+(?:\.\d+)?\s*(?:thousand|million|billion)\b',
                              re.IGNORECASE)
 _VALUATION_SENTENCE_BREAK = re.compile(
@@ -462,8 +468,10 @@ def _completed_sentence_amounts(line, amounts, current_year):
             gap = line[left.end():right.start()]
             # A disconnected value can still follow a dated sentence on a
             # merged PDF row. Its period cannot come from the earlier clause.
-            actual_detail = _LINKED_ACTUAL_METRIC.fullmatch(gap)
-            metric = None if actual_detail else _DETACHED_METRIC.search(gap)
+            # A connector must introduce the metric itself. A connector
+            # earlier in the gap can belong to customer counts or other prose.
+            actual_detail = _LINKED_ACTUAL_METRIC.search(gap)
+            metric = _PROJECTED_METRIC.search(gap) or (None if actual_detail else _DETACHED_METRIC.search(gap))
             separate = metric or _CLAUSE_BREAK.search(gap) or names_forecast(gap) or _FORECAST_TARGET.search(gap)
             linked = not separate and (
                 actual_detail or _AMOUNT_LINK.search(gap) or right[0].lstrip().startswith('(')
@@ -524,7 +532,8 @@ def _dated_amount_clauses(line, current_year):
             periods.add(int(suffix['year'] or suffix['parenthesized']))
             end += suffix.end()
         previous_end = _amount_detail_end(line, end, next_start)
-        if not periods and last_dated_end == incoming_start and _DATED_AMOUNT_DETAIL.fullmatch(before):
+        if (not periods and last_dated_end == incoming_start == start
+                and (_DATED_AMOUNT_DETAIL.fullmatch(before) or _LINKED_ACTUAL_METRIC.fullmatch(before))):
             detail = line[last_dated_start:previous_end].strip(' ,.;|')
             if not (names_forecast(detail) or _FORECAST_TARGET.search(detail)):
                 clauses[-1] = detail
@@ -548,7 +557,7 @@ def _dated_amount_clauses(line, current_year):
 
     if not found_completed_period or covered_count == len(amounts):
         return (line,)
-    return tuple(clauses)
+    return tuple(_DANGLING_CLAUSE_LINK.sub('', clause.rstrip(' \t,:')) for clause in clauses)
 
 
 def _historical_line(line, current_year, *, under_historical_heading, heading_year):

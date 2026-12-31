@@ -902,6 +902,44 @@ class ValuationReportGateTests(TestCase):
                 self.assertIn(f'\n{actual}\n', prompt)
 
     @mock.patch('zelda_api.financial_statements.timezone.localdate', return_value=date(2026, 12, 31))
+    def test_dated_sentences_keep_attached_revenue_and_income_figures(self, _localdate):
+        for actual in (
+            'In 2025 we sold 4,000 inserts for total sales of $240,000.',
+            'In 2025 we sold 2,500 kits and 1,500 inserts for revenue of $240,000.',
+            'In 2025 we sold $240,000 of tooling and recorded a net loss of $35,000.',
+            'In 2025 we sold 4,000 inserts, revenue of $240,000.',
+            'In 2025 we sold 4,000 inserts with sales of $240,000.',
+            'In 2025 we sold 4,000 inserts for annual revenue of $240,000.',
+            'In 2025 we sold 4,000 inserts: revenue $240,000.',
+            'In 2025 we sold 4,000 inserts for total sales of €240,000.',
+            'In 2025 we sold 4,000 inserts for total sales of $240,000 to 85 shops.',
+            'In 2025 we sold 4,000 inserts at $60 each for $240,000 in revenue and EBITDA of $30,000.',
+            'Revenue was $240,000 in 2025, EBITDA $30,000.',
+        ):
+            with self.subTest(actual=actual):
+                raw = f'{page_marker("page", 2)}\nTraction Vision\n{actual}'
+                _, prompt = self.generate(raw, claude_reply())
+                self.assertIn(f'\n{actual}\n', prompt)
+
+    @mock.patch('zelda_api.financial_statements.timezone.localdate', return_value=date(2026, 12, 31))
+    def test_projected_labels_and_sentence_breaks_end_metric_inheritance_cleanly(self, _localdate):
+        sales = 'In 2025 we sold $240,000'
+        count = 'In 2025 we sold 4,000 inserts'
+        for mixed, actual in (
+            (f'{count} for projected total sales of $1,200,000.', count),
+            (f'{sales} and revenue goal of $1,200,000.', sales),
+            (f'{sales} with net revenue target of $1,200,000.', sales),
+            (f'{sales}: projected revenue $1,200,000.', sales),
+            (f'{sales} Goal: Revenue $1,200,000.', sales),
+            ('Revenue was $240,000 in 2025. And EBITDA $1,200,000.', 'Revenue was $240,000 in 2025'),
+        ):
+            with self.subTest(mixed=mixed):
+                raw = f'{page_marker("page", 2)}\nTraction Vision\n{mixed}'
+                _, prompt = self.generate(raw, claude_reply())
+                self.assertIn(f'\n{actual}\n', prompt)
+                self.assertNotIn('$1,200,000', prompt)
+
+    @mock.patch('zelda_api.financial_statements.timezone.localdate', return_value=date(2026, 12, 31))
     def test_reversed_merge_gives_the_introductory_year_to_the_following_clause(self, _localdate):
         for actual in (
             'In 2025 we sold $240,000 to 85 shops',
