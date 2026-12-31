@@ -768,6 +768,56 @@ class ValuationReportGateTests(TestCase):
         for excluded in ('$1.2 million', '$2,000,000', '$30,000'):
             self.assertNotIn(excluded, prompt)
 
+    @mock.patch('zelda_api.financial_statements.timezone.localdate', return_value=date(2026, 12, 31))
+    def test_introductory_completed_year_covers_the_full_history_sentence(self, _localdate):
+        sentences = (
+            'In 2025 we sold 4,000 inserts at $60 each for $240,000 in revenue.',
+            'In 2025, we signed 85 shops and booked $240,000 in revenue.',
+            'In 2025 we raised $500,000 and sold $240,000 of tooling.',
+        )
+        for title in ('Traction', 'Financial Goals'):
+            for sentence in sentences:
+                with self.subTest(title=title, sentence=sentence):
+                    raw = f'{page_marker("page", 2)}\n{title}\n{sentence}'
+                    report, prompt = self.generate(raw, claude_reply(
+                        financial_summary='Company-reported 2025 revenue was $240,000.',
+                    ))
+                    self.assertIn(sentence, prompt)
+                    self.assertIn('$240,000', report.financial_summary)
+
+    @mock.patch('zelda_api.financial_statements.timezone.localdate', return_value=date(2026, 12, 31))
+    def test_merged_row_leaves_independent_pricing_and_dated_details_intact(self, _localdate):
+        cases = (
+            'Basic plan $49 per month; 85 shops subscribed in 2025',
+            'Sold $240,000 in 2025, or $2,824 per shop.',
+            'Sold $240,000 in 2025, with a 40% gross margin.',
+            'Revenue was $180,000 (2024) and $240,000 (2025).',
+        )
+        for row in cases:
+            with self.subTest(row=row):
+                raw = f'{page_marker("page", 2)}\nTraction\n{row}'
+                _, prompt = self.generate(raw, claude_reply())
+                self.assertIn(row, prompt)
+
+    @mock.patch('zelda_api.financial_statements.timezone.localdate', return_value=date(2026, 12, 31))
+    def test_merge_filter_respects_sentence_boundaries_and_standalone_amounts(self, _localdate):
+        sentence = 'In 2025 we raised $500,000 and sold $240,000 of tooling.'
+        actual = 'Sold $240,000 to 85 shops in 2025'
+        introductory = 'In 2025 we sold $240,000 to 85 shops'
+        cases = (
+            (f'{sentence} Revenue $1,200,000', sentence),
+            (f'Revenue $1,200,000 per month; {actual}', actual),
+            (f'{introductory} Revenue of $1,200,000', introductory),
+            (f'{introductory} and forecast ARR of $1,200,000', introductory),
+        )
+        for row, retained in cases:
+            with self.subTest(row=row):
+                raw = f'{page_marker("page", 2)}\nTraction Vision\n{row}'
+                _, prompt = self.generate(raw, claude_reply())
+                self.assertIn(f'Traction Vision\n{retained}\n', prompt)
+                self.assertNotIn('$1,200,000', prompt)
+                self.assertNotIn('per month;', prompt)
+
     @mock.patch('zelda_api.financial_statements.timezone.localdate', return_value=date(2026, 12, 30))
     def test_forecast_sections_accept_completed_period_revenue_stated_in_prose(self, _localdate):
         actuals = (
