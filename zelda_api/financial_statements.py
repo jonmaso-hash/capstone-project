@@ -517,9 +517,20 @@ def _completed_sentence_amounts(line, amounts, current_year):
         if not opening:
             continue
         year = int(opening['year'])
-        if year >= current_year or _result_years(sentence) != {year}:
+        if year >= current_year:
             continue
         covered = [amount for amount in amounts if start <= amount.start() < end]
+        if _result_years(sentence) != {year}:
+            # A forward period on a later amount does not erase the dated prefix.
+            forward = next(
+                (amount for index, amount in enumerate(covered[1:], start=1)
+                 if _amount_has_forward_period(
+                     line, amount, covered[index + 1].start() if index + 1 < len(covered) else end, current_year,
+                 )),
+                None,
+            )
+            if forward is None or _result_years(line[start:forward.start()]) != {year}:
+                continue
         has_sales = False
         for index, (left, right) in enumerate(zip(covered, covered[1:]), start=1):
             gap = line[left.end():right.start()]
@@ -537,7 +548,8 @@ def _completed_sentence_amounts(line, amounts, current_year):
                 or (gap.strip() == ',' and right[0].rstrip().endswith('%'))
             ):
                 continue
-            end = left.end() + detached.start() if detached else _amount_detail_end(line, left.end(), right.start())
+            boundary = detached or metric
+            end = left.end() + boundary.start() if boundary else _amount_detail_end(line, left.end(), right.start())
             covered = covered[:index]
             break
         sentences.update((amount.start(), (start, end)) for amount in covered)

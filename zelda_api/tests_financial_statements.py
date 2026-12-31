@@ -971,15 +971,19 @@ class ValuationReportGateTests(TestCase):
 
     @mock.patch('zelda_api.financial_statements.timezone.localdate', return_value=date(2026, 12, 31))
     def test_forward_period_applies_only_to_its_own_amount(self, _localdate):
-        actual = 'In 2025 we sold $240,000'
-        for tail in (
-            ' with revenue of $1,200,000 by 2027.',
-            ', with ARR of $1,200,000 next year.',
-            ' and recorded a net loss of $1,200,000 by FY2027.',
-            ' and gross profit of $1,200,000 next fiscal year.',
-            ', with ARR of $1,200,000 in revenue next calendar year.',
-            ' with sales of $1,200,000 (2027).',
-        ):
+        sales = 'In 2025 we sold $240,000'
+        sales_with_count = 'In 2025 we sold 4,000 inserts for sales of $240,000'
+        cases = (
+            (sales, ' with revenue of $1,200,000 by 2027.'),
+            (sales, ', with ARR of $1,200,000 next year.'),
+            (sales, ' and recorded a net loss of $1,200,000 by FY2027.'),
+            (sales, ' and gross profit of $1,200,000 next fiscal year.'),
+            (sales, ', with ARR of $1,200,000 in revenue next calendar year.'),
+            (sales, ' with sales of $1,200,000 (2027).'),
+            (sales_with_count, ', with ARR of $1,200,000 by 2027.'),
+            (sales_with_count, ', with ARR of $1,200,000 next year.'),
+        )
+        for actual, tail in cases:
             with self.subTest(tail=tail):
                 raw = f'{page_marker("page", 2)}\nTraction\n{actual}{tail}'
                 _, prompt = self.generate(raw, claude_reply())
