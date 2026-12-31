@@ -891,7 +891,7 @@ class ValuationReportGateTests(TestCase):
         for actual in (
             'In 2025 we had revenue of $240,000 and EBITDA of $30,000.',
             'In 2025 we sold $240,000, gross margin 40% and EBITDA $30,000.',
-            'In 2025 we sold $240,000 with net revenue of $200,000.',
+            'In 2025 we sold $240,000 with net revenue of $200,000 in 2025.',
             'In 2025 we sold $240,000 and gross profit of $60,000.',
             'In 2025 we sold $240,000 of which $60,000 was from repeat buyers.',
             'In 2025 we sold $240,000 and then spent $180,000.',
@@ -938,6 +938,67 @@ class ValuationReportGateTests(TestCase):
                 _, prompt = self.generate(raw, claude_reply())
                 self.assertIn(f'\n{actual}\n', prompt)
                 self.assertNotIn('$1,200,000', prompt)
+
+    @mock.patch('zelda_api.financial_statements.timezone.localdate', return_value=date(2026, 12, 31))
+    def test_connectors_do_not_give_merged_financial_columns_a_period(self, _localdate):
+        sales = 'In 2025 we sold $240,000'
+        customer_sales = 'In 2025, we sold $240,000 to 85 shops'
+        distributor_sales = f'{sales} to shops and distributors'
+        cases = (
+            (customer_sales, ', Revenue $1,200,000', '$1,200,000'),
+            (f'{sales} to shops', ' with ARR $1,200,000', '$1,200,000'),
+            (customer_sales, ': Revenue $1,200,000', '$1,200,000'),
+            (distributor_sales, ' and Annual Revenue $1,200,000', '$1,200,000'),
+            (customer_sales, ', Net Income $400,000', '$400,000'),
+            (customer_sales, ', Gross Profit $600,000', '$600,000'),
+            (customer_sales, ', Sales $1,200,000', '$1,200,000'),
+            (customer_sales, ' with MRR of $1,200,000', '$1,200,000'),
+            (customer_sales, ' and Bookings of $1,200,000', '$1,200,000'),
+            (sales, ' with net revenue of $1,200,000.', '$1,200,000'),
+            ('Revenue was $240,000 in 2025', ', Net Income $400,000.', '$400,000'),
+        )
+        for heading in ('Traction Vision', 'Traction Outlook'):
+            for actual, tail, excluded in cases:
+                with self.subTest(heading=heading, tail=tail):
+                    raw = f'{page_marker("page", 2)}\n{heading}\n{actual}{tail}'
+                    report, prompt = self.generate(raw, claude_reply(
+                        financial_summary='Company-reported sales were $240,000 in 2025 (page 2).',
+                    ))
+                    self.assertIn(f'\n{actual}\n', prompt)
+                    self.assertNotIn(excluded, prompt)
+                    self.assertIn('$240,000', report.financial_summary)
+                    self.assertIsNone(report.valuation_low)
+
+    @mock.patch('zelda_api.financial_statements.timezone.localdate', return_value=date(2026, 12, 31))
+    def test_forward_period_applies_only_to_its_own_amount(self, _localdate):
+        actual = 'In 2025 we sold $240,000'
+        for tail in (
+            ' with revenue of $1,200,000 by 2027.',
+            ', with ARR of $1,200,000 next year.',
+            ' and recorded a net loss of $1,200,000 by FY2027.',
+            ' and gross profit of $1,200,000 next fiscal year.',
+            ', with ARR of $1,200,000 in revenue next calendar year.',
+            ' with sales of $1,200,000 (2027).',
+        ):
+            with self.subTest(tail=tail):
+                raw = f'{page_marker("page", 2)}\nTraction\n{actual}{tail}'
+                _, prompt = self.generate(raw, claude_reply())
+                self.assertIn(f'\n{actual}\n', prompt)
+                self.assertNotIn('$1,200,000', prompt)
+
+    @mock.patch('zelda_api.financial_statements.timezone.localdate', return_value=date(2026, 12, 31))
+    def test_completed_period_covers_totals_after_counts_and_attributed_metrics(self, _localdate):
+        for actual in (
+            'In 2025 we sold 4,000 inserts at $60 each for total sales of $240,000.',
+            'In 2025 we sold $240,000 and posted EBITDA of $30,000.',
+            'In 2025 we sold $240,000 and incurred a loss of $35,000.',
+            'In 2025 we sold $240,000 and reported operating income $20,000.',
+            'In 2025 we sold $240,000 with gross margin of 40%.',
+        ):
+            with self.subTest(actual=actual):
+                raw = f'{page_marker("page", 2)}\nTraction\n{actual}'
+                _, prompt = self.generate(raw, claude_reply())
+                self.assertIn(f'\n{actual}\n', prompt)
 
     @mock.patch('zelda_api.financial_statements.timezone.localdate', return_value=date(2026, 12, 31))
     def test_reversed_merge_gives_the_introductory_year_to_the_following_clause(self, _localdate):

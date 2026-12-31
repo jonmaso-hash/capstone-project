@@ -276,8 +276,18 @@ _AMOUNT_LINK = re.compile(
     r'|\b(?:and|or|but|with|including|representing|generating|at an average of)\b\s*(?:(?:a|an|about)\s+)*$',
     re.IGNORECASE,
 )
-_METRIC_NAME = (r'(?:(?:annual|total|net|gross|operating|recurring)\s+)*'
-                r'(?:revenue|sales|ARR|MRR|EBITDA|bookings|pipeline|income|profit|loss|margin)')
+_METRIC_MODIFIERS = r'(?:(?:annual|total|net|gross|operating|recurring)\s+)*'
+_REVENUE_METRIC = rf'{_METRIC_MODIFIERS}(?:revenue|sales|ARR|MRR|bookings)'
+_METRIC_NAME = rf'(?:{_REVENUE_METRIC}|{_METRIC_MODIFIERS}(?:EBITDA|pipeline|income|profit|loss|margin))'
+_REVENUE_LABEL = re.compile(_REVENUE_METRIC, re.IGNORECASE)
+_REVENUE_AMOUNT_PREFIX = re.compile(
+    rf'\b{_REVENUE_METRIC}\s*(?:(?:of|was|were|totaled|totalled|reached)\s+|:\s*)?$',
+    re.IGNORECASE,
+)
+_SALES_AMOUNT_PREFIX = re.compile(
+    r'\b(?:sold|booked|earned|generated)\s+(?:(?:about|approximately|roughly|nearly|over|under)\s+)?$',
+    re.IGNORECASE,
+)
 _METRIC_END = r'\s*(?:of\s*|:\s*)?$'
 _DETACHED_METRIC = re.compile(rf'\b{_METRIC_NAME}{_METRIC_END}', re.IGNORECASE)
 _PROJECTED_METRIC = re.compile(
@@ -286,9 +296,18 @@ _PROJECTED_METRIC = re.compile(
     re.IGNORECASE,
 )
 _LINKED_ACTUAL_METRIC = re.compile(
-    r'\s*(?:[,:]\s*|\b(?:for|with|and)\s+)'
-    rf'(?:(?:(?:then|also)\s+)?(?:{_REALIZED_VERB}|reported\b|posted\b|incurred\b)\s+)?'
-    rf'(?:(?:a|an|the)\s+)?{_METRIC_NAME}{_METRIC_END}',
+    r'\s*(?P<connector>[,:]\s*|\b(?:for|with|and)\s+)'
+    rf'(?P<verb>(?:(?:then|also)\s+)?(?:{_REALIZED_VERB}|reported\b|posted\b|incurred\b)\s+)?'
+    rf'(?:(?:a|an|the)\s+)?(?P<metric>{_METRIC_NAME})\s*(?:(?P<of>of)\s*|:\s*)?$',
+    re.IGNORECASE,
+)
+_ENDS_WITH_PERIOD = re.compile(
+    rf'(?:\b(?:in|during|for|as of)\s+(?:FY\s*)?{_COLUMN_YEAR}|\(\s*(?:FY\s*)?{_COLUMN_YEAR}\s*\))$',
+    re.IGNORECASE,
+)
+_FOLLOWING_FORWARD_PERIOD = re.compile(
+    rf'^\s*[,(-]?\s*(?:next\s+(?:fiscal\s+|calendar\s+)?year\b'
+    rf'|(?:(?:in|by|during|for|as of)\s+)?(?:FY\s*)?(?P<year>{_COLUMN_YEAR})(?=[EPF]?\b))',
     re.IGNORECASE,
 )
 _DATED_AMOUNT_DETAIL = re.compile(r'^\s*,?\s*(?:with|including|or|representing|an average of|averaging)\b'
@@ -447,6 +466,43 @@ def _amount_detail_end(line, end, stop):
     return end
 
 
+def _sales_amount(line, amount, start, stop):
+    """Identify a sales total without mistaking a count or a unit price for one."""
+    if _AMOUNT_RATE_DETAIL.match(line, amount.end(), stop):
+        return False
+    before = line[start:amount.start()]
+    if _REVENUE_AMOUNT_PREFIX.search(before) or _AMOUNT_KIND_DETAIL.match(line, amount.end(), stop):
+        return True
+    return bool(re.search(r'[$€£¥]', amount[0]) and _SALES_AMOUNT_PREFIX.search(before))
+
+
+def _links_actual_metric(match, *, has_sales, previous_value, value, after_period=False):
+    """Require more than a connector to attach a second financial figure."""
+    if not match:
+        return False
+    metric = match['metric'].lower()
+    connector = match['connector'].strip().lower()
+    if _REVENUE_LABEL.fullmatch(metric):
+        return not has_sales
+    if metric.endswith('pipeline'):
+        return False
+    if match['verb'] or (match['of'] and connector in ('and', 'with', 'for')):
+        return True
+    if metric == 'gross margin' and value.rstrip().endswith('%'):
+        return True
+    # Compact EBITDA captions can follow a trailing period or a connected margin.
+    return metric == 'ebitda' and (
+        (after_period and connector == ',')
+        or (previous_value.rstrip().endswith('%') and connector == 'and')
+    )
+
+
+def _amount_has_forward_period(line, amount, stop, current_year):
+    end = _amount_detail_end(line, amount.end(), stop)
+    period = _FOLLOWING_FORWARD_PERIOD.match(line, end, stop)
+    return bool(period and (period['year'] is None or int(period['year']) >= current_year))
+
+
 def _completed_sentence_amounts(line, amounts, current_year):
     """Map connected amounts to the same verbatim, explicitly dated sentence."""
     sentences = {}
@@ -464,23 +520,26 @@ def _completed_sentence_amounts(line, amounts, current_year):
         if year >= current_year or _result_years(sentence) != {year}:
             continue
         covered = [amount for amount in amounts if start <= amount.start() < end]
+        has_sales = False
         for index, (left, right) in enumerate(zip(covered, covered[1:]), start=1):
             gap = line[left.end():right.start()]
-            # A disconnected value can still follow a dated sentence on a
-            # merged PDF row. Its period cannot come from the earlier clause.
-            # A connector must introduce the metric itself. A connector
-            # earlier in the gap can belong to customer counts or other prose.
-            actual_detail = _LINKED_ACTUAL_METRIC.search(gap)
-            metric = _PROJECTED_METRIC.search(gap) or (None if actual_detail else _DETACHED_METRIC.search(gap))
-            separate = metric or _CLAUSE_BREAK.search(gap) or names_forecast(gap) or _FORECAST_TARGET.search(gap)
-            linked = not separate and (
-                actual_detail or _AMOUNT_LINK.search(gap) or right[0].lstrip().startswith('(')
-                or (gap.strip() == ',' and right[0].rstrip().endswith('%'))
+            next_start = covered[index + 1].start() if index + 1 < len(covered) else end
+            has_sales |= _sales_amount(line, left, start, right.start())
+            metric = _LINKED_ACTUAL_METRIC.search(gap)
+            attached = _links_actual_metric(metric, has_sales=has_sales, previous_value=left[0], value=right[0])
+            detached = _PROJECTED_METRIC.search(gap) or (None if attached else metric or _DETACHED_METRIC.search(gap))
+            separate = (
+                detached or _CLAUSE_BREAK.search(gap) or names_forecast(gap) or _FORECAST_TARGET.search(gap)
+                or _amount_has_forward_period(line, right, next_start, current_year)
             )
-            if not linked:
-                end = left.end() + metric.start() if metric else _amount_detail_end(line, left.end(), right.start())
-                covered = covered[:index]
-                break
+            if not separate and (
+                attached or _AMOUNT_LINK.search(gap) or right[0].lstrip().startswith('(')
+                or (gap.strip() == ',' and right[0].rstrip().endswith('%'))
+            ):
+                continue
+            end = left.end() + detached.start() if detached else _amount_detail_end(line, left.end(), right.start())
+            covered = covered[:index]
+            break
         sentences.update((amount.start(), (start, end)) for amount in covered)
     return sentences
 
@@ -504,6 +563,7 @@ def _dated_amount_clauses(line, current_year):
     covered_count = 0
     previous_end = 0
     last_dated_start, last_dated_end = 0, None
+    last_dated_has_sales = False
     found_completed_period = False
     for index, amount in enumerate(amounts):
         next_start = amounts[index + 1].start() if index + 1 < len(amounts) else len(line)
@@ -513,6 +573,8 @@ def _dated_amount_clauses(line, current_year):
                 clauses.append(line[start:end].rstrip())
                 previous_end = end
                 last_dated_start, last_dated_end = start, end
+                last_dated_has_sales = False
+            last_dated_has_sales |= _sales_amount(line, amount, start, end)
             covered_count += 1
             found_completed_period = True
             continue
@@ -532,14 +594,22 @@ def _dated_amount_clauses(line, current_year):
             periods.add(int(suffix['year'] or suffix['parenthesized']))
             end += suffix.end()
         previous_end = _amount_detail_end(line, end, next_start)
-        if (not periods and last_dated_end == incoming_start == start
-                and (_DATED_AMOUNT_DETAIL.fullmatch(before) or _LINKED_ACTUAL_METRIC.fullmatch(before))):
-            detail = line[last_dated_start:previous_end].strip(' ,.;|')
-            if not (names_forecast(detail) or _FORECAST_TARGET.search(detail)):
-                clauses[-1] = detail
-                last_dated_end = previous_end
-                covered_count += 1
-                continue
+        if _amount_has_forward_period(line, amount, next_start, current_year):
+            continue
+        if not periods and last_dated_end == incoming_start == start:
+            attached = _links_actual_metric(
+                _LINKED_ACTUAL_METRIC.fullmatch(before), has_sales=last_dated_has_sales,
+                previous_value=amounts[index - 1][0], value=amount[0],
+                after_period=bool(_ENDS_WITH_PERIOD.search(line[last_dated_start:start])),
+            )
+            if attached or _DATED_AMOUNT_DETAIL.fullmatch(before):
+                detail = line[last_dated_start:previous_end].strip(' ,.;|')
+                if not (names_forecast(detail) or _FORECAST_TARGET.search(detail)):
+                    clauses[-1] = detail
+                    last_dated_end = previous_end
+                    last_dated_has_sales |= _sales_amount(line, amount, last_dated_start, previous_end)
+                    covered_count += 1
+                    continue
         if not any(year < current_year for year in periods):
             continue
         found_completed_period = True
@@ -553,6 +623,7 @@ def _dated_amount_clauses(line, current_year):
                 continue
         clauses.append(clause)
         last_dated_start, last_dated_end = start, previous_end
+        last_dated_has_sales = _sales_amount(line, amount, start, previous_end)
         covered_count += 1
 
     if not found_completed_period or covered_count == len(amounts):
