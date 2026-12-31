@@ -970,6 +970,49 @@ class ValuationReportGateTests(TestCase):
                     self.assertIsNone(report.valuation_low)
 
     @mock.patch('zelda_api.financial_statements.timezone.localdate', return_value=date(2026, 12, 31))
+    def test_merged_revenue_columns_cannot_inherit_dates_from_monetary_totals(self, _localdate):
+        cases = (
+            ('we shipped $240,000 of tooling to 85 shops', 'Revenue'),
+            ('we recorded $240,000 from 85 shops', 'Revenue'),
+            ('we sold 4,000 inserts worth $240,000', 'ARR'),
+            ('we delivered $240,000 in orders', 'Revenue'),
+            ('we closed $240,000 of business', 'Sales'),
+            ('our 85 shops bought $240,000', 'Bookings'),
+            ('we made $240,000 selling tooling', 'Revenue'),
+            ('we billed $240,000', 'MRR'),
+            ('we shipped 240,000 USD of tooling', 'Revenue'),
+            ('we billed USD 240,000', 'Revenue'),
+            ('we billed CHF 240,000', 'Revenue'),
+            ('we billed 240,000€', 'Revenue'),
+            ('we billed USD 2024', 'Revenue'),
+            ('we billed 2024 USD', 'Revenue'),
+            ('net revenue was $240,000 per month', 'ARR'),
+        )
+        for body, label in cases:
+            actual = f'In 2025 {body}'
+            with self.subTest(actual=actual, label=label):
+                raw = f'{page_marker("page", 2)}\nTraction\n{actual}, {label} $1,200,000'
+                _, prompt = self.generate(raw, claude_reply())
+                self.assertIn(f'\n{actual}\n', prompt)
+                self.assertNotIn('$1,200,000', prompt)
+
+    @mock.patch('zelda_api.financial_statements.timezone.localdate', return_value=date(2026, 12, 31))
+    def test_unit_prices_and_explicit_non_revenue_amounts_do_not_preempt_a_total(self, _localdate):
+        for actual in (
+            'In 2025 we sold 4,000 inserts, revenue of $240,000.',
+            'In 2025 we sold 4,000 inserts at USD 60 each, revenue of $240,000.',
+            'In 2025 we charged 60 USD per month, revenue of $240,000.',
+            'In 2025 we recorded a net loss of $35,000, revenue of $240,000.',
+            'In 2025 we recorded $35,000 in operating costs, revenue of $240,000.',
+            'In 2025 we raised $500,000, revenue of $240,000.',
+            'In 2025 the company billed USD 240,000 and reported operating income of $20,000.',
+        ):
+            with self.subTest(actual=actual):
+                raw = f'{page_marker("page", 2)}\nTraction\n{actual}'
+                _, prompt = self.generate(raw, claude_reply())
+                self.assertIn(f'\n{actual}\n', prompt)
+
+    @mock.patch('zelda_api.financial_statements.timezone.localdate', return_value=date(2026, 12, 31))
     def test_forward_period_applies_only_to_its_own_amount(self, _localdate):
         sales = 'In 2025 we sold $240,000'
         sales_with_count = 'In 2025 we sold 4,000 inserts for sales of $240,000'

@@ -19,6 +19,7 @@ from itertools import groupby, islice
 from django.utils import timezone
 
 from .deck_lines import SLIDE_HEADING, SLIDE_TITLE
+from .financial_metrics import CURRENCY_CODES, CURRENCY_SYMBOLS
 from .utils import split_pages
 
 STATEMENT_TITLES = {
@@ -245,10 +246,6 @@ _REVENUE_GROWTH = re.compile(
 )
 _DESCRIPTIVE_TEXT = re.compile(r'^(?:we|it|the company)\s+(?:make|makes|manufacture|manufactures|build|builds)\b',
                                re.IGNORECASE)
-_RESULT_YEAR = re.compile(
-    rf'[$€£¥]\s*{_NUMBER}|(?<![\w.,])(?:FY\s*)?(?P<year>{_COLUMN_YEAR})A?\b(?![.,]\d)',
-    re.IGNORECASE,
-)
 _LEADING_AMOUNT_PERIOD = re.compile(
     rf'(?:^|[.;|])\s*(?P<period>(?:(?:in|during|for|as of)\s+)?(?:FY\s*)?(?P<year>{_COLUMN_YEAR})\b)'
     rf'|(?<![\w.,])(?P<label>(?:FY\s*)?(?P<label_year>{_COLUMN_YEAR})\s*:)',
@@ -284,9 +281,19 @@ _REVENUE_AMOUNT_PREFIX = re.compile(
     rf'\b{_REVENUE_METRIC}\s*(?:(?:of|was|were|totaled|totalled|reached)\s+|:\s*)?$',
     re.IGNORECASE,
 )
-_SALES_AMOUNT_PREFIX = re.compile(
-    r'\b(?:sold|booked|earned|generated)\s+(?:(?:about|approximately|roughly|nearly|over|under)\s+)?$',
+_NON_REVENUE_AMOUNT_LABEL = (
+    r'(?:EBITDA|(?:net|operating)\s+income|(?:gross|net|operating)\s+margin|'
+    r'(?:(?:gross|net|operating)\s+)?(?:profits?|loss(?:es)?)|cost of goods sold|'
+    r'(?:(?:operating|capital)\s+)?(?:costs?|expenses?)|'
+    r'(?:cash|debt)(?:\s+balance)?|(?:seed\s+)?(?:funding|financing|investment|capital))'
+)
+_NON_REVENUE_AMOUNT_PREFIX = re.compile(
+    rf'\b(?:{_NON_REVENUE_AMOUNT_LABEL}\s*(?:(?:of|was|were|totaled|totalled|reached)\s+|:\s*)?'
+    r'|(?:raised|spent|paid)\s+)$',
     re.IGNORECASE,
+)
+_NON_REVENUE_AMOUNT_SUFFIX = re.compile(
+    rf'\s+(?:of|in|for)\s+{_NON_REVENUE_AMOUNT_LABEL}\b', re.IGNORECASE,
 )
 _METRIC_END = r'\s*(?:of\s*|:\s*)?$'
 _DETACHED_METRIC = re.compile(rf'\b{_METRIC_NAME}{_METRIC_END}', re.IGNORECASE)
@@ -334,8 +341,20 @@ _STATUS_COLUMN = re.compile(
 _AMOUNT_VALUE = rf'[ \t]*{_NUMBER}(?:[ \t]*%|[ \t]*(?:thousand|million|billion|mm|[kmb])\b)?\)?'
 _TABLE_CELL = re.compile(rf'(?<![\w.,])(?:[–—-](?![\d$])|\(?[-−]?(?:US\$|\$)?{_AMOUNT_VALUE})(?![\w.,])',
                          re.IGNORECASE)
+_PROSE_CURRENCY_CODE = '(?:' + '|'.join(sorted(CURRENCY_CODES | {'RMB'})) + ')'
+_PROSE_CURRENCY_SYMBOL = '(?:' + '|'.join(
+    re.escape(symbol) for symbol in sorted(CURRENCY_SYMBOLS.keys() | {'¥', '₹'})
+) + ')'
+_PROSE_CURRENCY_PREFIX = rf'(?:{_PROSE_CURRENCY_CODE}[ \t]*(?:{_PROSE_CURRENCY_SYMBOL})?|{_PROSE_CURRENCY_SYMBOL})[ \t]*'
+# A code immediately before another number belongs to that value, as in "in 2025 USD 240,000".
+_PROSE_CURRENCY_SUFFIX = rf'(?:[ \t]+{_PROSE_CURRENCY_CODE}\b|[ \t]*{_PROSE_CURRENCY_SYMBOL})(?![ \t]*[-−]?\d)'
 # A sentence-ending period is a separator. A period or comma inside a number is part of the value.
-_PROSE_AMOUNT = re.compile(rf'(?<![\w.,])\(?[-−]?(?:US\$|[$€£¥])?{_AMOUNT_VALUE}(?!\w|[.,]\d)', re.IGNORECASE)
+_PROSE_AMOUNT = re.compile(
+    rf'(?<![\w.,])\(?[-−]?(?P<currency_prefix>{_PROSE_CURRENCY_PREFIX}[-−]?)?'
+    rf'{_AMOUNT_VALUE}(?:(?P<currency_suffix>{_PROSE_CURRENCY_SUFFIX})\)?)?(?!\w|[.,]\d)',
+    re.IGNORECASE,
+)
+_RESULT_YEAR = re.compile(rf'(?<![\w.,])(?:FY\s*)?(?P<year>{_COLUMN_YEAR})A?\b(?![.,]\d)', re.IGNORECASE)
 _COUNT_UNIT = re.compile(
     r'\s+(?:(?!(?:from|for|in|to|by|at|with|across|among|through)\b)[a-z][a-z-]*\s+){0,2}'
     r'(?:shops|customers|clients|buyers|users|orders|contracts|employees|units|distributors|resellers)\b',
@@ -432,9 +451,14 @@ def _actual_cells(line, columns):
 
 
 def _result_years(line):
+    # Mask amounts before looking for periods, including values like "2,025 USD" and "USD 2025".
+    without_money = _PROSE_AMOUNT.sub(
+        lambda amount: ' ' * len(amount[0]) if amount['currency_prefix'] or amount['currency_suffix'] else amount[0],
+        line,
+    )
     return {
-        int(match['year']) for match in _RESULT_YEAR.finditer(line)
-        if match['year'] and not _COUNT_UNIT.match(line, match.end())
+        int(match['year']) for match in _RESULT_YEAR.finditer(without_money)
+        if not _COUNT_UNIT.match(line, match.end())
     }
 
 
@@ -467,13 +491,18 @@ def _amount_detail_end(line, end, stop):
 
 
 def _sales_amount(line, amount, start, stop):
-    """Identify a sales total without mistaking a count or a unit price for one."""
-    if _AMOUNT_RATE_DETAIL.match(line, amount.end(), stop):
-        return False
+    """Decide whether a dated clause already has a monetary total."""
+    end = amount.end()
     before = line[start:amount.start()]
-    if _REVENUE_AMOUNT_PREFIX.search(before) or _AMOUNT_KIND_DETAIL.match(line, amount.end(), stop):
+    if _REVENUE_AMOUNT_PREFIX.search(before) or _AMOUNT_KIND_DETAIL.match(line, end, stop):
         return True
-    return bool(re.search(r'[$€£¥]', amount[0]) and _SALES_AMOUNT_PREFIX.search(before))
+    if _AMOUNT_RATE_DETAIL.match(line, end, stop):
+        return False
+    return bool(
+        (amount['currency_prefix'] or amount['currency_suffix'])
+        and not _NON_REVENUE_AMOUNT_PREFIX.search(before)
+        and not _NON_REVENUE_AMOUNT_SUFFIX.match(line, end, stop)
+    )
 
 
 def _links_actual_metric(match, *, has_sales, previous_value, value, after_period=False):
