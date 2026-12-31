@@ -2150,23 +2150,23 @@ class ZeldaIntelligencePipelineV2:
                                    'and reporting columns.',
                 }
             else:
-                forecast_pages = {page for page, text in split_pages(raw_text) if valuation_historical_text(text)[1]}
-                if forecast_pages:
+                filtered_pages = {page for page, text in split_pages(raw_text) if valuation_historical_text(text)[1]}
+                if filtered_pages:
                     from django.db.models import Q
                     from .retrieval import document_chunks
 
-                    on_forecast_page = Q(page_number__in=forecast_pages - {None})
-                    if None in forecast_pages:
-                        on_forecast_page |= Q(page_number__isnull=True)
-                    # The saved insights can conflate rows on a mixed page.
-                    # Its actuals are supplied separately as source excerpts.
-                    forecast_chunk_ids = set(
-                        document_chunks(principal, document_source).filter(on_forecast_page).values_list('pk', flat=True)
+                    on_filtered_page = Q(page_number__in=filtered_pages - {None})
+                    if None in filtered_pages:
+                        on_filtered_page |= Q(page_number__isnull=True)
+                    # Insights extracted before filtering can conflate neighboring amounts.
+                    # The filtered page text supplies the historical figures instead.
+                    filtered_chunk_ids = set(
+                        document_chunks(principal, document_source).filter(on_filtered_page).values_list('pk', flat=True)
                     )
-                    if forecast_chunk_ids:
+                    if filtered_chunk_ids:
                         insights = [
                             insight for insight in insights
-                            if forecast_chunk_ids.isdisjoint(insight.source_chunks.values_list('pk', flat=True))
+                            if filtered_chunk_ids.isdisjoint(insight.source_chunks.values_list('pk', flat=True))
                         ]
                 structured_context = self._build_structured_context(document_source, insights, principal)
                 if statement:
@@ -2206,18 +2206,18 @@ class ZeldaIntelligencePipelineV2:
 
     @staticmethod
     def _valuation_excerpts(doc, principal, *, mixed_only=False):
-        """Bounded historical source text and whether forecasts were omitted."""
+        """Bounded historical source text and whether any evidence was filtered."""
         from .authorization import authorize
 
         if principal is None or not authorize(principal).text_permitted(doc):
             return '', False
         remaining = 16000
         excerpts = []
-        forecasts_omitted = False
+        evidence_filtered = False
         for page, text in split_pages(doc.raw_text_full):
             label = f'Text from page {page}:' if page else 'Unpaginated text:'
             text, omitted = valuation_historical_text(text)
-            forecasts_omitted |= omitted
+            evidence_filtered |= omitted
             if mixed_only and (not omitted or not text.strip()):
                 continue
             text = '\n'.join(line for line in text.splitlines()
@@ -2235,7 +2235,7 @@ class ZeldaIntelligencePipelineV2:
                 remaining -= len(text)
             if remaining < 1:
                 break
-        return '\n\n'.join(excerpts), forecasts_omitted
+        return '\n\n'.join(excerpts), evidence_filtered
 
     def _call_claude_for_valuation(self, doc: DocumentSource, facts: dict, insights, principal=None) -> dict:
         """
@@ -2275,7 +2275,7 @@ class ZeldaIntelligencePipelineV2:
             k: v for k, v in facts.items()
             if k not in ('missing_fields', 'traction_signals', '_provenance', '_unavailable_evidence') and v is not None
         }, indent=2)
-        excerpts, forecasts_omitted = self._valuation_excerpts(
+        excerpts, evidence_filtered = self._valuation_excerpts(
             doc, principal, mixed_only=bool(facts.get('verified_financials')),
         )
 
@@ -2314,9 +2314,9 @@ class ZeldaIntelligencePipelineV2:
     are empty. In the financial summary, label any sales figure from a deck as company-reported, cite the
     supplied page when available, and say when the period is unstated. Do not annualize it, use it in a range
     or say a fact is missing simply because structured extraction did not pick it up."""
-        if forecasts_omitted:
+        if evidence_filtered:
             system_prompt += (
-                "\n\nZelda omitted forecast lines from the historical evidence. "
+                "\n\nZelda filtered forecasts and amounts without a clear period from the historical evidence. "
                 "Only cite the submitted document text as evidence."
             )
 

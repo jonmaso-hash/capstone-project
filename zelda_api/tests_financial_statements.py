@@ -497,7 +497,7 @@ class ValuationReportGateTests(TestCase):
             self.assertNotIn('error', self.pipeline._generate_valuation_report(doc, {'confidence': 0.5}))
             request = anthropic.return_value.messages.create.call_args.kwargs
             prompt = request['messages'][0]['content']
-        self.assertIn('Zelda omitted forecast lines from the historical evidence.', request['system'])
+        self.assertIn('Zelda filtered forecasts and amounts without a clear period', request['system'])
         self.assertIn('Harbor Tools makes spindle kits.', prompt)
         self.assertNotIn('omitted forecast lines', prompt.lower())
         self.assertNotIn('Forecast lines omitted from historical evidence.', prompt)
@@ -648,8 +648,16 @@ class ValuationReportGateTests(TestCase):
             ('Traction Guidance', 'Revenue $1,200,000'),
             ('Traction Next Steps', 'Revenue $1,200,000'),
             ('Traction 2026', 'Revenue $1,200,000'),
-            ('Traction 2026', '\nRevenue $1,200,000'),
+            ('Traction 2026 Forecast', '\nRevenue $1,200,000'),
             ('Traction Guidance', 'Pipeline $1,200,000'),
+            ('Traction Vision', 'Revenue $1,200,000'),
+            ('Milestones Outlook', 'Revenue $1,200,000'),
+            ('Traction Roadmap', 'Revenue $1,200,000'),
+            ('Traction Expansion', 'Sales $1,200,000'),
+            ('Results Year 2', 'Revenue $1,200,000'),
+            ('Traction Where We Are Going', 'Pipeline $1,200,000'),
+            ('Our Traction Our Plan', 'Revenue $1,200,000'),
+            ('', 'Annual Revenue $1,200,000'),
         )
         for heading, tail in cases:
             body = f'{heading}\n{actual} {tail}'
@@ -671,9 +679,12 @@ class ValuationReportGateTests(TestCase):
                         financial_summary='Company-reported 2025 revenue of $240,000 from 85 shops (page 2).',
                     )
                     self.assertNotIn('error', self.pipeline._generate_valuation_report(doc, {'confidence': 0.5}))
-                    prompt = anthropic.return_value.messages.create.call_args.kwargs['messages'][0]['content']
+                    request = anthropic.return_value.messages.create.call_args.kwargs
+                    prompt = request['messages'][0]['content']
                 self.assertIn(actual, prompt)
                 self.assertNotIn('$1,200,000', prompt)
+                self.assertIn('Zelda filtered forecasts and amounts without a clear period', request['system'])
+                self.assertNotIn('Zelda filtered forecasts', prompt)
                 report = BusinessValuationReport.objects.get(document=doc)
                 self.assertIn('$240,000', report.financial_summary)
                 self.assertIsNone(report.valuation_low)
@@ -691,6 +702,7 @@ class ValuationReportGateTests(TestCase):
             ('Onboarding Targets', reported_revenue),
             ('Travel Budget', reported_revenue),
             ('Traction 2026', 'YTD revenue was $240,000 from 85 machine shops.'),
+            ('Traction 2026', '2025 revenue: $240,000 from 85 machine shops'),
         )
         for heading, actual in cases:
             with self.subTest(heading=heading):
@@ -698,6 +710,21 @@ class ValuationReportGateTests(TestCase):
                 report, prompt = self.generate(raw, claude_reply(financial_summary=actual))
                 self.assertIn(f'{heading}\n{actual}', prompt)
                 self.assertEqual(report.financial_summary, actual)
+
+    @mock.patch('zelda_api.financial_statements.timezone.localdate', return_value=date(2026, 12, 30))
+    def test_merged_row_filter_preserves_explicitly_dated_revenue(self, _localdate):
+        cases = (
+            'In 2025 revenue $240,000 from 85 machine shops.',
+            'Sold $200,000 in 2024. In 2025 Revenue $240,000.',
+            'Sold $240,000 in 2025 Revenue $200,000 in 2024.',
+            'Sold $240,000 in 2025 Revenue $200,000 (FY2024).',
+            'Revenue grew from $200,000 in 2024 to $240,000 in 2025.',
+        )
+        for row in cases:
+            with self.subTest(row=row):
+                raw = f'{page_marker("page", 2)}\nTraction 2026\n{row}'
+                _, prompt = self.generate(raw, claude_reply())
+                self.assertIn(row, prompt)
 
     @mock.patch('zelda_api.financial_statements.timezone.localdate', return_value=date(2026, 12, 30))
     def test_forecast_sections_accept_completed_period_revenue_stated_in_prose(self, _localdate):

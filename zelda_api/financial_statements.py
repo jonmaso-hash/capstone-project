@@ -228,9 +228,15 @@ _RESULT_YEAR = re.compile(
 # A PDF can interleave the labels from two side-by-side columns on one line.
 # A past-period sentence may finish before a second metric and its value.
 _MERGED_AMOUNT_BOUNDARY = re.compile(
-    rf'\b(?:in|during|for|as of)\s+(?:FY\s*)?{_COLUMN_YEAR}\b'
-    rf'(?=,?\s+(?:(?:FY\s*)?{_COLUMN_YEAR}\s+{_FORECAST_HEADING_WORD}\b'
-    r'|(?:(?:total|net|gross)\s+)?(?:revenue|sales|earnings|profit|income|margin|EBITDA|pipeline)\s*:?\s*[$€£¥]?\s*\d))',
+    rf'\b(?:in|during|for|as of)\s+(?:FY\s*)?(?P<year>{_COLUMN_YEAR})\b'
+    rf'(?=[,.;|:\s]+(?:(?:FY\s*)?{_COLUMN_YEAR}\s+{_FORECAST_HEADING_WORD}\b'
+    r'|(?:(?:total|net|gross|annual)\s+)?(?:revenue|sales|earnings|profit|income|margin|EBITDA|pipeline)'
+    rf'\s*:?\s*(?P<amount>[$€£¥]?\s*{_NUMBER}(?:\s*(?:%|(?:thousand|million|billion|mm|[kmb])\b))?)))',
+    re.IGNORECASE,
+)
+_ATTACHED_AMOUNT_PERIOD = re.compile(
+    rf'\s+(?:in|during|for|as of)\s+(?:FY\s*)?(?P<year>{_COLUMN_YEAR})\b'
+    rf'|\s*\(\s*(?:FY\s*)?(?P<parenthesized>{_COLUMN_YEAR})\s*\)',
     re.IGNORECASE,
 )
 _INLINE_FIGURE = re.compile(r'[$€£¥]\s*\d|\b\d{1,3}(?:,\d{3})+\b|\d\s*%|\b\d+(?:\.\d+)?\s*(?:thousand|million|billion)\b',
@@ -299,7 +305,7 @@ def _heading_text(line):
     return ''
 
 
-def _forecast_heading(label, current_year, next_line=''):
+def _forecast_heading(label, current_year):
     """Recognize financial forecast labels and paired column headings."""
     if _PROJECTION_TITLE.match(label):
         return True
@@ -310,18 +316,28 @@ def _forecast_heading(label, current_year, next_line=''):
     title = ' '.join(' '.join(columns).split()).strip(' -:')
     if title and not _heading_text(title[:1].upper() + title[1:]):
         return False
-    if (
+    return bool(
         any(year > current_year for year in years)
         or _FORECAST_SECTION.fullmatch(title)
         or _MERGED_FORECAST_SECTION.fullmatch(title)
         or (len(columns) > 1 and any(_FORECAST_SECTION.fullmatch(column.strip(' :')) for column in columns))
-    ):
-        return True
-    if current_year in years and title.casefold() == 'traction':
-        # A completed year or a merged row below current-year Traction can span columns.
-        following_years = _result_years(next_line)
-        return any(year < current_year for year in following_years) or _amount_count(next_line, following_years) > 1
-    return False
+    )
+
+
+def _trim_merged_amount(line, current_year):
+    """Keep the dated clause when a following value lacks a completed period of its own."""
+    for boundary in _MERGED_AMOUNT_BOUNDARY.finditer(line):
+        if int(boundary['year']) >= current_year:
+            continue
+        clause = _VALUATION_SENTENCE_BREAK.split(line[:boundary.start()])[-1].strip().lstrip('*•- ')
+        if not (_INLINE_FIGURE.search(clause) or _REALIZED_RESULT.match(clause)):
+            continue
+        amount_end = boundary.end('amount')
+        if amount_end != -1 and (period := _ATTACHED_AMOUNT_PERIOD.match(line, amount_end)):
+            if int(period['year'] or period['parenthesized']) < current_year:
+                continue
+        return line[:boundary.end()]
+    return line
 
 
 def _mixed_year_columns(line):
@@ -418,9 +434,10 @@ def _historical_heading(line, body, current_year):
 def valuation_historical_text(text):
     """Keep actual evidence on a mixed page and exclude its forecast lines.
 
-    In a forecast section, figures need a completed period and a historical
-    heading or an explicit statement of actuals. Mixed tables supply only
-    the values aligned with actual column labels.
+    A dated clause can be separated from an ambiguous adjacent amount on any
+    slide. In a forecast section, figures need a completed period and a
+    historical heading or an explicit statement of actuals. Mixed tables
+    supply only the values aligned with actual column labels.
     """
     kept = []
     in_forecast_section = False
@@ -437,6 +454,8 @@ def valuation_historical_text(text):
             in_forecast_section = omitted = True
             under_historical_heading, heading_year = False, None
             continue
+        if (trimmed := _trim_merged_amount(line, current_year)) != line:
+            line, omitted = trimmed, True
         heading = _heading_text(line)
         section_label = heading or line.strip().lstrip('#*•- ').strip(': ')
         if in_forecast_section and (not columns or not _table_cells(next_line)):
@@ -458,9 +477,7 @@ def valuation_historical_text(text):
             if combined := _BUDGET_AND_ACTUAL.fullmatch(label):
                 part = label = combined['actual']
                 omitted = True
-            if in_forecast_section and not columns and (boundary := _MERGED_AMOUNT_BOUNDARY.search(label)):
-                label = part = label[:boundary.end()]
-            forecast_title = _forecast_heading(heading or label, current_year, next_line)
+            forecast_title = _forecast_heading(heading or label, current_year)
             dated_forecast = dated and _FORWARD_STATEMENT.search(label)
             if forecast_title or names_forecast(label) or _FORECAST_TARGET.search(label) or dated_forecast:
                 omitted = True
