@@ -264,8 +264,10 @@ _SENTENCE_YEAR = re.compile(rf'^\s*[*•-]?\s*(?:in|during|for|as of)\s+(?:FY\s*
                             re.IGNORECASE)
 _PROSE_SENTENCE_BREAK = re.compile(r'(?<=[.!?])(?<!\b[A-Z]\.)(?<!\bMr\.)(?<!\bMs\.)(?<!\bDr\.)\s+|\s*\|\s*')
 _CLAUSE_BREAK = re.compile(r'(?<=[.;!?])\s+|\s*\|\s*')
+_UNIT_PRICE_LABEL = r'(?:(?:average|selling|unit|per[- ]unit)\s+)*price'
 _AMOUNT_LINK = re.compile(
     r'\b(?:at|for|to|from|worth|totaling|totalling|averaging|average of|of which)\s*$'
+    rf'|\b(?:at|for)\s+(?:an?\s+)?{_UNIT_PRICE_LABEL}\s+of\s*$'
     rf'|\b(?:and|or|but)\s+(?:(?:we|it|the company|our team)\s+)?'
     rf'(?:(?:then|also|subsequently|later)\s+)?(?:{_REALIZED_VERB}|[a-z]+ed\b)'
     r'\s*(?:(?:a|an|about)\s+)*$'
@@ -285,26 +287,29 @@ _NON_REVENUE_AMOUNT_LABEL = (
     r'(?:EBITDA|(?:net|operating)\s+income|(?:gross|net|operating)\s+margin|'
     r'(?:(?:gross|net|operating)\s+)?(?:profits?|loss(?:es)?)|cost of goods sold|'
     r'(?:(?:operating|capital)\s+)?(?:costs?|expenses?)|'
-    r'(?:cash|debt)(?:\s+balance)?|(?:seed\s+)?(?:funding|financing|investment|capital))'
+    r'(?:cash|debt)(?:\s+balance)?|(?:seed\s+)?(?:funding|financing|investment|capital)|'
+    rf'loans?|grants?|{_UNIT_PRICE_LABEL}|average\s+order(?:\s+value)?)'
 )
 _NON_REVENUE_AMOUNT_PREFIX = re.compile(
     rf'\b(?:{_NON_REVENUE_AMOUNT_LABEL}\s*(?:(?:of|was|were|totaled|totalled|reached)\s+|:\s*)?'
-    r'|(?:raised|spent|paid)\s+)$',
+    r'|(?:raised|spent|paid|invested|priced\s+at)\s+)$',
     re.IGNORECASE,
 )
 _NON_REVENUE_AMOUNT_SUFFIX = re.compile(
-    rf'\s+(?:of|in|for)\s+{_NON_REVENUE_AMOUNT_LABEL}\b', re.IGNORECASE,
+    rf'\s+(?:(?:of|in|for)\s+{_NON_REVENUE_AMOUNT_LABEL}|loans?|grants?)\b', re.IGNORECASE,
 )
 _METRIC_END = r'\s*(?:of\s*|:\s*)?$'
 _DETACHED_METRIC = re.compile(rf'\b{_METRIC_NAME}{_METRIC_END}', re.IGNORECASE)
 _PROJECTED_METRIC = re.compile(
-    rf'\b(?:(?:projected|expected|planned|forecast(?:ed)?|targets?|targeted|goals?)(?:\s*:\s*|\s+){_METRIC_NAME}'
+    rf'\b(?:(?:for|with|and|bringing)\s+)?'
+    rf'(?:(?:projected|expected|planned|forecast(?:ed)?|targets?|targeted|goals?)(?:\s*:\s*|\s+){_METRIC_NAME}'
     rf'|{_METRIC_NAME}\s+(?:targets?|goals?|guidance)){_METRIC_END}',
     re.IGNORECASE,
 )
 _LINKED_ACTUAL_METRIC = re.compile(
-    r'\s*(?P<connector>[,:]\s*|\b(?:for|with|and)\s+)'
-    rf'(?P<verb>(?:(?:then|also)\s+)?(?:{_REALIZED_VERB}|reported\b|posted\b|incurred\b)\s+)?'
+    r'\s*(?:(?:[,:]\s*)?\b(?P<connector>for|with|and|bringing)\s+|(?P<punctuation>[,:])\s*)'
+    rf'(?P<verb>(?:(?:we|it|the company|our team)\s+)?(?:(?:then|also)\s+)?'
+    rf'(?:{_REALIZED_VERB}|reported\b|posted\b|incurred\b)\s+)?'
     rf'(?:(?:a|an|the)\s+)?(?P<metric>{_METRIC_NAME})\s*(?:(?P<of>of)\s*|:\s*)?$',
     re.IGNORECASE,
 )
@@ -313,8 +318,9 @@ _ENDS_WITH_PERIOD = re.compile(
     re.IGNORECASE,
 )
 _FOLLOWING_FORWARD_PERIOD = re.compile(
-    rf'\s*[,(-]?\s*(?:next\s+(?:fiscal\s+|calendar\s+)?year\b'
-    rf'|(?:(?:in|by|during|for|as of)\s+)?(?:FY\s*)?(?P<year>{_COLUMN_YEAR})(?=[EPF]?\b))',
+    rf'\s*[,(-]?\s*(?:(?:in|by|during|for|as of)\s+)?'
+    rf'(?:(?:next|(?:the\s+)?(?:coming|upcoming))\s+(?:fiscal\s+|calendar\s+)?year\b'
+    rf'|(?:FY\s*)?(?P<year>{_COLUMN_YEAR})(?=[EPF]?\b))',
     re.IGNORECASE,
 )
 _DATED_AMOUNT_DETAIL = re.compile(r'^\s*,?\s*(?:with|including|or|representing|an average of|averaging)\b'
@@ -362,7 +368,7 @@ _COUNT_UNIT = re.compile(
 )
 _AMOUNT_KIND_DETAIL = re.compile(r'\s+(?:of|in)\s+(?:net\s+)?(?:revenue|sales)\b', re.IGNORECASE)
 _AMOUNT_COUNT_DETAIL = re.compile(rf'\s+(?:sold\s+)?(?:to|from|across|among)\s+{_NUMBER}\b', re.IGNORECASE)
-_AMOUNT_RATE_DETAIL = re.compile(r'\s+(?:per\s+(?:month|year|quarter|week|day|shop|customer|unit)|each)\b',
+_AMOUNT_RATE_DETAIL = re.compile(r'\s+(?:per\s+(?:month|year|quarter|week|day|shop|customer|unit)|each|apiece)\b',
                                  re.IGNORECASE)
 _MIXED_COLUMN_LABEL = re.compile(r'\b(?:line item|metric|period|(?:net\s+)?(?:revenue|sales))\b', re.IGNORECASE)
 _TABLE_ROW_HEADING = re.compile(
@@ -510,8 +516,14 @@ def _links_actual_metric(match, *, has_sales, previous_value, value, after_perio
     if not match:
         return False
     metric = match['metric'].lower()
-    connector = match['connector'].strip().lower()
+    connector = (match['connector'] or match['punctuation']).lower()
     if _REVENUE_LABEL.fullmatch(metric):
+        if match['of'] and match['metric'][0].isupper() and not match['verb']:
+            return False
+        # An action or result phrase can introduce a stated total even when
+        # an earlier dollar amount had no clear financial label.
+        if match['of'] and (match['verb'] or connector in ('for', 'bringing')):
+            return True
         return not has_sales
     if metric.endswith('pipeline'):
         return False

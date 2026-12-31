@@ -1013,6 +1013,51 @@ class ValuationReportGateTests(TestCase):
                 self.assertIn(f'\n{actual}\n', prompt)
 
     @mock.patch('zelda_api.financial_statements.timezone.localdate', return_value=date(2026, 12, 31))
+    def test_prose_keeps_stated_revenue_after_other_dollar_figures(self, _localdate):
+        for actual in (
+            'In 2025 we took a $50,000 loan and booked revenue of $240,000.',
+            'In 2025 our average order was $2,800, with revenue of $240,000.',
+            'In 2025 we sold 4,000 inserts at $60, for revenue of $240,000.',
+            'In 2025 we sold 4,000 inserts at $60 apiece, revenue of $240,000.',
+            'In 2025 our inserts were priced at $60, with revenue of $240,000.',
+            'In 2025 we invested $50,000 in equipment, revenue of $240,000.',
+            'In 2025 we received a $50,000 grant and revenue of $240,000.',
+            'In 2025 we sold 4,000 inserts at an average price of $60 for total sales of $240,000.',
+            'In 2025 we won a $100,000 contract, bringing total sales of $240,000.',
+        ):
+            with self.subTest(actual=actual):
+                raw = f'{page_marker("page", 2)}\nTraction\n{actual}'
+                report, prompt = self.generate(raw, claude_reply(
+                    financial_summary='The deck states company-reported FY2025 revenue of $240,000 (page 2).',
+                ))
+                self.assertIn(f'\n{actual}\n', prompt)
+                self.assertIn('$240,000', report.financial_summary)
+
+    @mock.patch('zelda_api.financial_statements.timezone.localdate', return_value=date(2026, 12, 31))
+    def test_revenue_prose_still_excludes_forecasts_and_merged_labels(self, _localdate):
+        loan = 'In 2025 we took a $50,000 loan'
+        grant = 'In 2025 we received a $50,000 grant'
+        sales = 'In 2025 we shipped $240,000 to 85 shops'
+        cases = (
+            (f'{loan} and booked revenue of $240,000', ', ARR $1,200,000'),
+            ('In 2025 our average order was $2,800, with revenue of $240,000', ', Sales: $1,200,000'),
+            ('In 2025 we sold 4,000 inserts at $60, for revenue of $240,000', ', Revenue of $1,200,000'),
+            (loan, ', Revenue of $1,200,000'),
+            (sales, ' with MRR of $1,200,000'),
+            (sales, ' and expect revenue of $1,200,000'),
+            (loan, ' and booked revenue of $1,200,000 by 2027.'),
+            (grant, ', bringing total sales of $1,200,000 next fiscal year.'),
+            (grant, ', bringing total sales of $1,200,000 for the coming year.'),
+            (grant, ', bringing projected total sales of $1,200,000.'),
+        )
+        for actual, excluded_tail in cases:
+            with self.subTest(actual=actual, excluded_tail=excluded_tail):
+                raw = f'{page_marker("page", 2)}\nTraction\n{actual}{excluded_tail}'
+                _, prompt = self.generate(raw, claude_reply())
+                self.assertIn(f'\n{actual}\n', prompt)
+                self.assertNotIn('$1,200,000', prompt)
+
+    @mock.patch('zelda_api.financial_statements.timezone.localdate', return_value=date(2026, 12, 31))
     def test_forward_period_applies_only_to_its_own_amount(self, _localdate):
         sales = 'In 2025 we sold $240,000'
         sales_with_count = 'In 2025 we sold 4,000 inserts for sales of $240,000'
