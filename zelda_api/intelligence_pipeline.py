@@ -2206,22 +2206,22 @@ class ZeldaIntelligencePipelineV2:
 
     @staticmethod
     def _valuation_excerpts(doc, principal, *, mixed_only=False):
-        """Bounded historical source text from the authorized upload."""
+        """Bounded historical source text and whether forecasts were omitted."""
         from .authorization import authorize
 
         if principal is None or not authorize(principal).text_permitted(doc):
-            return ''
+            return '', False
         remaining = 16000
         excerpts = []
+        forecasts_omitted = False
         for page, text in split_pages(doc.raw_text_full):
             label = f'Text from page {page}:' if page else 'Unpaginated text:'
             text, omitted = valuation_historical_text(text)
+            forecasts_omitted |= omitted
             if mixed_only and (not omitted or not text.strip()):
                 continue
             text = '\n'.join(line for line in text.splitlines()
                              if not (names_deferred_revenue(line) or describes_capital_return(line))).strip()
-            if omitted:
-                text = '\n'.join(filter(None, (text, 'Forecast lines omitted from historical evidence.')))
             if not text:
                 continue
             remaining -= len(label) + 3
@@ -2235,7 +2235,7 @@ class ZeldaIntelligencePipelineV2:
                 remaining -= len(text)
             if remaining < 1:
                 break
-        return '\n\n'.join(excerpts)
+        return '\n\n'.join(excerpts), forecasts_omitted
 
     def _call_claude_for_valuation(self, doc: DocumentSource, facts: dict, insights, principal=None) -> dict:
         """
@@ -2275,7 +2275,9 @@ class ZeldaIntelligencePipelineV2:
             k: v for k, v in facts.items()
             if k not in ('missing_fields', 'traction_signals', '_provenance', '_unavailable_evidence') and v is not None
         }, indent=2)
-        excerpts = self._valuation_excerpts(doc, principal, mixed_only=bool(facts.get('verified_financials')))
+        excerpts, forecasts_omitted = self._valuation_excerpts(
+            doc, principal, mixed_only=bool(facts.get('verified_financials')),
+        )
 
         system_prompt = """You are a senior M&A analyst preparing an evidence-grounded business
     valuation report for a business owner considering a sale.
@@ -2312,6 +2314,11 @@ class ZeldaIntelligencePipelineV2:
     are empty. In the financial summary, label any sales figure from a deck as company-reported, cite the
     supplied page when available, and say when the period is unstated. Do not annualize it, use it in a range
     or say a fact is missing simply because structured extraction did not pick it up."""
+        if forecasts_omitted:
+            system_prompt += (
+                "\n\nZelda omitted forecast lines from the historical evidence. "
+                "Only cite the submitted document text as evidence."
+            )
 
         user_prompt = f"""Prepare a business valuation report for {facts['company']}.
 

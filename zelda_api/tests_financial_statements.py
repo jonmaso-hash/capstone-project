@@ -495,9 +495,13 @@ class ValuationReportGateTests(TestCase):
         with mock.patch('anthropic.Anthropic') as anthropic:
             anthropic.return_value.messages.create.return_value = claude_reply(business_overview='Harbor Tools makes kits.')
             self.assertNotIn('error', self.pipeline._generate_valuation_report(doc, {'confidence': 0.5}))
-            prompt = anthropic.return_value.messages.create.call_args.kwargs['messages'][0]['content']
+            request = anthropic.return_value.messages.create.call_args.kwargs
+            prompt = request['messages'][0]['content']
+        self.assertIn('Zelda omitted forecast lines from the historical evidence.', request['system'])
         self.assertIn('Harbor Tools makes spindle kits.', prompt)
-        self.assertIn('Forecast lines omitted from historical evidence.', prompt)
+        self.assertNotIn('omitted forecast lines', prompt.lower())
+        self.assertNotIn('Forecast lines omitted from historical evidence.', prompt)
+        self.assertIn('Text from page 2:\nHarbor Tools LLC\nIncome Statement\nUSD', prompt)
         self.assertNotIn('$999,999', prompt)
         self.assertNotIn('$900,000', prompt)
         report = BusinessValuationReport.objects.get(document=doc)
@@ -538,7 +542,7 @@ class ValuationReportGateTests(TestCase):
                 self.assertIn(actual.rstrip('.'), prompt)
                 self.assertNotIn('$1,200,000', prompt)
                 self.assertNotIn('$2,000,000', prompt)
-                self.assertIn('Forecast lines omitted from historical evidence.', prompt)
+                self.assertNotIn('Forecast lines omitted from historical evidence.', prompt)
                 report = BusinessValuationReport.objects.get(document=doc)
                 self.assertIn('85 machine shops', report.financial_summary)
                 self.assertIsNone(report.valuation_low)
@@ -570,6 +574,8 @@ class ValuationReportGateTests(TestCase):
              'In 2025 we came in under budget and sold $240,000 to 85 machine shops.'),
             ('In 2025 we budgeted carefully and sold $240,000. We budgeted $1,200,000 for next year.',
              'In 2025 we budgeted carefully and sold $240,000.'),
+            ('We budgeted $50,000 for marketing and sold $240,000 in 2025.',
+             'sold $240,000 in 2025.'),
             ('2025 revenue was $240,000 and we project $1.2 million in 2026.', '2025 revenue was $240,000'),
             ('2025 revenue was $240,000, and we expect $1.2 million in 2026.', '2025 revenue was $240,000'),
         )
@@ -580,15 +586,55 @@ class ValuationReportGateTests(TestCase):
                     financial_summary='Company-reported revenue of $240,000 in 2025 (page 2).',
                 ))
                 self.assertIn(actual, prompt)
-                self.assertIn('Forecast lines omitted from historical evidence.', prompt)
+                self.assertNotIn('$50,000', prompt)
                 self.assertNotIn('$1,200,000', prompt)
                 self.assertNotIn('$1.2 million', prompt)
                 self.assertIn('Company-reported revenue of $240,000', report.financial_summary)
                 self.assertIsNone(report.valuation_low)
 
+    def test_neutral_subheadings_do_not_end_the_forecast_section(self):
+        forecasts = (
+            'Financial Forecast\nKey Assumptions\n2026 revenue $1,200,000\n2027 revenue $2,000,000',
+            'Projections\nBase Case\nRevenue of $1.2 million in 2026 with 40% margins',
+            'Forecast\nUnit Economics\n2026: $1,200,000',
+            'Forecast\nGrowth Path\nWe will sell $1.2 million in 2026',
+            'Forecast\nGo-To-Market\n2026 revenue $1,200,000',
+            'Forecast\nTeam\nRevenue of $1.2 million in 2026',
+        )
+        for forecast in forecasts:
+            with self.subTest(forecast=forecast):
+                raw = (f'{page_marker("page", 2)}\n{forecast}\nTraction\n'
+                       'We sold $240,000 to 85 machine shops in 2025.\n'
+                       'Growth Path\n2027 revenue $2,000,000\n'
+                       'Actual Results\nNet loss $12,000')
+                report, prompt = self.generate(raw, claude_reply(
+                    financial_summary='Company-reported 2025 revenue of $240,000 and a net loss of $12,000 (page 2).',
+                ))
+                self.assertIn('We sold $240,000 to 85 machine shops in 2025.', prompt)
+                self.assertIn('Net loss $12,000', prompt)
+                for projected in ('$1,200,000', '$2,000,000', '$1.2 million', '40% margins'):
+                    self.assertNotIn(projected, prompt)
+                self.assertIn('Company-reported 2025 revenue of $240,000', report.financial_summary)
+                self.assertIsNone(report.valuation_low)
+
+    def test_dated_forward_wording_does_not_reach_the_valuation_prompt(self):
+        for forecast in ('Revenue will reach $1.2 million in 2026.', 'Our goal is $1.2 million in 2026.',
+                         "We're on track for $1.2 million in 2026.", 'We aim to sell $1.2 million in 2026.',
+                         'We aim to sell $1.2 million.'):
+            with self.subTest(forecast=forecast):
+                for separator in ('. ', ' and '):
+                    raw = f'{page_marker("page", 2)}\n2025 revenue was $240,000{separator}{forecast}'
+                    report, prompt = self.generate(raw, claude_reply(
+                        financial_summary='Company-reported 2025 revenue was $240,000 (page 2).',
+                    ))
+                    self.assertIn('2025 revenue was $240,000', prompt)
+                    self.assertNotIn('$1.2 million', prompt)
+                    self.assertIsNone(report.valuation_low)
+
     def test_mixed_year_table_keeps_only_aligned_actual_cells(self):
         tables = (
             '2025A / 2026E\nUSD\nActual Revenue $240,000 $1,200,000\nCustomers 85 110\nNet income $60,000',
+            'Revenue 2025A 2026E\nRevenue $240,000 $1,200,000\nCustomers 85 110\nNet income $60,000',
             '| Metric | 2026P | 2025A |\n|Revenue|$1,200,000|$240,000|\n'
             '| Customers | 110 | 85 |\n| Net income | | $60,000 |',
         )

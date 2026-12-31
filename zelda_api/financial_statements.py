@@ -159,6 +159,12 @@ _FUTURE_ACTION = (
     r'|budgeted(?=\s+(?:[$€£¥]|\d|(?:annual\s+)?(?:revenue|sales|expenses)\b)))'
 )
 _FUTURE_STATEMENT = re.compile(rf'\b{_FUTURE_ACTION}', re.IGNORECASE)
+_FORWARD_WORDING = (
+    r'(?:will\s+(?:be|reach|sell|grow|rise|earn|generate|bring|have|increase|achieve|hit)\b'
+    r'|(?:our|the)\s+goal\s+(?:is|of)\b|on\s+track\s+(?:for|to)\b|aims?\s+to\b)'
+)
+_FORWARD_CLAUSE = rf"(?:(?:we(?:\s+are|[’']re)?|the company|revenue|sales|earnings)\s+)?{_FORWARD_WORDING}"
+_FORWARD_STATEMENT = re.compile(rf'\b{_FORWARD_WORDING}', re.IGNORECASE)
 _PROJECTION_TITLE = re.compile(
     r'^\s*(?:projected|forecast|pro forma)\s+(?:consolidated\s+)?'
     r'(?:income statement|statement of (?:income|operations)|profit\s*(?:and|&)\s*loss|p\s*&\s*l)\b',
@@ -177,10 +183,29 @@ _ACTUAL_SECTION = re.compile(
     rf'(?:(?:FY\s*)?{_COLUMN_YEAR}\s+)?(?:actuals?|historical)(?:\s+(?:results|financials|performance))?\s*:?',
     re.IGNORECASE,
 )
+_REALIZED_CLAUSE = (
+    rf'(?:(?:in|during)\s+(?:FY\s*)?{_COLUMN_YEAR},?\s+)?'
+    r'(?:(?:we|it|the company|our team)\s+)?'
+    r'(?:(?:came in|finished)\s+(?:under|over|on)\s+budget\s+and\s+)?'
+    r'(?:sold|earned|generated|recorded|served|shipped|delivered|closed)\b'
+)
+_REALIZED_RESULT = re.compile(_REALIZED_CLAUSE, re.IGNORECASE)
+_DESCRIPTIVE_TEXT = re.compile(r'^(?:we|it|the company)\s+(?:make|makes|manufacture|manufactures|build|builds)\b',
+                               re.IGNORECASE)
+_RESULT_PERIOD = re.compile(rf'\b(?:in|during|for|by|as of)\s+(?:FY\s*)?(?P<year>{_COLUMN_YEAR})\b',
+                            re.IGNORECASE)
 _INLINE_FIGURE = re.compile(r'[$€£¥]\s*\d|\b\d{1,3}(?:,\d{3})+\b|\d\s*%|\b\d+(?:\.\d+)?\s*(?:thousand|million|billion)\b',
                              re.IGNORECASE)
 _VALUATION_SENTENCE_BREAK = re.compile(
-    rf'(?<=[.!?;])\s+|(?:,\s*|\s+(?:[–—]\s*)?)(?:(?:and|but|while|whereas)\s+)?(?={_FUTURE_ACTION})',
+    rf'(?<=[.!?;])\s+|(?:,\s*|\s+(?:[–—]\s*)?)(?:(?:and|but|while|whereas)\s+)?(?={_FUTURE_ACTION})'
+    rf'|,?\s+(?:and|but|while|whereas)\s+(?={_FORWARD_CLAUSE})',
+    re.IGNORECASE,
+)
+_BUDGET_AND_ACTUAL = re.compile(
+    rf'^(?:(?:in|during)\s+(?:FY\s*)?{_COLUMN_YEAR},?\s+)?'
+    rf'(?:we|management|the company|our team)\s+budgeted\s+[$€£¥]?\s*{_NUMBER}'
+    r'(?:\s+(?:thousand|million|billion))?(?:\s+for\s+[\w -]+?)?'
+    rf',?\s+(?:and|but)\s+(?P<actual>{_REALIZED_CLAUSE}.+)$',
     re.IGNORECASE,
 )
 _STATUS_COLUMN = re.compile(
@@ -191,7 +216,7 @@ _TABLE_CELL = re.compile(
     r'(?:[ \t]*%|[ \t]*(?:thousand|million|billion|mm|[kmb])\b)?\)?)(?![\w.,])',
     re.IGNORECASE,
 )
-_MIXED_COLUMN_LABEL = re.compile(r'\b(?:line item|metric|period)\b', re.IGNORECASE)
+_MIXED_COLUMN_LABEL = re.compile(r'\b(?:line item|metric|period|(?:net\s+)?(?:revenue|sales))\b', re.IGNORECASE)
 _TABLE_ROW_HEADING = re.compile(
     r'\b(?:revenue|earnings|sales|costs?|expenses?|profit|loss|margin|EBITDA|EBIT|'
     r'assets|liabilities|cash flow|income|operating cash)\b', re.IGNORECASE,
@@ -208,7 +233,8 @@ def names_deferred_revenue(text):
 def names_forecast(text):
     text = text or ''
     return bool(_NON_HISTORICAL.search(text) or _FORECAST_YEAR.search(text)
-                or _FUTURE_STATEMENT.search(text) or _BUDGET_LABEL.match(text))
+                or _FUTURE_STATEMENT.search(text) or _BUDGET_LABEL.match(text)
+                or (_FORWARD_STATEMENT.search(text) and _COLUMN_YEAR_HINT.search(text)))
 
 
 def projection_page(text):
@@ -255,12 +281,20 @@ def _actual_cells(line, columns):
             if year[-1].upper() == 'A' and value not in _DASHES]
 
 
+def _historical_line(line):
+    if _ACTUAL_RESULTS.match(line) or _REALIZED_RESULT.match(line):
+        # A past-tense verb alone does not establish a result for a future period.
+        current_year = timezone.localdate().year
+        return all(int(match['year']) <= current_year for match in _RESULT_PERIOD.finditer(line))
+    return bool(_DESCRIPTIVE_TEXT.match(line) and not re.search(r'\d', line))
+
+
 def valuation_historical_text(text):
     """Keep actual evidence on a mixed page and exclude its forecast lines.
 
-    A forecast heading or year-column row owns the following unlabeled
-    rows until the next section. A mixed table supplies only its explicitly
-    actual columns, and only when each value lines up with a column label.
+    A forecast section stays in effect until an explicit historical section.
+    Individual statements of actual results can still be used. A mixed table
+    supplies only the values aligned with actual column labels.
     """
     kept = []
     in_forecast_section = False
@@ -277,10 +311,15 @@ def valuation_historical_text(text):
         # joined to it with punctuation or a conjunction.
         split = not heading and (names_forecast(line) or _FORECAST_TARGET.search(line))
         parts = _VALUATION_SENTENCE_BREAK.split(line) if split else [line]
+        dated = split and _COLUMN_YEAR_HINT.search(line)
         for part in parts:
             label = part.strip().lstrip('*•- ')
+            if combined := _BUDGET_AND_ACTUAL.fullmatch(label):
+                part = label = combined['actual']
+                omitted = True
             forecast_title = _PROJECTION_TITLE.match(label) or _FORECAST_SECTION.fullmatch(heading or label)
-            if forecast_title or names_forecast(label) or _FORECAST_TARGET.search(label):
+            dated_forecast = dated and _FORWARD_STATEMENT.search(label)
+            if forecast_title or names_forecast(label) or _FORECAST_TARGET.search(label) or dated_forecast:
                 omitted = True
                 if forecast_title or not _INLINE_FIGURE.search(label):
                     in_forecast_section = True
@@ -291,16 +330,19 @@ def valuation_historical_text(text):
                 if columns or _mixed_year_columns(next_line):
                     kept.append(part)
                 continue
-            if (_ACTUAL_SECTION.fullmatch(heading or label)
-                    or (heading and not _TABLE_ROW_HEADING.search(heading) and not _LEGAL_NAME.search(heading)
-                        and not _table_cells(next_line))):
+            if _ACTUAL_SECTION.fullmatch(heading or label):
                 in_forecast_section = False
+                columns = ()
+            elif (columns and heading and not _TABLE_ROW_HEADING.search(heading)
+                  and not _LEGAL_NAME.search(heading) and not _table_cells(next_line)):
+                # A heading can end the table without reclassifying its
+                # neighboring forecast figures as historical evidence.
                 columns = ()
             if not in_forecast_section:
                 kept.append(part)
             elif columns:
                 kept.extend(_actual_cells(part, columns))
-            elif _ACTUAL_RESULTS.match(label):
+            elif _historical_line(label):
                 kept.append(part)
     return '\n'.join(kept), omitted
 
