@@ -642,8 +642,14 @@ class ValuationReportGateTests(TestCase):
             ('Traction 2026 Target', 'Revenue $1,200,000'),
             ('Traction 2026 Goals', 'Revenue $1,200,000'),
             ('Traction | FY 2026 Plan', 'Revenue $1,200,000'),
+            ('Traction | 2027 Roadmap', 'Revenue $1,200,000'),
             ('Traction 2027', 'Revenue $1,200,000'),
             ('traction + outlook', 'Revenue $1,200,000'),
+            ('Traction Guidance', 'Revenue $1,200,000'),
+            ('Traction Next Steps', 'Revenue $1,200,000'),
+            ('Traction 2026', 'Revenue $1,200,000'),
+            ('Traction 2026', '\nRevenue $1,200,000'),
+            ('Traction Guidance', 'Pipeline $1,200,000'),
         )
         for heading, tail in cases:
             body = f'{heading}\n{actual} {tail}'
@@ -671,6 +677,46 @@ class ValuationReportGateTests(TestCase):
                 report = BusinessValuationReport.objects.get(document=doc)
                 self.assertIn('$240,000', report.financial_summary)
                 self.assertIsNone(report.valuation_low)
+
+    @mock.patch('zelda_api.financial_statements.timezone.localdate', return_value=date(2026, 12, 30))
+    def test_ordinary_plan_and_goal_titles_keep_reported_revenue(self, _localdate):
+        company_revenue = 'Harbor Tools had $240,000 of revenue in 2025 from 85 machine shops.'
+        reported_revenue = 'Revenue was $240,000 in 2025 from 85 machine shops.'
+        cases = (
+            ('Business Plan', company_revenue),
+            ('Our Goals', reported_revenue),
+            ('Pricing Plans', reported_revenue),
+            ('Customer Goals', reported_revenue),
+            ('Mission and Goals', reported_revenue),
+            ('Onboarding Targets', reported_revenue),
+            ('Travel Budget', reported_revenue),
+            ('Traction 2026', 'YTD revenue was $240,000 from 85 machine shops.'),
+        )
+        for heading, actual in cases:
+            with self.subTest(heading=heading):
+                raw = f'{page_marker("page", 2)}\n{heading}\n{actual}'
+                report, prompt = self.generate(raw, claude_reply(financial_summary=actual))
+                self.assertIn(f'{heading}\n{actual}', prompt)
+                self.assertEqual(report.financial_summary, actual)
+
+    @mock.patch('zelda_api.financial_statements.timezone.localdate', return_value=date(2026, 12, 30))
+    def test_forecast_sections_accept_completed_period_revenue_stated_in_prose(self, _localdate):
+        actuals = (
+            'Harbor Tools had $240,000 of revenue in 2025 from 85 machine shops.',
+            'Revenue was $240,000 in 2025 from 85 machine shops.',
+            'In 2025, Harbor Tools had $240,000 of revenue from 85 machine shops.',
+            'Harbor Tools had $240,000 of revenue in 2025 from machine shops.',
+        )
+        for heading, actual in zip(('Plan', 'Financial Plan', 'Revenue Targets', '2026 Goals'), actuals):
+            with self.subTest(heading=heading):
+                raw = (f'{page_marker("page", 2)}\n{heading}\n{actual}\nRevenue $1,200,000\n'
+                       'Revenue was $2,000,000 in 2026.\n'
+                       'If Harbor Tools had $3,000,000 of revenue in 2025, it could expand.')
+                report, prompt = self.generate(raw, claude_reply(financial_summary=actual))
+                self.assertIn(actual, prompt)
+                for unsupported in ('$1,200,000', '$2,000,000', '$3,000,000'):
+                    self.assertNotIn(unsupported, prompt)
+                self.assertEqual(report.financial_summary, actual)
 
     @mock.patch('zelda_api.financial_statements.timezone.localdate', return_value=date(2026, 12, 30))
     def test_duplicate_revenue_rows_cannot_inherit_a_heading_year(self, _localdate):
@@ -731,6 +777,7 @@ class ValuationReportGateTests(TestCase):
             'Forecast\nGenerated $1.2 million in 2026.',
             'Forecast\nSold $1.2 million with 40% margins.',
             'Forecast\nSold $1.2 million to 2025 machine shops.',
+            'Forecast\nSold $1.2 million for 2025 customers.',
             'Forecast\nClosed $2,000,000 in new contracts.',
             'Forecast\nTraction\n2025 revenue: $240,000\n2026 revenue: $1.2 million',
             'Forecast\nSold $1.2 million and $2,000,000 in 2025.',
