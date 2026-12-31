@@ -177,6 +177,9 @@ _FORECAST_SECTION = re.compile(
     r'^(?:(?:financial|revenue|sales|operating)\s+)?(?:forecasts?|projections?|plans?|budgets?|outlook)\s*:?$',
     re.IGNORECASE,
 )
+_FORECAST_HEADING_WORD = r'(?:forecasts?|projections?|outlook|targets?|goals?|plans?|budgets?)'
+_FORECAST_HEADING_CUE = re.compile(rf'\b{_FORECAST_HEADING_WORD}\b', re.IGNORECASE)
+_HEADING_YEAR = re.compile(rf'(?<![\w$€£¥.,])(?:FY\s*)?(?P<year>{_COLUMN_YEAR})\b(?![,.]\d)', re.IGNORECASE)
 _FORECAST_TARGET = re.compile(
     r'\b(?:(?:revenue|sales|earnings|growth|margin)\s+(?:targets?|guidance)|'
     r'(?:expected|planned)\s+(?:annual\s+)?(?:revenue|sales|earnings))\b', re.IGNORECASE,
@@ -198,6 +201,11 @@ _REALIZED_CLAUSE = (
     r'(?:sold|earned|generated|recorded|served|shipped|delivered|closed)\b'
 )
 _REALIZED_RESULT = re.compile(_REALIZED_CLAUSE, re.IGNORECASE)
+_REVENUE_GROWTH = re.compile(
+    rf'(?:our\s+)?(?:revenue|sales)\s+(?:grew|rose|increased)\s+from\s+\$\s*{_NUMBER}'
+    rf'\s+in\s+(?:FY\s*)?(?P<earlier>{_COLUMN_YEAR})\s+to\s+\$\s*{_NUMBER}'
+    rf'\s+in\s+(?:FY\s*)?(?P<later>{_COLUMN_YEAR})\.?', re.IGNORECASE,
+)
 _DESCRIPTIVE_TEXT = re.compile(r'^(?:we|it|the company)\s+(?:make|makes|manufacture|manufactures|build|builds)\b',
                                re.IGNORECASE)
 _RESULT_YEAR = re.compile(
@@ -208,7 +216,7 @@ _RESULT_YEAR = re.compile(
 # A past-period sentence may finish before a second metric and its value.
 _MERGED_AMOUNT_BOUNDARY = re.compile(
     rf'\b(?:in|during|for|as of)\s+(?:FY\s*)?{_COLUMN_YEAR}\b'
-    rf'(?=,?\s+(?:(?:FY\s*)?{_COLUMN_YEAR}\s+(?:forecast|projection)\b'
+    rf'(?=,?\s+(?:(?:FY\s*)?{_COLUMN_YEAR}\s+{_FORECAST_HEADING_WORD}\b'
     r'|(?:(?:total|net|gross)\s+)?(?:revenue|sales|earnings|profit|income|margin|EBITDA)\s*:?\s*[$€£¥]?\s*\d))',
     re.IGNORECASE,
 )
@@ -277,6 +285,21 @@ def _heading_text(line):
     return ''
 
 
+def _forecast_heading(label, current_year):
+    """Recognize forecast cues in a title, including merged column headings."""
+    if _PROJECTION_TITLE.match(label) or _FORECAST_SECTION.fullmatch(label):
+        return True
+    if _LEGAL_NAME.search(label):
+        return False
+    cue = _FORECAST_HEADING_CUE.search(label)
+    future_year = any(int(match['year']) > current_year for match in _HEADING_YEAR.finditer(label))
+    if not (cue or future_year):
+        return False
+    title = re.sub(r'[|+–—]', ' ', _HEADING_YEAR.sub(' ', label))
+    title = ' '.join(title.split()).strip(' /-:')
+    return bool(not title or _heading_text(title[:1].upper() + title[1:]))
+
+
 def _mixed_year_columns(line):
     columns = list(_STATUS_COLUMN.finditer(line))
     statuses = {m['status'].upper() for m in columns}
@@ -327,6 +350,8 @@ def _amount_count(line, years):
 def _historical_line(line, current_year, *, under_historical_heading, heading_year):
     if _DESCRIPTIVE_TEXT.match(line) and not re.search(r'\d', line):
         return True
+    if growth := _REVENUE_GROWTH.fullmatch(line):
+        return int(growth['earlier']) < int(growth['later']) < current_year
     years = _result_years(line)
     dated_years = years or ({heading_year} if heading_year else set())
     return bool(
@@ -347,12 +372,21 @@ def _historical_heading(line, body, current_year):
     if heading_year >= current_year:
         return False, None
     years = {heading_year}
+    metrics = set()
     for following in body:
-        if _heading_text(following) or _HISTORICAL_HEADING.fullmatch(following.strip(' #:')):
+        if (_heading_text(following) or _HISTORICAL_HEADING.fullmatch(following.strip(' #:'))
+                or _forecast_heading(following.strip(), current_year)):
             break
         if names_forecast(following) or _FORECAST_TARGET.search(following):
             return True, None
         years.update(_result_years(following))
+        label, value = _label(_HEADING_YEAR.sub('', following).strip())
+        metric = _METRIC_BY_LABEL.get(label)
+        # A single heading year cannot resolve two competing rows for one metric.
+        if metric and re.search(r'\d', value):
+            if metric in metrics:
+                return True, None
+            metrics.add(metric)
     return True, heading_year if years == {heading_year} else None
 
 
@@ -401,7 +435,7 @@ def valuation_historical_text(text):
                 omitted = True
             if in_forecast_section and not columns and (boundary := _MERGED_AMOUNT_BOUNDARY.search(label)):
                 label = part = label[:boundary.end()]
-            forecast_title = _PROJECTION_TITLE.match(label) or _FORECAST_SECTION.fullmatch(heading or label)
+            forecast_title = _forecast_heading(heading or label, current_year)
             dated_forecast = dated and _FORWARD_STATEMENT.search(label)
             if forecast_title or names_forecast(label) or _FORECAST_TARGET.search(label) or dated_forecast:
                 omitted = True

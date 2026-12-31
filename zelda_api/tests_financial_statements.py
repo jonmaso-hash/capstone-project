@@ -635,10 +635,20 @@ class ValuationReportGateTests(TestCase):
     @mock.patch('zelda_api.financial_statements.timezone.localdate', return_value=date(2026, 12, 30))
     def test_merged_columns_only_supply_the_unambiguous_dated_actual(self, _localdate):
         actual = 'Sold $240,000 to 85 shops in 2025'
-        for tail in ('Revenue $1,200,000', '2026 Forecast Revenue $1,200,000'):
-            body = f'Traction 2026 Forecast\n{actual} {tail}'
+        cases = (
+            ('Traction 2026 Forecast', 'Revenue $1,200,000'),
+            ('Traction 2026 Forecast', '2026 Forecast Revenue $1,200,000'),
+            ('Traction Outlook', 'Revenue $1,200,000'),
+            ('Traction 2026 Target', 'Revenue $1,200,000'),
+            ('Traction 2026 Goals', 'Revenue $1,200,000'),
+            ('Traction | FY 2026 Plan', 'Revenue $1,200,000'),
+            ('Traction 2027', 'Revenue $1,200,000'),
+            ('traction + outlook', 'Revenue $1,200,000'),
+        )
+        for heading, tail in cases:
+            body = f'{heading}\n{actual} {tail}'
             raw = f'{page_marker("page", 2)}\n{body}'
-            with self.subTest(tail=tail):
+            with self.subTest(heading=heading, tail=tail):
                 doc = DocumentSource.objects.create(
                     filename='two-columns.pdf', source_entity='Harbor Tools', uploaded_by=self.user,
                     document_type='business_valuation', raw_text_full=raw,
@@ -661,6 +671,30 @@ class ValuationReportGateTests(TestCase):
                 report = BusinessValuationReport.objects.get(document=doc)
                 self.assertIn('$240,000', report.financial_summary)
                 self.assertIsNone(report.valuation_low)
+
+    @mock.patch('zelda_api.financial_statements.timezone.localdate', return_value=date(2026, 12, 30))
+    def test_duplicate_revenue_rows_cannot_inherit_a_heading_year(self, _localdate):
+        for actual in ('Revenue $240,000', '2025 Revenue $240,000', 'FY 2025 Revenue $240,000'):
+            with self.subTest(actual=actual):
+                raw = (f'{page_marker("page", 2)}\nForecast\n2025 Results\n{actual}\n'
+                       'Total Revenue $1,200,000')
+                _, prompt = self.generate(raw, claude_reply())
+                self.assertNotIn('$1,200,000', prompt)
+                if '2025' in actual:
+                    self.assertIn(actual, prompt)
+                else:
+                    self.assertNotIn('$240,000', prompt)
+
+    @mock.patch('zelda_api.financial_statements.timezone.localdate', return_value=date(2026, 12, 30))
+    def test_revenue_growth_can_name_two_completed_periods_in_a_forecast_section(self, _localdate):
+        actual = 'Revenue grew from $180,000 in 2024 to $240,000 in 2025.'
+        raw = (f'{page_marker("page", 2)}\nForecast\n{actual}\n'
+               'Revenue grew from $240,000 in 2025 to $1,200,000 in 2026.\n'
+               'Revenue grew from $240,000 in 2025 to $2,000,000 in 2024.')
+        _, prompt = self.generate(raw, claude_reply())
+        self.assertIn(actual, prompt)
+        self.assertNotIn('$1,200,000', prompt)
+        self.assertNotIn('$2,000,000', prompt)
 
     @mock.patch('zelda_api.financial_statements.timezone.localdate', return_value=date(2026, 12, 30))
     def test_historical_headings_restore_dated_revenue_without_reopening_forecasts(self, _localdate):
