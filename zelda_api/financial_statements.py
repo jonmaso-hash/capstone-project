@@ -306,7 +306,7 @@ _ENDS_WITH_PERIOD = re.compile(
     re.IGNORECASE,
 )
 _FOLLOWING_FORWARD_PERIOD = re.compile(
-    rf'^\s*[,(-]?\s*(?:next\s+(?:fiscal\s+|calendar\s+)?year\b'
+    rf'\s*[,(-]?\s*(?:next\s+(?:fiscal\s+|calendar\s+)?year\b'
     rf'|(?:(?:in|by|during|for|as of)\s+)?(?:FY\s*)?(?P<year>{_COLUMN_YEAR})(?=[EPF]?\b))',
     re.IGNORECASE,
 )
