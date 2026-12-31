@@ -153,12 +153,24 @@ _BUDGET_LABEL = re.compile(
     r'(?:budgets?\s*(?:$|[:$\d–—]|\b(?:for|revenue|sales|expenses)\b)|budgeted\s+(?:revenue|sales|expenses))',
     re.IGNORECASE,
 )
+_FORECAST_SUBJECT = r'(?:we|management|the company|our team)\s+(?:(?:now|currently)\s+)?'
+_FORECAST_PREDICATE = (
+    r'(?:(?:projects?|forecasts?)\b(?=\s+(?:[$€£¥\d]|(?:that|revenue|sales|ARR|MRR|growth|annual)\b))'
+    r'|(?:expects?|anticipates?|plans?\s+to|aims?\s+(?:to|for)|(?:could|may)\s+reach)\b)'
+)
 _FUTURE_ACTION = (
-    r'(?:we|management|the company|our team)\s+(?:(?:now|currently)\s+)?'
-    r'(?:(?:projects?|expects?|anticipates?|forecasts?|plans?\s+to)\b'
+    rf'{_FORECAST_SUBJECT}(?:{_FORECAST_PREDICATE}|(?:projects?|forecasts?)\b'
     r'|budgeted(?=\s+(?:[$€£¥]|\d|(?:annual\s+)?(?:revenue|sales|expenses)\b)))'
 )
 _FUTURE_STATEMENT = re.compile(rf'\b{_FUTURE_ACTION}', re.IGNORECASE)
+_PROSPECTIVE_DETAIL = (
+    rf'(?:{_FUTURE_ACTION}|{_FORECAST_PREDICATE}'
+    rf'|(?:a\s+)?(?:sales\s+)?pipeline\s+of\s+[$€£¥]\s*\d'
+    rf'|(?:a\s+)?[$€£¥]\s*{_NUMBER}\s+run[- ]rate\s+goals?\b)'
+)
+_PROSPECTIVE_CLAUSE = re.compile(_PROSPECTIVE_DETAIL, re.IGNORECASE)
+_PROSPECTIVE_BREAK_PATTERN = rf',?\s+(?:and|but|while|whereas|with|including)\s+(?={_PROSPECTIVE_DETAIL})'
+_PROSPECTIVE_BREAK = re.compile(_PROSPECTIVE_BREAK_PATTERN, re.IGNORECASE)
 _FORWARD_WORDING = (
     r'(?:(?:will|should)\s+(?:be|reach|sell|grow|rise|earn|generate|bring|have|increase|achieve|hit|double|triple)\b'
     r'|(?:(?:is|are|was|were)\s+)?expected\s+to\b'
@@ -197,11 +209,12 @@ _HISTORICAL_HEADING = re.compile(
     r'(?P<label>traction|customers|results|past performance)?',
     re.IGNORECASE,
 )
+_REALIZED_VERB = r'(?:sold|earned|generated|recorded|served|shipped|delivered|closed|signed|booked|raised|spent|received)\b'
 _REALIZED_CLAUSE = (
     rf'(?:(?:in|during)\s+(?:FY\s*)?{_COLUMN_YEAR},?\s+)?'
     r'(?:(?:we|it|the company|our team)\s+)?'
     r'(?:(?:came in|finished)\s+(?:under|over|on)\s+budget\s+and\s+)?'
-    r'(?:sold|earned|generated|recorded|served|shipped|delivered|closed|signed|booked|raised)\b'
+    rf'{_REALIZED_VERB}'
 )
 _REALIZED_RESULT = re.compile(
     rf'(?:{_REALIZED_CLAUSE}|(?:FY\s*)?{_COLUMN_YEAR}\s*:\s*[$€£¥]\s*{_NUMBER}\s+(?:sold|earned|generated)\b)',
@@ -238,23 +251,35 @@ _TRAILING_AMOUNT_PERIOD = re.compile(
     rf'|\(\s*(?:FY\s*)?(?P<parenthesized>{_COLUMN_YEAR})\s*\))',
     re.IGNORECASE,
 )
-_FRONTED_AMOUNT_PERIOD = re.compile(rf'^\s*(?:In|During|For|As of)\s+(?:FY\s*)?{_COLUMN_YEAR}\s*,')
+_FRONTED_AMOUNT_PERIOD = re.compile(
+    rf'^\s*(?P<start>In|During|For|As of)\s+(?:FY\s*)?{_COLUMN_YEAR}\b'
+    rf'(?:\s*,|(?=\s+(?:{_FORECAST_SUBJECT}|{_REALIZED_VERB})))',
+)
 _SENTENCE_YEAR = re.compile(rf'^\s*[*•-]?\s*(?:in|during|for|as of)\s+(?:FY\s*)?(?P<year>{_COLUMN_YEAR})\b',
                             re.IGNORECASE)
 _PROSE_SENTENCE_BREAK = re.compile(r'(?<=[.!?])(?<!\b[A-Z]\.)(?<!\bMr\.)(?<!\bMs\.)(?<!\bDr\.)\s+|\s*\|\s*')
 _CLAUSE_BREAK = re.compile(r'(?<=[.;!?])\s+|\s*\|\s*')
 _AMOUNT_LINK = re.compile(
     r'\b(?:at|for|to|from|worth|totaling|totalling|averaging|average of)\s*$'
-    r'|\b(?:and|or|but|with|including|representing|generating|at an average of)\b[^;.!?]*$',
+    rf'|\b(?:and|or|but)\s+(?:(?:we|it|the company|our team)\s+)?(?:{_REALIZED_VERB}|[a-z]+ed\b)'
+    r'\s*(?:(?:a|an|about)\s+)*$'
+    r'|\b(?:and|or|but)\s+(?:[a-z]+\s+){1,4}(?:was|were|totaled|reached|stood at)\s*$'
+    r'|\b(?:and|or|but|with|including|representing|generating|at an average of)\b\s*(?:(?:a|an|about)\s+)*$',
     re.IGNORECASE,
 )
-_DATED_AMOUNT_DETAIL = re.compile(r'^\s*,?\s*(?:with|including|or|representing|an average of|averaging)\b[^;.!?|]*$',
+_DETACHED_METRIC = re.compile(
+    r'\b(?:(?:annual|total|net|gross|recurring)\s+)*(?:revenue|sales|ARR|MRR|EBITDA|bookings|pipeline)'
+    r'\s*(?:of\s*|:\s*)?$',
+    re.IGNORECASE,
+)
+_DATED_AMOUNT_DETAIL = re.compile(r'^\s*,?\s*(?:with|including|or|representing|an average of|averaging)\b'
+                                  r'\s*(?:(?:a|an|about)\s+)*$',
                                   re.IGNORECASE)
 _INLINE_FIGURE = re.compile(r'[$€£¥]\s*\d|\b\d{1,3}(?:,\d{3})+\b|\d\s*%|\b\d+(?:\.\d+)?\s*(?:thousand|million|billion)\b',
                              re.IGNORECASE)
 _VALUATION_SENTENCE_BREAK = re.compile(
     rf'(?<=[.!?;])\s+|(?:,\s*|\s+(?:[–—]\s*)?)(?:(?:and|but|while|whereas)\s+)?(?={_FUTURE_ACTION})'
-    rf'|(?:,\s*|,?\s+(?:and|but|while|whereas)\s+)(?={_FORWARD_CLAUSE})',
+    rf'|(?:,\s*|,?\s+(?:and|but|while|whereas)\s+)(?={_FORWARD_CLAUSE})|{_PROSPECTIVE_BREAK_PATTERN}',
     re.IGNORECASE,
 )
 _BUDGET_AND_ACTUAL = re.compile(
@@ -274,7 +299,7 @@ _TABLE_CELL = re.compile(
 )
 _COUNT_UNIT = re.compile(
     r'\s+(?:(?!(?:from|for|in|to|by|at|with|across|among|through)\b)[a-z][a-z-]*\s+){0,2}'
-    r'(?:shops|customers|clients|buyers|users|orders|contracts|employees|units)\b',
+    r'(?:shops|customers|clients|buyers|users|orders|contracts|employees|units|distributors|resellers)\b',
     re.IGNORECASE,
 )
 _AMOUNT_KIND_DETAIL = re.compile(r'\s+(?:of|in)\s+(?:net\s+)?(?:revenue|sales)\b', re.IGNORECASE)
@@ -299,6 +324,7 @@ def names_forecast(text):
     text = text or ''
     return bool(_NON_HISTORICAL.search(text) or _FORECAST_YEAR.search(text)
                 or _FUTURE_STATEMENT.search(text) or _BUDGET_LABEL.match(text)
+                or _PROSPECTIVE_CLAUSE.match(text) or _PROSPECTIVE_BREAK.search(text)
                 or _NEXT_YEAR.search(text)
                 or (_FORWARD_STATEMENT.search(text) and _COLUMN_YEAR_HINT.search(text)))
 
@@ -405,6 +431,10 @@ def _completed_sentence_amounts(line, amounts, current_year):
     """Map connected amounts to the same verbatim, explicitly dated sentence."""
     sentences = {}
     starts = [0, *(match.end() for match in _PROSE_SENTENCE_BREAK.finditer(line))]
+    for left, right in zip(amounts, amounts[1:]):
+        if opening := _FRONTED_AMOUNT_PERIOD.match(line[left.end():right.start()]):
+            starts.append(left.end() + opening.start('start'))
+    starts = sorted(set(starts))
     for start, end in zip(starts, starts[1:] + [len(line)]):
         sentence = line[start:end]
         opening = _SENTENCE_YEAR.match(sentence)
@@ -418,13 +448,14 @@ def _completed_sentence_amounts(line, amounts, current_year):
             gap = line[left.end():right.start()]
             # A disconnected value can still follow a dated sentence on a
             # merged PDF row. Its period cannot come from the earlier clause.
-            separate = _CLAUSE_BREAK.search(gap) or names_forecast(gap) or _FORECAST_TARGET.search(gap)
+            metric = _DETACHED_METRIC.search(gap)
+            separate = metric or _CLAUSE_BREAK.search(gap) or names_forecast(gap) or _FORECAST_TARGET.search(gap)
             linked = not separate and (
                 _AMOUNT_LINK.search(gap) or right[0].lstrip().startswith('(')
                 or (gap.strip() == ',' and right[0].rstrip().endswith('%'))
             )
             if not linked:
-                end = _amount_detail_end(line, left.end(), right.start())
+                end = left.end() + metric.start() if metric else _amount_detail_end(line, left.end(), right.start())
                 covered = covered[:index]
                 break
         sentences.update((amount.start(), (start, end)) for amount in covered)

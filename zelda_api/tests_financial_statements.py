@@ -818,6 +818,57 @@ class ValuationReportGateTests(TestCase):
                 self.assertNotIn('$1,200,000', prompt)
                 self.assertNotIn('per month;', prompt)
 
+    @mock.patch('zelda_api.financial_statements.timezone.localdate', return_value=date(2026, 12, 31))
+    def test_introductory_year_does_not_cover_a_detached_metric_label(self, _localdate):
+        base = 'In 2025 we sold $240,000'
+        cases = (
+            ('Traction Vision', f'{base} to shops and distributors', 'Revenue $1,200,000'),
+            ('Traction Vision', 'In 2025, we sold $240,000 with 85 shops', 'Revenue of $1.2 million'),
+            ('Traction Vision', f'{base} to shops including resellers', 'Bookings $1,200,000'),
+            ('Traction Vision', 'For 2025 we booked $240,000 from shops and distributors', 'Annual Revenue $1,200,000'),
+            ('Traction Outlook', f'• {base} to 85 shops and 3 distributors', 'ARR $1,200,000'),
+            ('Traction Outlook', f'• {base} to shops and resellers', 'ARR $1,200,000'),
+        )
+        for heading, actual, detached in cases:
+            with self.subTest(heading=heading, actual=actual, detached=detached):
+                raw = f'{page_marker("page", 2)}\n{heading}\n{actual} {detached}'
+                _, prompt = self.generate(raw, claude_reply())
+                self.assertIn(f'\n{actual}\n', prompt)
+                self.assertNotIn('$1,200,000', prompt)
+                self.assertNotIn('$1.2 million', prompt)
+
+    @mock.patch('zelda_api.financial_statements.timezone.localdate', return_value=date(2026, 12, 31))
+    def test_introductory_year_stops_at_a_linked_forward_looking_clause(self, _localdate):
+        actual = 'In 2025 we sold $240,000'
+        for outlook in (
+            'and project $1,200,000 in revenue.',
+            'and expect $1,200,000 next year.',
+            'and plan to reach $1,200,000',
+            'with a pipeline of $1,200,000',
+            'and aim for $1,200,000',
+            'with a $1,200,000 run rate goal',
+            'and anticipate $1,200,000',
+            'and could reach $1,200,000 at scale',
+            'and may reach $1,200,000 at scale',
+        ):
+            with self.subTest(outlook=outlook):
+                raw = f'{page_marker("page", 2)}\nTraction Vision\n{actual} {outlook}'
+                _, prompt = self.generate(raw, claude_reply())
+                self.assertIn(f'\n{actual}\n', prompt)
+                self.assertNotIn('$1,200,000', prompt)
+
+    @mock.patch('zelda_api.financial_statements.timezone.localdate', return_value=date(2026, 12, 31))
+    def test_reversed_merge_gives_the_introductory_year_to_the_following_clause(self, _localdate):
+        for actual in (
+            'In 2025 we sold $240,000 to 85 shops',
+            'In 2025 we raised $500,000 and sold $240,000 of tooling.',
+        ):
+            with self.subTest(actual=actual):
+                raw = f'{page_marker("page", 2)}\nTraction Vision\nRevenue $1,200,000 {actual}'
+                _, prompt = self.generate(raw, claude_reply())
+                self.assertIn(f'\n{actual}\n', prompt)
+                self.assertNotIn('$1,200,000', prompt)
+
     @mock.patch('zelda_api.financial_statements.timezone.localdate', return_value=date(2026, 12, 30))
     def test_forecast_sections_accept_completed_period_revenue_stated_in_prose(self, _localdate):
         actuals = (
