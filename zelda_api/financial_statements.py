@@ -154,9 +154,17 @@ _BUDGET_LABEL = re.compile(
     re.IGNORECASE,
 )
 _FORECAST_SUBJECT = r'(?:we|management|the company|our team)\s+(?:(?:now|currently)\s+)?'
+# Ordinary statements of intent only become forecast cues when they lead into an amount.
+_FORWARD_INTENT = (
+    r'(?:(?:(?:am|is|are|was|were)\s+)?on\s+track\s+(?:for|to)\b'
+    r'|(?:(?:(?:am|is|are|was|were)\s+)?(?:hop(?:e|es|ing)|intend(?:s|ing)?)\s+to'
+    r'|(?:see|sees)\s+a\s+(?:clear\s+)?path\s+to)\b'
+    r'(?=[^.;!?|\n]*?(?:(?:[$€£¥]|USD\b)[ \t]*\d|\b\d{1,3}(?:,\d{3})+\b'
+    r'|\b\d+(?:\.\d+)?[ \t]*(?:thousand|million|billion|[kmb])\b)))'
+)
 _FORECAST_PREDICATE = (
     r'(?:(?:projects?|forecasts?)\b(?=\s+(?:[$€£¥\d]|(?:that|revenue|sales|ARR|MRR|growth|annual)\b))'
-    r'|(?:expects?|anticipates?|plans?\s+to|aims?\s+(?:to|for)|(?:could|may)\s+reach)\b)'
+    rf'|(?:expects?|anticipates?|plans?\s+to|aims?\s+(?:to|for)|(?:could|may)\s+reach)\b|{_FORWARD_INTENT})'
 )
 _FUTURE_ACTION = (
     rf'{_FORECAST_SUBJECT}(?:{_FORECAST_PREDICATE}|(?:projects?|forecasts?)\b'
@@ -174,7 +182,7 @@ _PROSPECTIVE_BREAK = re.compile(_PROSPECTIVE_BREAK_PATTERN, re.IGNORECASE)
 _FORWARD_WORDING = (
     r'(?:(?:will|should)\s+(?:be|reach|sell|grow|rise|earn|generate|bring|have|increase|achieve|hit|double|triple)\b'
     r'|(?:(?:is|are|was|were)\s+)?expected\s+to\b'
-    r'|(?:our|the)\s+goal\s+(?:is|of)\b|on\s+track\s+(?:for|to)\b|aims?\s+to\b'
+    rf'|(?:our|the)\s+goal\s+(?:is|of)\b|{_FORWARD_INTENT}|aims?\s+to\b'
     r'|(?:is\s+|are\s+)?(?:targeting|aiming\s+(?:for|to))\b)'
 )
 _FORWARD_CLAUSE = rf"(?:(?:we(?:\s+are|[’']re)?|the company|revenue|sales|earnings)\s+)?{_FORWARD_WORDING}"
@@ -260,8 +268,9 @@ _SENTENCE_YEAR = re.compile(rf'^\s*[*•-]?\s*(?:in|during|for|as of)\s+(?:FY\s*
 _PROSE_SENTENCE_BREAK = re.compile(r'(?<=[.!?])(?<!\b[A-Z]\.)(?<!\bMr\.)(?<!\bMs\.)(?<!\bDr\.)\s+|\s*\|\s*')
 _CLAUSE_BREAK = re.compile(r'(?<=[.;!?])\s+|\s*\|\s*')
 _AMOUNT_LINK = re.compile(
-    r'\b(?:at|for|to|from|worth|totaling|totalling|averaging|average of)\s*$'
-    rf'|\b(?:and|or|but)\s+(?:(?:we|it|the company|our team)\s+)?(?:{_REALIZED_VERB}|[a-z]+ed\b)'
+    r'\b(?:at|for|to|from|worth|totaling|totalling|averaging|average of|of which)\s*$'
+    rf'|\b(?:and|or|but)\s+(?:(?:we|it|the company|our team)\s+)?'
+    rf'(?:(?:then|also|subsequently|later)\s+)?(?:{_REALIZED_VERB}|[a-z]+ed\b)'
     r'\s*(?:(?:a|an|about)\s+)*$'
     r'|\b(?:and|or|but)\s+(?:[a-z]+\s+){1,4}(?:was|were|totaled|reached|stood at)\s*$'
     r'|\b(?:and|or|but|with|including|representing|generating|at an average of)\b\s*(?:(?:a|an|about)\s+)*$',
@@ -270,6 +279,11 @@ _AMOUNT_LINK = re.compile(
 _DETACHED_METRIC = re.compile(
     r'\b(?:(?:annual|total|net|gross|recurring)\s+)*(?:revenue|sales|ARR|MRR|EBITDA|bookings|pipeline)'
     r'\s*(?:of\s*|:\s*)?$',
+    re.IGNORECASE,
+)
+_LINKED_ACTUAL_METRIC = re.compile(
+    r'\s*(?:,\s*(?:(?:and|with)\s+)?|(?:and|with)\s+)'
+    r'(?:(?:a|an)\s+)?(?:net revenue|gross profit|(?:gross|net|operating) margin|EBITDA)\s*(?:of\s*|:\s*)?',
     re.IGNORECASE,
 )
 _DATED_AMOUNT_DETAIL = re.compile(r'^\s*,?\s*(?:with|including|or|representing|an average of|averaging)\b'
@@ -292,11 +306,11 @@ _BUDGET_AND_ACTUAL = re.compile(
 _STATUS_COLUMN = re.compile(
     rf"(?<!\w)(?:FY\s*['’]?(?:{_COLUMN_YEAR}|\d{{2}})|{_COLUMN_YEAR})(?P<status>[AEPF])\b", re.IGNORECASE,
 )
-_TABLE_CELL = re.compile(
-    rf'(?<![\w.,])(?:[–—-](?![\d$])|\(?[-−]?(?:US\$|\$)?[ \t]*{_NUMBER}'
-    r'(?:[ \t]*%|[ \t]*(?:thousand|million|billion|mm|[kmb])\b)?\)?)(?![\w.,])',
-    re.IGNORECASE,
-)
+_AMOUNT_VALUE = rf'[ \t]*{_NUMBER}(?:[ \t]*%|[ \t]*(?:thousand|million|billion|mm|[kmb])\b)?\)?'
+_TABLE_CELL = re.compile(rf'(?<![\w.,])(?:[–—-](?![\d$])|\(?[-−]?(?:US\$|\$)?{_AMOUNT_VALUE})(?![\w.,])',
+                         re.IGNORECASE)
+# A sentence-ending period is a separator. A period or comma inside a number is part of the value.
+_PROSE_AMOUNT = re.compile(rf'(?<![\w.,])\(?[-−]?(?:US\$|[$€£¥])?{_AMOUNT_VALUE}(?!\w|[.,]\d)', re.IGNORECASE)
 _COUNT_UNIT = re.compile(
     r'\s+(?:(?!(?:from|for|in|to|by|at|with|across|among|through)\b)[a-z][a-z-]*\s+){0,2}'
     r'(?:shops|customers|clients|buyers|users|orders|contracts|employees|units|distributors|resellers)\b',
@@ -402,9 +416,9 @@ def _result_years(line):
 def _amounts(line, years):
     """Yield numeric amounts apart from period labels and named entity counts."""
     year_tokens = {str(year) for year in years}
-    for match in _TABLE_CELL.finditer(line):
+    for match in _PROSE_AMOUNT.finditer(line):
         value = match[0].strip()
-        if value in _DASHES or value.strip('() ') in year_tokens:
+        if value.strip('() ') in year_tokens:
             continue
         if value.replace(',', '').isdigit() and _COUNT_UNIT.match(line, match.end()):
             continue
@@ -448,10 +462,11 @@ def _completed_sentence_amounts(line, amounts, current_year):
             gap = line[left.end():right.start()]
             # A disconnected value can still follow a dated sentence on a
             # merged PDF row. Its period cannot come from the earlier clause.
-            metric = _DETACHED_METRIC.search(gap)
+            actual_detail = _LINKED_ACTUAL_METRIC.fullmatch(gap)
+            metric = None if actual_detail else _DETACHED_METRIC.search(gap)
             separate = metric or _CLAUSE_BREAK.search(gap) or names_forecast(gap) or _FORECAST_TARGET.search(gap)
             linked = not separate and (
-                _AMOUNT_LINK.search(gap) or right[0].lstrip().startswith('(')
+                actual_detail or _AMOUNT_LINK.search(gap) or right[0].lstrip().startswith('(')
                 or (gap.strip() == ',' and right[0].rstrip().endswith('%'))
             )
             if not linked:

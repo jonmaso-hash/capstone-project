@@ -850,12 +850,56 @@ class ValuationReportGateTests(TestCase):
             'and anticipate $1,200,000',
             'and could reach $1,200,000 at scale',
             'and may reach $1,200,000 at scale',
+            'and are on track for $1,200,000.',
+            'and are on track for\n$1,200,000.',
+            "and we're on track to reach $1,200,000.",
+            'and hope to hit $1,200,000.',
+            'and are hoping to hit $1,200,000.',
+            'and intend to reach $1,200,000.',
+            'and see a path to $1,200,000.',
         ):
             with self.subTest(outlook=outlook):
                 raw = f'{page_marker("page", 2)}\nTraction Vision\n{actual} {outlook}'
                 _, prompt = self.generate(raw, claude_reply())
                 self.assertIn(f'\n{actual}\n', prompt)
                 self.assertNotIn('$1,200,000', prompt)
+
+    @mock.patch('zelda_api.financial_statements.timezone.localdate', return_value=date(2026, 12, 31))
+    def test_unquantified_intent_does_not_put_historical_rows_in_forecast_scope(self, _localdate):
+        intent = 'The company intends to expand its distribution network.'
+        actual = 'FY2025: $240,000 in sales.'
+        raw = f'{page_marker("page", 2)}\nCompany update\n{intent}\n{actual}'
+        _, prompt = self.generate(raw, claude_reply())
+        self.assertIn(f'{intent}\n{actual}', prompt)
+
+    @mock.patch('zelda_api.financial_statements.timezone.localdate', return_value=date(2026, 12, 31))
+    def test_prose_punctuation_does_not_hide_unanchored_amounts(self, _localdate):
+        actual = 'In 2025 we sold $240,000'
+        for row in (
+            f'{actual}. Our ARR is $1,200,000.',
+            f'{actual} Revenue $1,200,000.',
+            f'Revenue $1,200,000. {actual}.',
+        ):
+            with self.subTest(row=row):
+                raw = f'{page_marker("page", 2)}\nTraction Vision\n{row}'
+                _, prompt = self.generate(raw, claude_reply())
+                self.assertIn(actual, prompt)
+                self.assertNotIn('$1,200,000', prompt)
+
+    @mock.patch('zelda_api.financial_statements.timezone.localdate', return_value=date(2026, 12, 31))
+    def test_linked_actual_figures_stay_intact_before_sentence_punctuation(self, _localdate):
+        for actual in (
+            'In 2025 we had revenue of $240,000 and EBITDA of $30,000.',
+            'In 2025 we sold $240,000, gross margin 40% and EBITDA $30,000.',
+            'In 2025 we sold $240,000 with net revenue of $200,000.',
+            'In 2025 we sold $240,000 and gross profit of $60,000.',
+            'In 2025 we sold $240,000 of which $60,000 was from repeat buyers.',
+            'In 2025 we sold $240,000 and then spent $180,000.',
+        ):
+            with self.subTest(actual=actual):
+                raw = f'{page_marker("page", 2)}\nTraction Vision\n{actual}'
+                _, prompt = self.generate(raw, claude_reply())
+                self.assertIn(f'\n{actual}\n', prompt)
 
     @mock.patch('zelda_api.financial_statements.timezone.localdate', return_value=date(2026, 12, 31))
     def test_reversed_merge_gives_the_introductory_year_to_the_following_clause(self, _localdate):
