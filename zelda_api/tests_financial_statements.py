@@ -726,6 +726,48 @@ class ValuationReportGateTests(TestCase):
                 _, prompt = self.generate(raw, claude_reply())
                 self.assertIn(row, prompt)
 
+    @mock.patch('zelda_api.financial_statements.timezone.localdate', return_value=date(2026, 12, 31))
+    def test_merged_amounts_require_a_completed_period_in_either_order(self, _localdate):
+        actual = 'Sold $240,000 to 85 shops in 2025'
+        leading_date = '2025: $240,000 sold to 85 shops'
+        prefixed_prose = 'In 2025, Harbor Tools had $240,000 of revenue from 85 shops'
+        cases = [
+            (f'{actual} {trailing}', actual, excluded)
+            for trailing, excluded in (
+                ('Revenue of $1.2 million', '$1.2 million'),
+                ('ARR $1,200,000', '$1,200,000'),
+                ('$1,200,000', '$1,200,000'),
+                ('Bookings $1,200,000', '$1,200,000'),
+                ('Goal: $1,200,000', '$1,200,000'),
+            )
+        ] + [
+            (f'Revenue $1,200,000 {actual}', actual, '$1,200,000'),
+            (f'{leading_date} Revenue $1,200,000', leading_date, '$1,200,000'),
+            (f'Revenue $1,200,000 {leading_date}', leading_date, '$1,200,000'),
+            (f'Revenue $1,200,000 {prefixed_prose}', prefixed_prose, '$1,200,000'),
+        ]
+        for row, expected, excluded in cases:
+            with self.subTest(row=row):
+                raw = f'{page_marker("page", 2)}\nTraction Vision\n{row}'
+                report, prompt = self.generate(raw, claude_reply(
+                    financial_summary='Company-reported 2025 revenue was $240,000.',
+                ))
+                self.assertIn(expected, prompt)
+                self.assertNotIn(excluded, prompt)
+                self.assertEqual(report.financial_summary, 'Company-reported 2025 revenue was $240,000.')
+
+    @mock.patch('zelda_api.financial_statements.timezone.localdate', return_value=date(2026, 12, 31))
+    def test_merged_row_can_keep_multiple_dated_amounts_after_filtering_undated_ones(self, _localdate):
+        actual = 'Sold $240,000 to 85 shops in 2025'
+        dated_margin = 'Gross margin 42% in 2025'
+        raw = (f'{page_marker("page", 2)}\nTraction Vision\nRevenue $1.2 million {actual} '
+               f'Bookings $2,000,000 {dated_margin} EBITDA $30,000')
+        _, prompt = self.generate(raw, claude_reply())
+        for retained in (actual, dated_margin):
+            self.assertIn(retained, prompt)
+        for excluded in ('$1.2 million', '$2,000,000', '$30,000'):
+            self.assertNotIn(excluded, prompt)
+
     @mock.patch('zelda_api.financial_statements.timezone.localdate', return_value=date(2026, 12, 30))
     def test_forecast_sections_accept_completed_period_revenue_stated_in_prose(self, _localdate):
         actuals = (

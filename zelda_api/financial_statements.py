@@ -203,7 +203,10 @@ _REALIZED_CLAUSE = (
     r'(?:(?:came in|finished)\s+(?:under|over|on)\s+budget\s+and\s+)?'
     r'(?:sold|earned|generated|recorded|served|shipped|delivered|closed)\b'
 )
-_REALIZED_RESULT = re.compile(_REALIZED_CLAUSE, re.IGNORECASE)
+_REALIZED_RESULT = re.compile(
+    rf'(?:{_REALIZED_CLAUSE}|(?:FY\s*)?{_COLUMN_YEAR}\s*:\s*[$€£¥]\s*{_NUMBER}\s+(?:sold|earned|generated)\b)',
+    re.IGNORECASE,
+)
 # Accept explicit past-tense amounts in prose as well as dated actuals rows.
 _REVENUE_ACTUAL = re.compile(
     rf"^(?!.*\b(?:if|assuming|scenario|would|could|should|might|(?:base|upside|downside)\s+case)\b)"
@@ -225,20 +228,17 @@ _RESULT_YEAR = re.compile(
     rf'[$€£¥]\s*{_NUMBER}|(?<![\w.,])(?:FY\s*)?(?P<year>{_COLUMN_YEAR})A?\b(?![.,]\d)',
     re.IGNORECASE,
 )
-# A PDF can interleave the labels from two side-by-side columns on one line.
-# A past-period sentence may finish before a second metric and its value.
-_MERGED_AMOUNT_BOUNDARY = re.compile(
-    rf'\b(?:in|during|for|as of)\s+(?:FY\s*)?(?P<year>{_COLUMN_YEAR})\b'
-    rf'(?=[,.;|:\s]+(?:(?:FY\s*)?{_COLUMN_YEAR}\s+{_FORECAST_HEADING_WORD}\b'
-    r'|(?:(?:total|net|gross|annual)\s+)?(?:revenue|sales|earnings|profit|income|margin|EBITDA|pipeline)'
-    rf'\s*:?\s*(?P<amount>[$€£¥]?\s*{_NUMBER}(?:\s*(?:%|(?:thousand|million|billion|mm|[kmb])\b))?)))',
+_LEADING_AMOUNT_PERIOD = re.compile(
+    rf'(?:^|[.;|])\s*(?P<period>(?:(?:in|during|for|as of)\s+)?(?:FY\s*)?(?P<year>{_COLUMN_YEAR})\b)'
+    rf'|(?<![\w.,])(?P<label>(?:FY\s*)?(?P<label_year>{_COLUMN_YEAR})\s*:)',
     re.IGNORECASE,
 )
-_ATTACHED_AMOUNT_PERIOD = re.compile(
-    rf'\s+(?:in|during|for|as of)\s+(?:FY\s*)?(?P<year>{_COLUMN_YEAR})\b'
-    rf'|\s*\(\s*(?:FY\s*)?(?P<parenthesized>{_COLUMN_YEAR})\s*\)',
+_TRAILING_AMOUNT_PERIOD = re.compile(
+    rf'^[^.;|!?]*?(?:\b(?:in|during|for|as of)\s+(?:FY\s*)?(?P<year>{_COLUMN_YEAR})\b(?!\s*:)'
+    rf'|\(\s*(?:FY\s*)?(?P<parenthesized>{_COLUMN_YEAR})\s*\))',
     re.IGNORECASE,
 )
+_FRONTED_AMOUNT_PERIOD = re.compile(rf'^\s*(?:In|During|For|As of)\s+(?:FY\s*)?{_COLUMN_YEAR}\s*,')
 _INLINE_FIGURE = re.compile(r'[$€£¥]\s*\d|\b\d{1,3}(?:,\d{3})+\b|\d\s*%|\b\d+(?:\.\d+)?\s*(?:thousand|million|billion)\b',
                              re.IGNORECASE)
 _VALUATION_SENTENCE_BREAK = re.compile(
@@ -267,6 +267,8 @@ _COUNT_UNIT = re.compile(
     re.IGNORECASE,
 )
 _COUNT_CONTEXT = re.compile(r'\b(?:to|from|across|among)\s*$', re.IGNORECASE)
+_AMOUNT_KIND_DETAIL = re.compile(r'\s+(?:of|in)\s+(?:net\s+)?(?:revenue|sales)\b', re.IGNORECASE)
+_AMOUNT_COUNT_DETAIL = re.compile(rf'\s+(?:sold\s+)?(?:to|from|across|among)\s+{_NUMBER}\b', re.IGNORECASE)
 _MIXED_COLUMN_LABEL = re.compile(r'\b(?:line item|metric|period|(?:net\s+)?(?:revenue|sales))\b', re.IGNORECASE)
 _TABLE_ROW_HEADING = re.compile(
     r'\b(?:revenue|earnings|sales|costs?|expenses?|profit|loss|margin|EBITDA|EBIT|'
@@ -324,22 +326,6 @@ def _forecast_heading(label, current_year):
     )
 
 
-def _trim_merged_amount(line, current_year):
-    """Keep the dated clause when a following value lacks a completed period of its own."""
-    for boundary in _MERGED_AMOUNT_BOUNDARY.finditer(line):
-        if int(boundary['year']) >= current_year:
-            continue
-        clause = _VALUATION_SENTENCE_BREAK.split(line[:boundary.start()])[-1].strip().lstrip('*•- ')
-        if not (_INLINE_FIGURE.search(clause) or _REALIZED_RESULT.match(clause)):
-            continue
-        amount_end = boundary.end('amount')
-        if amount_end != -1 and (period := _ATTACHED_AMOUNT_PERIOD.match(line, amount_end)):
-            if int(period['year'] or period['parenthesized']) < current_year:
-                continue
-        return line[:boundary.end()]
-    return line
-
-
 def _mixed_year_columns(line):
     columns = list(_STATUS_COLUMN.finditer(line))
     statuses = {m['status'].upper() for m in columns}
@@ -375,16 +361,78 @@ def _result_years(line):
     }
 
 
-def _amount_count(line, years):
-    """Count numeric values other than period labels and named entity counts."""
+def _amounts(line, years):
+    """Yield numeric amounts apart from period labels and named entity counts."""
     year_tokens = {str(year) for year in years}
-    return sum(
-        value not in _DASHES and value not in year_tokens
-        and not (value.isdigit() and _COUNT_UNIT.match(line, match.end())
-                 and (not line[:match.start()].strip() or _COUNT_CONTEXT.search(line[:match.start()])))
-        for match in _TABLE_CELL.finditer(line)
-        if (value := match[0].strip())
-    )
+    for match in _TABLE_CELL.finditer(line):
+        value = match[0].strip()
+        if value in _DASHES or value in year_tokens:
+            continue
+        if (value.replace(',', '').isdigit() and _COUNT_UNIT.match(line, match.end())
+                and (not line[:match.start()].strip() or _COUNT_CONTEXT.search(line[:match.start()]))):
+            continue
+        yield match
+
+
+def _amount_count(line, years):
+    return sum(1 for _ in _amounts(line, years))
+
+
+def _dated_amount_clauses(line, current_year):
+    """Isolate amounts with their own completed periods on a merged line.
+
+    Text before an amount can supply its prefix period. Text after it can
+    supply a trailing period, up to the next amount or sentence boundary.
+    Keep the original wording if all amounts have completed periods.
+    """
+    years = _result_years(line)
+    if not any(year < current_year for year in years):
+        return (line,)
+    amounts = list(_amounts(line, years))
+    if len(amounts) < 2:
+        return (line,)
+
+    clauses = []
+    previous_end = 0
+    found_completed_period = False
+    for index, amount in enumerate(amounts):
+        next_start = amounts[index + 1].start() if index + 1 < len(amounts) else len(line)
+        before = line[previous_end:amount.start()]
+        after = line[amount.end():next_start]
+        prefix = _LEADING_AMOUNT_PERIOD.search(before)
+        # A capitalized introductory date with a comma begins the next clause.
+        suffix = None if _FRONTED_AMOUNT_PERIOD.match(after) else _TRAILING_AMOUNT_PERIOD.match(after)
+        periods = set()
+        start, end = previous_end, amount.end()
+        if prefix:
+            periods.add(int(prefix['year'] or prefix['label_year']))
+            start += prefix.start('period' if prefix['year'] else 'label')
+        if suffix:
+            periods.add(int(suffix['year'] or suffix['parenthesized']))
+            end += suffix.end()
+        previous_end = end
+        if not any(year < current_year for year in periods):
+            continue
+        found_completed_period = True
+        if len(periods) != 1:
+            continue
+        if kind := _AMOUNT_KIND_DETAIL.match(line, end, next_start):
+            end = kind.end()
+        if detail := _AMOUNT_COUNT_DETAIL.match(line, end, next_start):
+            if count := _COUNT_UNIT.match(line, detail.end(), next_start):
+                end = count.end()
+        previous_end = end
+        clause = line[start:end].strip(' ,.;|')
+        # If the removed text supplied the forecast qualifier, the remaining
+        # fragment needs its own actual wording before it can be used.
+        if start and (names_forecast(line[:start]) or _FORECAST_TARGET.search(line[:start])):
+            if not (_REALIZED_RESULT.match(clause) or _REVENUE_ACTUAL.match(clause) or _ACTUAL_RESULTS.match(clause)):
+                continue
+        clauses.append(clause)
+
+    if not found_completed_period or len(clauses) == len(amounts):
+        return (line,)
+    return tuple(clauses)
 
 
 def _historical_line(line, current_year, *, under_historical_heading, heading_year):
@@ -454,8 +502,6 @@ def valuation_historical_text(text):
             in_forecast_section = omitted = True
             under_historical_heading, heading_year = False, None
             continue
-        if (trimmed := _trim_merged_amount(line, current_year)) != line:
-            line, omitted = trimmed, True
         heading = _heading_text(line)
         section_label = heading or line.strip().lstrip('#*•- ').strip(': ')
         if in_forecast_section and (not columns or not _table_cells(next_line)):
@@ -472,11 +518,17 @@ def valuation_historical_text(text):
         split = not heading and (names_forecast(line) or _FORECAST_TARGET.search(line))
         parts = _VALUATION_SENTENCE_BREAK.split(line) if split else [line]
         dated = split and _COLUMN_YEAR_HINT.search(line)
+        clauses = []
         for part in parts:
             label = part.strip().lstrip('*•- ')
             if combined := _BUDGET_AND_ACTUAL.fullmatch(label):
-                part = label = combined['actual']
+                part = combined['actual']
                 omitted = True
+            dated_clauses = _dated_amount_clauses(part, current_year)
+            omitted |= dated_clauses != (part,)
+            clauses.extend(dated_clauses)
+        for part in clauses:
+            label = part.strip().lstrip('*•- ')
             forecast_title = _forecast_heading(heading or label, current_year)
             dated_forecast = dated and _FORWARD_STATEMENT.search(label)
             if forecast_title or names_forecast(label) or _FORECAST_TARGET.search(label) or dated_forecast:
