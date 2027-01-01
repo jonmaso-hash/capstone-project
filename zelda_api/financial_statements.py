@@ -508,7 +508,7 @@ def _links_actual_metric(match, *, has_money, previous_value, value, after_perio
         return not has_money
     if metric.endswith('pipeline'):
         return False
-    if match['verb'] or (match['of'] and connector in ('and', 'with', 'for')):
+    if match['verb'] or match['predicate'] or (match['of'] and connector in ('and', 'with', 'for')):
         return True
     if metric == 'gross margin' and value.rstrip().endswith('%'):
         return True

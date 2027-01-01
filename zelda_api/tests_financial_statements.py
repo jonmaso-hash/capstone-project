@@ -890,6 +890,7 @@ class ValuationReportGateTests(TestCase):
     def test_linked_actual_figures_stay_intact_before_sentence_punctuation(self, _localdate):
         for actual in (
             'In 2025 we had revenue of $240,000 and EBITDA of $30,000.',
+            'In 2025 we sold $240,000 and EBITDA was $30,000.',
             'In 2025 we sold $240,000, gross margin 40% and EBITDA $30,000.',
             'In 2025 we sold $240,000 with net revenue of $200,000 in 2025.',
             'In 2025 we sold $240,000 and gross profit of $60,000.',
