@@ -1441,10 +1441,10 @@ class CapitalReturnIsNotFundraisingTests(TestCase):
         self.assertIn('$25 million', value)
         self.assertGreater(confidence, 0)
 
-    def document(self, insight_text, source):
+    def document(self, insight_text, source, *, raw_text=FIXTURE):
         user = get_user_model().objects.create_user(f'capital_{abs(hash(insight_text + source))}', password='x')
         doc = DocumentSource.objects.create(filename='f.pdf', source_entity='Subject Co', uploaded_by=user,
-                                            document_type='business_valuation', raw_text_full=FIXTURE)
+                                            document_type='business_valuation', raw_text_full=raw_text)
         chunk = DocumentChunk.objects.create(document=doc, chunk_index=0, page_number=31, raw_text=source,
                                              token_count=60)
         insight = IntelligenceInsight.objects.create(document=doc, category='Funding', confidence_score=95,
@@ -1467,7 +1467,9 @@ class CapitalReturnIsNotFundraisingTests(TestCase):
         self.assertNotIn('raise_amount', prompt)
 
     def test_genuine_raise_insight_keeps_raise_amount_and_reaches_the_prompt(self):
-        doc = self.document('$25 million in a Series B financing led by Example Ventures', SERIES_B_LINE)
+        # The synthetic insight needs a matching source page in the submitted text.
+        raw = f'{page_marker("page", 31)}\n{SERIES_B_LINE}'
+        doc = self.document('$25 million in a Series B financing led by Example Ventures', SERIES_B_LINE, raw_text=raw)
         facts = self.pipeline._build_structured_context(doc, doc.insights.all(), self.pipeline.owner_task_principal(doc))
         self.assertIn('$25 million', facts['raise_amount'])
         prompt = self.prompt_for(doc)
