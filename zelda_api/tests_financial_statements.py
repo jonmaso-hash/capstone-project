@@ -952,9 +952,9 @@ class ValuationReportGateTests(TestCase):
             (customer_sales, ', Net Income $400,000', '$400,000'),
             (customer_sales, ', Gross Profit $600,000', '$600,000'),
             (customer_sales, ', Sales $1,200,000', '$1,200,000'),
-            (customer_sales, ' with MRR of $1,200,000', '$1,200,000'),
+            (customer_sales, ' with MRR of $1,200,000 next year.', '$1,200,000'),
             (customer_sales, ' and Bookings of $1,200,000', '$1,200,000'),
-            (sales, ' with net revenue of $1,200,000.', '$1,200,000'),
+            (sales, ' with net revenue of $1,200,000 by 2027.', '$1,200,000'),
             ('Revenue was $240,000 in 2025', ', Net Income $400,000.', '$400,000'),
         )
         for heading in ('Traction Vision', 'Traction Outlook'):
@@ -997,7 +997,7 @@ class ValuationReportGateTests(TestCase):
                 self.assertNotIn('$1,200,000', prompt)
 
     @mock.patch('zelda_api.financial_statements.timezone.localdate', return_value=date(2026, 12, 31))
-    def test_unit_prices_and_explicit_non_revenue_amounts_do_not_preempt_a_total(self, _localdate):
+    def test_stated_revenue_stays_linked_after_unit_prices_and_non_revenue_amounts(self, _localdate):
         for actual in (
             'In 2025 we sold 4,000 inserts, revenue of $240,000.',
             'In 2025 we sold 4,000 inserts at USD 60 each, revenue of $240,000.',
@@ -1043,7 +1043,7 @@ class ValuationReportGateTests(TestCase):
             ('In 2025 our average order was $2,800, with revenue of $240,000', ', Sales: $1,200,000'),
             ('In 2025 we sold 4,000 inserts at $60, for revenue of $240,000', ', Revenue of $1,200,000'),
             (loan, ', Revenue of $1,200,000'),
-            (sales, ' with MRR of $1,200,000'),
+            (sales, ' with MRR $1,200,000'),
             (sales, ' and expect revenue of $1,200,000'),
             (loan, ' and booked revenue of $1,200,000 by 2027.'),
             (grant, ', bringing total sales of $1,200,000 next fiscal year.'),
@@ -1053,6 +1053,52 @@ class ValuationReportGateTests(TestCase):
         for actual, excluded_tail in cases:
             with self.subTest(actual=actual, excluded_tail=excluded_tail):
                 raw = f'{page_marker("page", 2)}\nTraction\n{actual}{excluded_tail}'
+                _, prompt = self.generate(raw, claude_reply())
+                self.assertIn(f'\n{actual}\n', prompt)
+                self.assertNotIn('$1,200,000', prompt)
+
+    @mock.patch('zelda_api.financial_statements.timezone.localdate', return_value=date(2026, 12, 31))
+    def test_revenue_prose_does_not_depend_on_the_earlier_amounts_label(self, _localdate):
+        for actual in (
+            'In 2025 we won a $100,000 contract, with revenue of $240,000.',
+            'In 2025 our typical order was $2,800, with revenue of $240,000.',
+            'In 2025 we bought a $40,000 van and revenue of $240,000.',
+            'In 2025 we signed a $35,000 lease, with revenue of $240,000.',
+            'In 2025 salaries were $90,000, revenue of $240,000.',
+            'In 2025 our rent was $24,000 and revenue of $240,000.',
+            'In 2025 our largest deal was $95,000, with net sales of $240,000.',
+            'In 2025 payroll was $75,000 and revenue of $240,000.',
+            'In 2025 we had a $20,000 marketing budget, with revenue of $240,000.',
+            'In 2025 we ran a $50,000 pilot, with ARR of $240,000.',
+            'In 2025 we won a $100,000 contract, and revenue was $240,000.',
+            'In 2025 we bought a $40,000 van and booked revenue of $240,000.',
+            'In 2025 we sold $240,000 with net revenue of $200,000.',
+            'In 2025 we sold $240,000 with MRR of $20,000.',
+        ):
+            with self.subTest(actual=actual):
+                raw = f'{page_marker("page", 2)}\nTraction\n{actual}'
+                _, prompt = self.generate(raw, claude_reply())
+                self.assertIn(f'\n{actual}\n', prompt)
+
+    @mock.patch('zelda_api.financial_statements.timezone.localdate', return_value=date(2026, 12, 31))
+    def test_revenue_prose_requires_a_historical_link_when_other_money_is_present(self, _localdate):
+        contract = 'In 2025 we won a $100,000 contract'
+        pilot = 'In 2025 we ran a $50,000 pilot'
+        sales = 'In 2025 we sold $240,000'
+        for actual, excluded in (
+            (contract, ', Revenue $1,200,000'),
+            (contract, ', Revenue of $1,200,000'),
+            (contract, ' and Annual Revenue: $1,200,000'),
+            (contract, ': revenue $1,200,000'),
+            (pilot, ' with ARR $1,200,000'),
+            (sales, ', bringing Revenue $1,200,000'),
+            (contract, ', bringing revenue of $1,200,000 next year.'),
+            (pilot, ', with ARR of $1,200,000 for the coming year.'),
+            (contract, ' and revenue was $1,200,000 by 2027.'),
+            (f'{contract}, with revenue of $240,000', ', Revenue $1,200,000'),
+        ):
+            with self.subTest(actual=actual, excluded=excluded):
+                raw = f'{page_marker("page", 2)}\nTraction\n{actual}{excluded}'
                 _, prompt = self.generate(raw, claude_reply())
                 self.assertIn(f'\n{actual}\n', prompt)
                 self.assertNotIn('$1,200,000', prompt)

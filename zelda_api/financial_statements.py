@@ -283,21 +283,6 @@ _REVENUE_AMOUNT_PREFIX = re.compile(
     rf'\b{_REVENUE_METRIC}\s*(?:(?:of|was|were|totaled|totalled|reached)\s+|:\s*)?$',
     re.IGNORECASE,
 )
-_NON_REVENUE_AMOUNT_LABEL = (
-    r'(?:EBITDA|(?:net|operating)\s+income|(?:gross|net|operating)\s+margin|'
-    r'(?:(?:gross|net|operating)\s+)?(?:profits?|loss(?:es)?)|cost of goods sold|'
-    r'(?:(?:operating|capital)\s+)?(?:costs?|expenses?)|'
-    r'(?:cash|debt)(?:\s+balance)?|(?:seed\s+)?(?:funding|financing|investment|capital)|'
-    rf'loans?|grants?|{_UNIT_PRICE_LABEL}|average\s+order(?:\s+value)?)'
-)
-_NON_REVENUE_AMOUNT_PREFIX = re.compile(
-    rf'\b(?:{_NON_REVENUE_AMOUNT_LABEL}\s*(?:(?:of|was|were|totaled|totalled|reached)\s+|:\s*)?'
-    r'|(?:raised|spent|paid|invested|priced\s+at)\s+)$',
-    re.IGNORECASE,
-)
-_NON_REVENUE_AMOUNT_SUFFIX = re.compile(
-    rf'\s+(?:(?:of|in|for)\s+{_NON_REVENUE_AMOUNT_LABEL}|loans?|grants?)\b', re.IGNORECASE,
-)
 _METRIC_END = r'\s*(?:of\s*|:\s*)?$'
 _DETACHED_METRIC = re.compile(rf'\b{_METRIC_NAME}{_METRIC_END}', re.IGNORECASE)
 _PROJECTED_METRIC = re.compile(
@@ -309,8 +294,9 @@ _PROJECTED_METRIC = re.compile(
 _LINKED_ACTUAL_METRIC = re.compile(
     r'\s*(?:(?:[,:]\s*)?\b(?P<connector>for|with|and|bringing)\s+|(?P<punctuation>[,:])\s*)'
     rf'(?P<verb>(?:(?:we|it|the company|our team)\s+)?(?:(?:then|also)\s+)?'
-    rf'(?:{_REALIZED_VERB}|reported\b|posted\b|incurred\b)\s+)?'
-    rf'(?:(?:a|an|the)\s+)?(?P<metric>{_METRIC_NAME})\s*(?:(?P<of>of)\s*|:\s*)?$',
+    rf'(?:{_REALIZED_VERB}|had\b|reported\b|posted\b|incurred\b)\s+)?'
+    rf'(?:(?:a|an|the|our|its)\s+)?(?P<metric>{_METRIC_NAME})'
+    r'(?:\s+(?:(?P<of>of)|(?P<predicate>was|were|totaled|totalled|reached)))?\s*:?\s*$',
     re.IGNORECASE,
 )
 _ENDS_WITH_PERIOD = re.compile(
@@ -496,35 +482,30 @@ def _amount_detail_end(line, end, stop):
     return end
 
 
-def _sales_amount(line, amount, start, stop):
-    """Decide whether a dated clause already has a monetary total."""
-    end = amount.end()
-    before = line[start:amount.start()]
-    if _REVENUE_AMOUNT_PREFIX.search(before) or _AMOUNT_KIND_DETAIL.match(line, end, stop):
-        return True
-    if _AMOUNT_RATE_DETAIL.match(line, end, stop):
-        return False
+def _is_monetary_amount(line, amount, start, stop):
+    """Recognize currency-marked or explicitly labeled amounts, independent of their purpose."""
     return bool(
-        (amount['currency_prefix'] or amount['currency_suffix'])
-        and not _NON_REVENUE_AMOUNT_PREFIX.search(before)
-        and not _NON_REVENUE_AMOUNT_SUFFIX.match(line, end, stop)
+        amount['currency_prefix'] or amount['currency_suffix']
+        or _REVENUE_AMOUNT_PREFIX.search(line[start:amount.start()])
+        or _AMOUNT_KIND_DETAIL.match(line, amount.end(), stop)
     )
 
 
-def _links_actual_metric(match, *, has_sales, previous_value, value, after_period=False):
+def _links_actual_metric(match, *, has_money, previous_value, value, after_period=False):
     """Require more than a connector to attach a second financial figure."""
     if not match:
         return False
-    metric = match['metric'].lower()
+    label = match['metric']
+    metric = label.lower()
     connector = (match['connector'] or match['punctuation']).lower()
     if _REVENUE_LABEL.fullmatch(metric):
-        if match['of'] and match['metric'][0].isupper() and not match['verb']:
-            return False
-        # An action or result phrase can introduce a stated total even when
-        # an earlier dollar amount had no clear financial label.
-        if match['of'] and (match['verb'] or connector in ('for', 'bringing')):
+        if match['verb'] or match['predicate']:
             return True
-        return not has_sales
+        if match['of']:
+            # Capitalized labels such as "Revenue of" can start a merged column.
+            # ARR and MRR are normally capitalized in prose.
+            return label[0].islower() or label in ('ARR', 'MRR')
+        return not has_money
     if metric.endswith('pipeline'):
         return False
     if match['verb'] or (match['of'] and connector in ('and', 'with', 'for')):
@@ -572,13 +553,13 @@ def _completed_sentence_amounts(line, amounts, current_year):
             )
             if forward is None or _result_years(line[start:forward.start()]) != {year}:
                 continue
-        has_sales = False
+        has_money = False
         for index, (left, right) in enumerate(zip(covered, covered[1:]), start=1):
             gap = line[left.end():right.start()]
             next_start = covered[index + 1].start() if index + 1 < len(covered) else end
-            has_sales |= _sales_amount(line, left, start, right.start())
+            has_money |= _is_monetary_amount(line, left, start, right.start())
             metric = _LINKED_ACTUAL_METRIC.search(gap)
-            attached = _links_actual_metric(metric, has_sales=has_sales, previous_value=left[0], value=right[0])
+            attached = _links_actual_metric(metric, has_money=has_money, previous_value=left[0], value=right[0])
             detached = _PROJECTED_METRIC.search(gap) or (None if attached else metric or _DETACHED_METRIC.search(gap))
             separate = (
                 detached or _CLAUSE_BREAK.search(gap) or names_forecast(gap) or _FORECAST_TARGET.search(gap)
@@ -616,7 +597,7 @@ def _dated_amount_clauses(line, current_year):
     covered_count = 0
     previous_end = 0
     last_dated_start, last_dated_end = 0, None
-    last_dated_has_sales = False
+    last_dated_has_money = False
     found_completed_period = False
     for index, amount in enumerate(amounts):
         next_start = amounts[index + 1].start() if index + 1 < len(amounts) else len(line)
@@ -626,8 +607,8 @@ def _dated_amount_clauses(line, current_year):
                 clauses.append(line[start:end].rstrip())
                 previous_end = end
                 last_dated_start, last_dated_end = start, end
-                last_dated_has_sales = False
-            last_dated_has_sales |= _sales_amount(line, amount, start, end)
+                last_dated_has_money = False
+            last_dated_has_money |= _is_monetary_amount(line, amount, start, end)
             covered_count += 1
             found_completed_period = True
             continue
@@ -651,7 +632,7 @@ def _dated_amount_clauses(line, current_year):
             continue
         if not periods and last_dated_end == incoming_start == start:
             attached = _links_actual_metric(
-                _LINKED_ACTUAL_METRIC.fullmatch(before), has_sales=last_dated_has_sales,
+                _LINKED_ACTUAL_METRIC.fullmatch(before), has_money=last_dated_has_money,
                 previous_value=amounts[index - 1][0], value=amount[0],
                 after_period=bool(_ENDS_WITH_PERIOD.search(line[last_dated_start:start])),
             )
@@ -660,7 +641,7 @@ def _dated_amount_clauses(line, current_year):
                 if not (names_forecast(detail) or _FORECAST_TARGET.search(detail)):
                     clauses[-1] = detail
                     last_dated_end = previous_end
-                    last_dated_has_sales |= _sales_amount(line, amount, last_dated_start, previous_end)
+                    last_dated_has_money |= _is_monetary_amount(line, amount, last_dated_start, previous_end)
                     covered_count += 1
                     continue
         if not any(year < current_year for year in periods):
@@ -676,7 +657,7 @@ def _dated_amount_clauses(line, current_year):
                 continue
         clauses.append(clause)
         last_dated_start, last_dated_end = start, previous_end
-        last_dated_has_sales = _sales_amount(line, amount, start, previous_end)
+        last_dated_has_money = _is_monetary_amount(line, amount, start, previous_end)
         covered_count += 1
 
     if not found_completed_period or covered_count == len(amounts):
