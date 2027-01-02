@@ -328,6 +328,27 @@ class ZeldaProductTests(TestCase):
         self.assertEqual(order.analysis_document.uploaded_by,self.user)
         self.assertTrue(order.analysis_document.is_external_subject)
 
+    @mock.patch('zelda_api.firecrawl.search_company')
+    def test_firecrawl_is_opt_in_and_runs_once_after_payment(self, search):
+        from .tasks import fulfill_zelda_order
+
+        snapshot = {'status': 'found', 'sources': [{'url': 'https://publisher.com/company',
+                                                    'title': 'External Example Inc company profile'}]}
+        search.return_value = snapshot
+        opted_in = self.order(public_web_context={'status': 'requested'})
+        opted_out = self.order(status='paid', paid_at=timezone.now(), stripe_session_id='cs_other_product')
+        with mock.patch('zelda_api.tasks.process_document_pipeline.delay'), mock.patch('billing.tasks.monitor_zelda_order.delay'):
+            fulfill_zelda_order.run(str(opted_in.id))
+            fulfill_zelda_order.run(str(opted_out.id))
+            search.assert_not_called()
+            opted_in.status, opted_in.paid_at = 'paid', timezone.now()
+            opted_in.save(update_fields=['status', 'paid_at'])
+            fulfill_zelda_order.run(str(opted_in.id))
+            fulfill_zelda_order.run(str(opted_in.id))
+        search.assert_called_once_with(self.source.source_entity)
+        opted_in.refresh_from_db()
+        self.assertEqual(opted_in.public_web_context, snapshot)
+
     def test_payment_redirect_and_other_users_do_not_unlock_reports(self):
         order=self.order()
         self.assertEqual(self.client.get(reverse('billing:zelda_order',args=[order.id])).status_code,200)

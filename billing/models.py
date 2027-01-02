@@ -38,6 +38,9 @@ class ZeldaOrder(models.Model):
     source_document = models.ForeignKey('zelda_api.DocumentSource', on_delete=models.PROTECT, related_name='product_orders')
     product = models.CharField(max_length=32)
     reports = models.JSONField(default=list)
+    public_web_context = models.JSONField(
+        blank=True, default=dict, db_default=models.Value({}, output_field=models.JSONField()),
+    )
     amount = models.PositiveIntegerField()
     currency = models.CharField(max_length=3, default='usd')
     status = models.CharField(max_length=24, default='awaiting_payment', choices=[

@@ -159,7 +159,17 @@ _TRUTH_REPORT_NOT_LOADED = object()
 
 
 def report_sections(order, key, principal, *, truth_report=_TRUTH_REPORT_NOT_LOADED, observations=None):
-    """Stored engine outputs, never a new prompt or another evidence verdict."""
+    """Render the stored engine outputs and the order's public web snapshot."""
+    from zelda_api.firecrawl import report_section
+
+    sections = _report_sections(order, key, principal, truth_report=truth_report, observations=observations)
+    web = report_section(getattr(order, 'public_web_context', {}))
+    if web:
+        sections.append(web)
+    return sections
+
+
+def _report_sections(order, key, principal, *, truth_report, observations):
     if key == 'intelligence_memo':
         from zelda_api.ic_memo import zelda_report_observations
         memo = order.analysis_document.memo

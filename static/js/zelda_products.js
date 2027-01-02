@@ -436,6 +436,7 @@
                     const data = await post(config.dataset.checkoutUrl, {
                         product: panel.dataset.product,
                         document_id: evidence.document_id,
+                        public_web: panel.querySelector('[name="public-web"]')?.checked === true,
                         reports,
                     }, true);
                     window.location.assign(data.checkout_url || data.order_url);
@@ -477,6 +478,7 @@
                 try {
                     const data = await post(config.dataset.creditRedeemUrl, {
                         document_id: evidence.document_id,
+                        public_web: panel.querySelector('[name="public-web"]')?.checked === true,
                     }, true);
                     window.location.assign(data.order_url);
                 } catch (error) {
