@@ -427,6 +427,56 @@ class ZeldaProductTests(TestCase):
         self.client.force_login(self.other)
         self.assertEqual(self.client.get(url).status_code, 404)
 
+    @override_settings(ZELDA_RDAP_ENABLED=True)
+    def test_paid_bundle_shares_one_domain_snapshot_across_report_products(self):
+        from .tasks import fulfill_zelda_order
+        from .zelda_views import purchased_report_content
+        from zelda_api.principal import Principal, ORIGIN_TASK
+        from zelda_api.rdap import DomainRegistration
+
+        registry = 'https://registry.example.com/domain/example.com'
+        registered = timezone.now().date() - timedelta(days=365)
+        record = DomainRegistration(
+            domain='example.com', registered=registered, protocol='RDAP', source_url=registry,
+            retrieved_at=timezone.now(), history=(('Domain registered (RDAP)', registered),),
+        )
+        keys = ['truth_delta', 'entity', 'intelligence_memo', 'ic_memo', 'valuation']
+        with mock.patch('billing.zelda_views.stripe_price', return_value='price_bundle'), \
+                mock.patch('stripe.checkout.Session.create', return_value={
+                    'id': 'cs_domain_bundle', 'url': 'https://checkout.stripe.com/c/domain',
+                }):
+            response = self.checkout(product='complete_bundle', company_website='https://example.com/private',
+                                     public_web=False)
+        self.assertEqual(response.status_code, 200)
+        order = ZeldaOrder.objects.get()
+        self.assertEqual(set(order.reports), set(keys))
+        self.assertEqual(order.public_web_context['rdap']['status'], 'requested')
+
+        from zelda_api.entity_verification_models import EntityVerificationReport
+        entity = EntityVerificationReport.objects.create(document=self.source)
+        with mock.patch('billing.domain_context.rdap.lookup_registration', return_value=record) as lookup, \
+                mock.patch('zelda_api.entity_verification.build_document_identity_report', return_value=entity), \
+                mock.patch('zelda_api.tasks.process_document_pipeline.delay'), \
+                mock.patch('zelda_api.tasks.process_valuation_document_task.delay'), \
+                mock.patch('billing.tasks.monitor_zelda_order.delay'):
+            fulfill_zelda_order.run(str(order.id))
+            lookup.assert_not_called()
+            order.status, order.paid_at = 'paid', timezone.now()
+            order.save(update_fields=['status', 'paid_at'])
+            fulfill_zelda_order.run(str(order.id))
+            fulfill_zelda_order.run(str(order.id))
+        lookup.assert_called_once_with('example.com')
+        order.refresh_from_db()
+
+        principal = Principal.for_user(self.user, ORIGIN_TASK, 'order RDAP test')
+        with mock.patch('billing.fulfillment.report_sections', side_effect=lambda *a, **k: []):
+            for key in keys:
+                with self.subTest(report=key):
+                    sections, _chart, timeline = purchased_report_content(order, key, principal)
+                    self.assertEqual(sections[0]['title'], 'Digital Presence & Domain Integrity')
+                    self.assertEqual(sections[0]['sources'][0]['url'], registry)
+                    self.assertEqual(sum(event['label'] == 'Domain registered (RDAP)' for event in timeline), 1)
+
     def test_payment_redirect_and_other_users_do_not_unlock_reports(self):
         order=self.order()
         self.assertEqual(self.client.get(reverse('billing:zelda_order',args=[order.id])).status_code,200)

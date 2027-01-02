@@ -107,11 +107,13 @@ def _domain_registration(host):
         if error:
             return rdap.DomainRegistration(domain='', error=error)
         record = rdap.lookup_registration(domain)
-        if record is not None:
+        if record is not None and record.registered:
             return record
     else:
-        domain = host
+        domain, record = host, None
     registered, error = lookup_domain_creation_date(domain)
+    if not registered and record is not None:
+        return record
     return rdap.DomainRegistration(
         domain=domain or '', registered=registered, error=error,
         source_url=f'https://lookup.icann.org/en/lookup?name={domain}' if registered else '',
@@ -518,20 +520,17 @@ def collect_findings(subject):
         registration = _domain_registration(domain)
         domain, registered = registration.domain, registration.registered
         lookup_url = registration.source_url
-        dates = [(f'Domain registered ({registration.protocol})', registered.isoformat())] if registered else []
-        if registration.changed:
-            dates.append(('Domain registration record updated (RDAP)', registration.changed.isoformat()))
-        details = []
-        if registration.registrar:
-            details.append(f'Registrar: {registration.registrar}')
-        if registration.expires:
-            details.append(f'Registry expiry: {registration.expires:%B %d, %Y}')
+        dates = [(label, when.isoformat()) for label, when in registration.history]
+        if registered and (registration.protocol == 'WHOIS' or not dates):
+            dates.append((f'Domain registered ({registration.protocol})', registered.isoformat()))
+        details = rdap.registration_details(registration) if registration.retrieved_at else []
         registration_detail = f" {'. '.join(details)}." if details else ''
         if claimed_year:
             dates.append(('Founding year calculated from the profile’s reported years in business', claimed_year))
         if not registered:
             add('founding_year', founding_claim, 'Domain registration',
-                registration.error or 'No registration date was found for this domain.', R.COULDNT_CHECK, events=dates)
+                (registration.error or 'No registration date was found for this domain.') + registration_detail,
+                R.COULDNT_CHECK, lookup_url, events=dates)
         elif claimed_year is None:
             add('founding_year', founding_claim, 'Domain registration',
                 f"{domain} was registered in {registered:%B %Y}.{registration_detail}", R.PUBLIC_RECORD, lookup_url, events=dates)

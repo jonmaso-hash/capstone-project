@@ -45,9 +45,10 @@ NOT_PUBLIC = "That website address isn't a public web address."
 
 
 class FetchError(Exception):
-    def __init__(self, reason):
+    def __init__(self, reason, *, status=None):
         super().__init__(reason)
         self.reason = reason
+        self.status = status
 
 
 class UnsafeAddress(FetchError):
@@ -100,7 +101,7 @@ def _fetch_public(url, *, json_only=False):
                 current = urljoin(current, location)
                 continue
             if status >= 400 or (json_only and status != 200):
-                raise FetchError(f"The website answered with an error ({status}).")
+                raise FetchError(f"The website answered with an error ({status}).", status=status)
 
             content_type = (_header(headers, 'Content-Type') or '').split(';')[0].strip().lower()
             if content_type not in (JSON_TYPES if json_only else HTML_TYPES):

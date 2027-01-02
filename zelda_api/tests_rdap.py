@@ -43,12 +43,46 @@ class RDAPLookupTests(SimpleTestCase):
     def test_fetches_authoritative_https_record_and_caches_only_report_fields(self, fetch):
         fetch.side_effect = [(rdap.BOOTSTRAP_URL, BOOTSTRAP), (QUERY, RECORD)]
         record = rdap.lookup_registration(DOMAIN)
-        self.assertEqual(record, rdap.DomainRegistration(
-            domain=DOMAIN, registered=date(2019, 5, 1), protocol='RDAP',
-            source_url=QUERY, registrar='Example Registrar', expires=date(2030, 5, 1), changed=date(2020, 5, 1),
-        ))
+        self.assertEqual((record.domain, record.registered, record.protocol, record.source_url),
+                         (DOMAIN, date(2019, 5, 1), 'RDAP', QUERY))
+        self.assertEqual(record.registrar, 'Example Registrar')
+        self.assertEqual(record.expires, date(2030, 5, 1))
+        self.assertEqual(record.changed, date(2020, 5, 1))
+        self.assertIsNotNone(record.retrieved_at)
+        self.assertFalse(record.registrant_org)
+        self.assertEqual(rdap.outcome_summary()['success_rate'], 100.0)
         self.assertEqual(rdap.lookup_registration(DOMAIN), record)
         self.assertEqual(fetch.call_args_list, [mock.call(rdap.BOOTSTRAP_URL), mock.call(QUERY)])
+        self.assertEqual(rdap.outcome_summary()['total'], 1)
+
+    @mock.patch('zelda_api.rdap.fetch_public_json')
+    def test_429_backs_off_registry_and_records_outcomes(self, fetch):
+        fetch.side_effect = [(rdap.BOOTSTRAP_URL, BOOTSTRAP), safe_fetch.FetchError('Rate limited.', status=429)]
+        self.assertIsNone(rdap.lookup_registration(DOMAIN))
+        self.assertIsNone(rdap.lookup_registration('another.com'))
+        self.assertEqual(fetch.call_count, 2)
+        summary = rdap.outcome_summary()
+        self.assertEqual(summary['success_rate'], 0.0)
+        self.assertEqual(dict(summary['outcomes'])['Rate limited'], 2)
+
+    def test_domain_infrastructure_and_public_organization_exclude_contacts(self):
+        payload = {
+            **RECORD, 'status': ['client hold', 'active'], 'nameservers': [{'ldhName': 'NS1.EXAMPLE.COM'}],
+            'entities': [*RECORD['entities'], {'roles': ['registrant'], 'vcardArray': ['vcard', [
+                ['org', {}, 'text', ['Example Company LLC', 'Internal department']],
+                ['fn', {}, 'text', 'Private Registrant Name'],
+                ['email', {}, 'text', 'private@example.com'],
+            ]]}],
+            'events': [*RECORD['events'], {'eventAction': 'transfer', 'eventDate': '2019-06-01T00:00:00Z'}],
+        }
+        record = rdap._parse(DOMAIN, QUERY, payload)
+        self.assertEqual(record.registrant_org, 'Example Company LLC')
+        self.assertEqual(record.nameservers, ('ns1.example.com',))
+        self.assertEqual(record.statuses, ('client hold', 'active'))
+        self.assertIn(('Domain transferred (RDAP)', date(2019, 6, 1)), record.history)
+        self.assertNotIn('Private Registrant Name', repr(record))
+        self.assertNotIn('private@example.com', repr(record))
+        self.assertNotIn('Internal department', repr(record))
 
     @mock.patch('zelda_api.rdap.fetch_public_json')
     def test_wrong_domain_and_registry_outage_do_not_enter_cache(self, fetch):
