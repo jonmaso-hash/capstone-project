@@ -232,6 +232,7 @@ def product_checkout(request):
     try:
         data = json.loads(request.body)
         product = data['product']
+        web_context = {'status': 'requested'} if data.get('public_web') is True else {}
         reports = selected_reports(product, data.get('reports', []))
         if product not in ALL_STRIPE_PRODUCTS or product == 'truth_delta_credit_pack':
             raise ValueError()
@@ -279,7 +280,8 @@ def product_checkout(request):
                     return JsonResponse({'error': PITCH_DECK_REQUIRED}, status=422)
                 if not order:
                     order = ZeldaOrder.objects.create(user=request.user, source_document=doc, product=product,
-                                                     reports=reports, amount=ALL_STRIPE_PRODUCTS[product][1])
+                                                     reports=reports, amount=ALL_STRIPE_PRODUCTS[product][1],
+                                                     public_web_context=web_context)
             if not order.stripe_session_id:
                 break
             # A saved URL can outlive its Checkout session. Ask Stripe before
@@ -555,6 +557,7 @@ def redeem_truth_delta_credit(request):
             source_document=doc,
             product='truth_delta_diligence',
             reports=['truth_delta'],
+            public_web_context={'status': 'requested'} if data.get('public_web') is True else {},
             amount=0,
             status='paid',
             paid_at=timezone.now(),

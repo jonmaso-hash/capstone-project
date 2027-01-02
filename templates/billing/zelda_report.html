@@ -17,7 +17,23 @@
     {% endif %}
     {% include 'includes/report_visuals.html' %}
     {% for section in sections %}
-    <section class="card rounded-4 p-4 mb-3"><h2 class="h5">{{ section.title }}</h2><div>{{ section.text|linebreaks }}</div></section>
+    <section class="card rounded-4 p-4 mb-3">
+        <h2 class="h5">{{ section.title }}</h2>
+        {% if section.searched_on %}<p class="small text-muted mb-1">Firecrawl search · {{ section.searched_on }}</p>{% endif %}
+        <div>{{ section.text|linebreaks }}</div>
+        {% if section.sources %}
+        <ul class="mb-0">
+            {% for source in section.sources %}
+            <li class="mb-2">
+                <a href="{{ source.url }}" rel="noopener noreferrer">{{ source.title }}</a>
+                <div class="small text-muted">{{ source.publisher }}</div>
+                {% if source.snippet %}<div class="small text-muted">{{ source.snippet }}</div>{% endif %}
+                {% if download %}<div class="small">{{ source.url }}</div>{% endif %}
+            </li>
+            {% endfor %}
+        </ul>
+        {% endif %}
+    </section>
     {% endfor %}
     {% include 'includes/report_feedback.html' %}
 </article>

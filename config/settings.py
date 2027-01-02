@@ -71,6 +71,7 @@ env = environ.Env(
     # is blank, rather than failing.
     CRUNCHBASE_API_KEY=(str, ''),
     NEWS_API_KEY=(str, ''),
+    FIRECRAWL_API_KEY=(str, ''),
 )
 
 # Read parameters straight from your secure root .env file
@@ -577,6 +578,7 @@ ANTHROPIC_BACKGROUND_TIMEOUT_SECONDS = env.float('ANTHROPIC_BACKGROUND_TIMEOUT_S
 ANTHROPIC_BACKGROUND_MAX_RETRIES = env.int('ANTHROPIC_BACKGROUND_MAX_RETRIES', default=2)
 CRUNCHBASE_API_KEY = env('CRUNCHBASE_API_KEY')
 NEWS_API_KEY = env('NEWS_API_KEY')
+FIRECRAWL_API_KEY = env('FIRECRAWL_API_KEY').strip()
 RESEND_API_KEY = env('RESEND_API_KEY')
 COMPANYENRICH_API_KEY = env('COMPANYENRICH_API_KEY')
 
