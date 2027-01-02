@@ -8,7 +8,7 @@ For one business (a startup Application or a SellerApplication) this compares:
 - the profile's website  -> does it load (fetched through safe_fetch)
 - the company name       -> does it appear on that site
 - the founder or seller  -> does that person's name appear on that site
-- years in business      -> the domain's registration date (WHOIS)
+- years in business      -> the domain's registration date (RDAP or WHOIS)
 
 Each comparison becomes a row with the claim, where Interlink got it, the
 evidence, a result (Matches, Doesn't match, Not found, Not applicable, Couldn't
@@ -33,11 +33,12 @@ import unicodedata
 from datetime import date, timedelta
 from urllib.parse import urlparse
 
+from django.conf import settings
 from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
-from . import sec_identity
+from . import rdap, sec_identity
 from .safe_fetch import FetchError, fetch_public_page
 from .sec_financing import money
 
@@ -100,6 +101,25 @@ def lookup_domain_creation_date(domain):
         return None, 'Domain lookup unavailable right now.'
 
 
+def _domain_registration(host):
+    if settings.ZELDA_RDAP_ENABLED and host:
+        domain, error = rdap.registrable_domain(host)
+        if error:
+            return rdap.DomainRegistration(domain='', error=error)
+        record = rdap.lookup_registration(domain)
+        if record is not None and record.registered:
+            return record
+    else:
+        domain, record = host, None
+    registered, error = lookup_domain_creation_date(domain)
+    if not registered and record is not None:
+        return record
+    return rdap.DomainRegistration(
+        domain=domain or '', registered=registered, error=error,
+        source_url=f'https://lookup.icann.org/en/lookup?name={domain}' if registered else '',
+    )
+
+
 def compute_timeline_flags(claimed_founding_year, domain_registered_date):
     """
     Pure-logic timeline consistency check — no external call needed here,
@@ -138,7 +158,8 @@ def build_entity_verification_report(document):
 
     profile = _owner_profile(document.uploaded_by)
     domain = extract_domain(getattr(profile, 'company_website', None)) if profile else None
-    domain_registered_date, domain_lookup_error = lookup_domain_creation_date(domain)
+    registration = _domain_registration(domain)
+    domain_registered_date, domain_lookup_error = registration.registered, registration.error
 
     claimed_founding_year = None
     years_in_business = getattr(profile, 'years_in_business', None) if profile else None
@@ -149,7 +170,7 @@ def build_entity_verification_report(document):
 
     return EntityVerificationReport(
         document=document,
-        domain=domain or '',
+        domain=registration.domain,
         domain_registered_date=domain_registered_date,
         domain_lookup_error=domain_lookup_error,
         claimed_founding_year=claimed_founding_year,
@@ -311,7 +332,7 @@ from .jurisdiction import state_from_geography
 
 
 def collect_findings(subject):
-    """Consults the website and WHOIS for one business and returns its finding rows."""
+    """Consult the website and registration records for a business."""
     from .entity_verification_models import EntityVerificationReport as R
 
     described = _describe(subject)
@@ -496,22 +517,28 @@ def collect_findings(subject):
         add('founding_year', founding_claim, 'Domain registration',
             "The website address isn't a public domain name.", R.COULDNT_CHECK)
     else:
-        registered, lookup_error = lookup_domain_creation_date(domain)
-        lookup_url = f'https://lookup.icann.org/en/lookup?name={domain}'
-        dates = [('Domain registered (WHOIS)', registered.isoformat())] if registered else []
+        registration = _domain_registration(domain)
+        domain, registered = registration.domain, registration.registered
+        lookup_url = registration.source_url
+        dates = [(label, when.isoformat()) for label, when in registration.history]
+        if registered and (registration.protocol == 'WHOIS' or not dates):
+            dates.append((f'Domain registered ({registration.protocol})', registered.isoformat()))
+        details = rdap.registration_details(registration) if registration.retrieved_at else []
+        registration_detail = f" {'. '.join(details)}." if details else ''
         if claimed_year:
             dates.append(('Founding year calculated from the profile’s reported years in business', claimed_year))
         if not registered:
             add('founding_year', founding_claim, 'Domain registration',
-                lookup_error or 'No registration date was found for this domain.', R.COULDNT_CHECK, events=dates)
+                (registration.error or 'No registration date was found for this domain.') + registration_detail,
+                R.COULDNT_CHECK, lookup_url, events=dates)
         elif claimed_year is None:
             add('founding_year', founding_claim, 'Domain registration',
-                f"{domain} was registered in {registered:%B %Y}.", R.PUBLIC_RECORD, lookup_url, events=dates)
+                f"{domain} was registered in {registered:%B %Y}.{registration_detail}", R.PUBLIC_RECORD, lookup_url, events=dates)
         elif registered.year - claimed_year >= 2:
             gap = registered.year - claimed_year
             add('founding_year', founding_claim, 'Domain registration',
                 f"{domain} was registered in {registered:%B %Y}, {gap} years after the claimed founding year. "
-                "A company can move to a newer domain, so this is worth asking about.",
+                f"A company can move to a newer domain, so this is worth asking about.{registration_detail}",
                 R.DOESNT_MATCH, lookup_url, events=dates)
         elif claimed_year - registered.year >= 2:
             # An older domain neither contradicts nor confirms the founding
@@ -519,11 +546,11 @@ def collect_findings(subject):
             gap = claimed_year - registered.year
             add('founding_year', founding_claim, 'Domain registration',
                 f"{domain} was registered in {registered:%B %Y}, {gap} years before the claimed founding year. "
-                "The company may have acquired an existing domain.",
+                f"The company may have acquired an existing domain.{registration_detail}",
                 R.PUBLIC_RECORD, lookup_url, events=dates)
         else:
             add('founding_year', founding_claim, 'Domain registration',
-                f"{domain} was registered in {registered:%B %Y}, in line with the claimed founding year.",
+                f"{domain} was registered in {registered:%B %Y}, in line with the claimed founding year.{registration_detail}",
                 R.MATCHES, lookup_url, events=dates)
 
     # 5. An independent commercial footprint, from CompanyEnrich.

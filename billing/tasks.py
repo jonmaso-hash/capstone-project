@@ -69,6 +69,11 @@ def fulfill_zelda_order(order_id):
             from .company_context import collect_snapshot
 
             context['companyenrich'] = collect_snapshot(order.source_document, company)
+        domain = context.get('rdap', {})
+        if domain.get('status') == 'requested':
+            from .domain_context import collect_snapshot
+
+            context['rdap'] = collect_snapshot(order.source_document, domain)
         if context != order.public_web_context:
             order.public_web_context = context
             order.save(update_fields=['public_web_context'])

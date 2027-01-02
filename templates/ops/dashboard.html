@@ -62,4 +62,24 @@
         </a>
     </div>
 </div>
+{% if rdap_enabled %}
+<section class="card mt-4 p-3 shadow-sm border-0" aria-labelledby="rdap-health-heading">
+    <h2 id="rdap-health-heading" class="h5">RDAP lookup health</h2>
+    {% if rdap_metrics %}
+        <p class="text-muted small mb-2">Last 7 days of fresh lookups. Cached records are excluded.</p>
+        {% if rdap_metrics.total %}
+        <p><strong>{{ rdap_metrics.success_rate }}%</strong> returned a registry record across {{ rdap_metrics.total }} lookups.</p>
+        <dl class="row mb-0">
+            {% for label, value in rdap_metrics.outcomes %}
+                <dt class="col-8">{{ label }}</dt><dd class="col-4">{{ value }}</dd>
+            {% endfor %}
+        </dl>
+        {% else %}
+        <p class="mb-0">Awaiting the first lookup.</p>
+        {% endif %}
+    {% else %}
+        <p class="mb-0">RDAP metrics are temporarily unavailable.</p>
+    {% endif %}
+</section>
+{% endif %}
 {% endblock ops_content %}

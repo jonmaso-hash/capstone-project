@@ -58,7 +58,11 @@ def dashboard(request):
     waitlist_count = WaitlistEntry.objects.filter(invited=False).count()
     active_announcements_count = Announcement.objects.filter(is_active=True).count()
 
+    from zelda_api.rdap import outcome_summary
+    rdap_metrics = outcome_summary() if settings.ZELDA_RDAP_ENABLED else None
     return render(request, 'ops/dashboard.html', {
+        'rdap_metrics': rdap_metrics,
+        'rdap_enabled': settings.ZELDA_RDAP_ENABLED,
         'pending_review_count': pending_review_count,
         'open_reports_count': open_reports_count,
         'pending_invites_count': pending_invites_count,

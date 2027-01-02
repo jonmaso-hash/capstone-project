@@ -13,13 +13,15 @@ before anything is sent:
   still used for the Host header and the TLS certificate, so DNS can't answer
   differently between the check and the request
 - every redirect goes through the same checks, at most MAX_REDIRECTS of them
-- only HTML is accepted, the body stops at MAX_BYTES, and each step has a timeout
+- responses must have the requested content type, the body stops at MAX_BYTES,
+  and each step has a timeout
 
 Errors carry a short reason that is safe to show a user; resolved addresses
 never appear in it.
 """
 import codecs
 import ipaddress
+import json
 import socket
 import time
 from dataclasses import dataclass
@@ -35,6 +37,7 @@ CONNECT_TIMEOUT_SECONDS = 5
 READ_TIMEOUT_SECONDS = 10
 TOTAL_SECONDS = 20
 HTML_TYPES = ('text/html', 'application/xhtml+xml')
+JSON_TYPES = ('application/rdap+json', 'application/json')
 REDIRECT_STATUSES = (301, 302, 303, 307, 308)
 USER_AGENT = 'InterlinkFoundry-EntityCheck/1.0 (+https://interlinkfoundry.com)'
 
@@ -42,9 +45,10 @@ NOT_PUBLIC = "That website address isn't a public web address."
 
 
 class FetchError(Exception):
-    def __init__(self, reason):
+    def __init__(self, reason, *, status=None):
         super().__init__(reason)
         self.reason = reason
+        self.status = status
 
 
 class UnsafeAddress(FetchError):
@@ -59,31 +63,56 @@ class FetchResult:
 
 
 def fetch_public_page(url):
+    current, status, headers, body = _fetch_public(url)
+    text = body.decode(_charset(headers), errors='replace')
+    # Decoding can widen a byte cut mid-character; keep the promise about size.
+    text = text.encode('utf-8')[:MAX_BYTES].decode('utf-8', errors='ignore')
+    return FetchResult(final_url=current, status=status, text=text)
+
+
+def fetch_public_json(url):
+    """Read JSON over HTTPS using the same address and redirect checks as pages."""
+    current, _status, _headers, body = _fetch_public(url, json_only=True)
+    try:
+        return current, json.loads(body)
+    except (ValueError, RecursionError):
+        raise FetchError("The registry's JSON response couldn't be read.")
+
+
+def _fetch_public(url, *, json_only=False):
     deadline = time.monotonic() + TOTAL_SECONDS
     current = (url or '').strip()
     for _ in range(MAX_REDIRECTS + 1):
         host = _checked_host(current)
-        address = _public_address(host, STANDARD_PORTS[urlsplit(current).scheme.lower()])
-        status, headers, chunks = _send(address, current, host)
+        scheme = urlsplit(current).scheme.lower()
+        if json_only and scheme != 'https':
+            raise FetchError("Registry lookups require HTTPS.")
+        address = _public_address(host, STANDARD_PORTS[scheme])
+        if json_only:
+            status, headers, chunks = _send(address, current, host, accept=','.join(JSON_TYPES))
+        else:
+            status, headers, chunks = _send(address, current, host)
 
-        if status in REDIRECT_STATUSES:
-            location = _header(headers, 'Location')
-            if not location:
-                raise FetchError("The website redirected without saying where to.")
-            current = urljoin(current, location)
-            continue
-        if status >= 400:
-            raise FetchError(f"The website answered with an error ({status}).")
+        try:
+            if status in REDIRECT_STATUSES:
+                location = _header(headers, 'Location')
+                if not location:
+                    raise FetchError("The website redirected without saying where to.")
+                current = urljoin(current, location)
+                continue
+            if status >= 400 or (json_only and status != 200):
+                raise FetchError(f"The website answered with an error ({status}).", status=status)
 
-        content_type = (_header(headers, 'Content-Type') or '').split(';')[0].strip().lower()
-        if content_type not in HTML_TYPES:
-            raise FetchError("That website address doesn't lead to a web page.")
-
-        body = _read_capped(chunks, deadline)
-        text = body.decode(_charset(headers), errors='replace')
-        # Decoding can widen a byte cut mid-character; keep the promise about size.
-        text = text.encode('utf-8')[:MAX_BYTES].decode('utf-8', errors='ignore')
-        return FetchResult(final_url=current, status=status, text=text)
+            content_type = (_header(headers, 'Content-Type') or '').split(';')[0].strip().lower()
+            if content_type not in (JSON_TYPES if json_only else HTML_TYPES):
+                raise FetchError("The registry did not return JSON." if json_only
+                                 else "That website address doesn't lead to a web page.")
+            body = _read_capped(chunks, deadline)
+            return current, status, headers, body
+        finally:
+            close = getattr(chunks, 'close', None)
+            if close:
+                close()
 
     raise FetchError("The website redirected too many times.")
 
@@ -133,7 +162,7 @@ def _is_public(address):
     return address.is_global and not address.is_multicast
 
 
-def _send(address, url, host):
+def _send(address, url, host, *, accept=','.join(HTML_TYPES)):
     """One request to an already-checked address. Returns (status, headers, body chunks)."""
     parts = urlsplit(url)
     scheme = parts.scheme.lower()
@@ -151,7 +180,7 @@ def _send(address, url, host):
     try:
         response = pool.urlopen(
             'GET', path, redirect=False, preload_content=False, release_conn=False,
-            headers={'Host': host, 'User-Agent': USER_AGENT, 'Accept': 'text/html,application/xhtml+xml'},
+            headers={'Host': host, 'User-Agent': USER_AGENT, 'Accept': accept},
         )
     except urllib3.exceptions.SSLError:
         pool.close()
@@ -159,32 +188,34 @@ def _send(address, url, host):
     except (urllib3.exceptions.TimeoutError, urllib3.exceptions.HTTPError, OSError):
         pool.close()
         raise FetchError("The website couldn't be reached.")
-    return response.status, dict(response.headers), _stream(response, pool)
+    return response.status, dict(response.headers), _ResponseBody(response, pool)
 
 
-def _stream(response, pool):
-    try:
-        yield from response.stream(64 * 1024)
-    except (urllib3.exceptions.HTTPError, OSError):
-        raise FetchError("The website stopped answering part-way through.")
-    finally:
-        response.release_conn()
-        pool.close()
+@dataclass
+class _ResponseBody:
+    response: object
+    pool: object
+
+    def __iter__(self):
+        try:
+            yield from self.response.stream(64 * 1024)
+        except (urllib3.exceptions.HTTPError, OSError):
+            raise FetchError("The website stopped answering part-way through.")
+
+    def close(self):
+        self.response.close()
+        self.response.release_conn()
+        self.pool.close()
 
 
 def _read_capped(chunks, deadline):
     body = bytearray()
-    try:
-        for chunk in chunks:
-            if time.monotonic() > deadline:
-                raise FetchError("The website took too long to answer.")
-            body.extend(chunk)
-            if len(body) >= MAX_BYTES:
-                break
-    finally:
-        close = getattr(chunks, 'close', None)
-        if close:
-            close()
+    for chunk in chunks:
+        if time.monotonic() > deadline:
+            raise FetchError("The website took too long to answer.")
+        body.extend(chunk)
+        if len(body) >= MAX_BYTES:
+            break
     return bytes(body[:MAX_BYTES])
 
 

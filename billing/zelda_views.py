@@ -242,6 +242,16 @@ def _public_web_request(document, data):
     return context
 
 
+def _report_source_request(document, data):
+    from .domain_context import requested_snapshot
+
+    context = _public_web_request(document, data)
+    domain = requested_snapshot(document, data)
+    if domain is not None:
+        context['rdap'] = domain
+    return context
+
+
 @login_required
 @require_POST
 def product_checkout(request):
@@ -297,7 +307,7 @@ def product_checkout(request):
                 if not order:
                     order = ZeldaOrder.objects.create(user=request.user, source_document=doc, product=product,
                                                      reports=reports, amount=ALL_STRIPE_PRODUCTS[product][1],
-                                                     public_web_context=_public_web_request(doc, data))
+                                                     public_web_context=_report_source_request(doc, data))
             if not order.stripe_session_id:
                 break
             # A saved URL can outlive its Checkout session. Ask Stripe before
@@ -573,7 +583,7 @@ def redeem_truth_delta_credit(request):
             source_document=doc,
             product='truth_delta_diligence',
             reports=['truth_delta'],
-            public_web_context=_public_web_request(doc, data),
+            public_web_context=_report_source_request(doc, data),
             amount=0,
             status='paid',
             paid_at=timezone.now(),
@@ -726,7 +736,8 @@ def report_dates(order, report_key):
     return {'analysis_generated_at': memo.created_at} if memo else {}
 
 
-def purchased_report_content(order, report_key, principal, *, analysis_generated_at=None):
+def purchased_report_content(order, report_key, principal, *, analysis_generated_at=None, include_companyenrich=False):
+    from .domain_context import report_evidence
     from .fulfillment import report_sections
     from zelda_api.ic_memo import coverage_counts, MEMO_SECTIONS, zelda_report_observations
     from zelda_api.report_timeline import document_milestones, timeline
@@ -742,18 +753,24 @@ def purchased_report_content(order, report_key, principal, *, analysis_generated
     history = document_milestones(document, principal)
     if not history and document != source:
         history = document_milestones(source, principal)
+    domain_section, domain_history = report_evidence(order, history, include_companyenrich=include_companyenrich)
+    history = [*history, *domain_history]
     ready = ('Report ready', order.finished_at)
     if report_key == 'truth_delta':
         report = document.truthdeltareport_set.order_by('-created_at', '-id').first() if document else None
         chart = claim_chart(coverage_counts(report.claim_stats())) if report else None
         verified_at = report.created_at if report else getattr(document, 'verification_no_claims_at', None)
         sections = report_sections(order, report_key, principal, truth_report=report)
+        if domain_section:
+            sections.append(domain_section)
         completed = ('Claim verification completed', verified_at) if verified_at else ready
         return sections, chart, timeline(*history, completed)
 
     memo = getattr(document, 'memo', None) if report_key in ('ic_memo', 'intelligence_memo') else None
     observations = zelda_report_observations(memo, document) if report_key == 'intelligence_memo' and memo else None
     sections = report_sections(order, report_key, principal, observations=observations)
+    if domain_section:
+        sections.append(domain_section)
     if report_key == 'entity':
         from zelda_api.entity_verification import display_rows
         report = order.entity_report
@@ -788,7 +805,8 @@ def purchased_report(request, order_id, report_key):
     download = printable_bundle_report and request.GET.get('download') == '1'
     dates = report_dates(order, report_key)
     sections, chart, events = purchased_report_content(
-        order, report_key, Principal.from_request(request, 'purchased Zelda report'), **dates,
+        order, report_key, Principal.from_request(request, 'purchased Zelda report'),
+        include_companyenrich=not download and settings.ZELDA_COMPANYENRICH_REPORTS_ENABLED, **dates,
     )
     company_context = company_context_section(order.public_web_context.get('companyenrich', {})) if not download else None
     if company_context:

@@ -78,3 +78,8 @@ def truth_delta_credit_balance(context):
 def zelda_companyenrich_terms():
     from billing.company_context import TERMS_VERSION
     return TERMS_VERSION if settings.ZELDA_COMPANYENRICH_REPORTS_ENABLED else ''
+
+
+@register.simple_tag
+def zelda_domain_evidence_enabled():
+    return settings.ZELDA_RDAP_ENABLED
