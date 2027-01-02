@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 
 from .disclaimers import VALUATION_MISSING_TABLE_NOTICE, VALUATION_REJECTED_TABLE_NOTICE
-from .financial_metrics import MONEY_FIGURE
+from .financial_metrics import MONEY_FIGURE, monetary_values
 from .financial_statements import _percent, inspect_income_statement, projection_page, statement_source, valuation_historical_text
 from .utils import split_pages
 
@@ -193,29 +193,17 @@ _PRIOR_REVENUE = re.compile(
     re.IGNORECASE,
 )
 
-_VALUATION_VALUE = r'(?:valuation|(?:enterprise|equity)[\s-]+values?)'
-_VALUATION_ESTIMATE = re.compile(
-    rf'\b(?:(?:implied|indicative|illustrative|estimated)\s+{_VALUATION_VALUE}'
-    rf'|{_VALUATION_VALUE}\s+(?:range|estimate)'
-    rf'|yield(?:s|ed|ing)?\s+(?:an?\s+)?{_VALUATION_VALUE}'
-    r'|(?:would|could|might|may)\s+be\s+(?:worth|valued\s+at))\b',
+_VALUATION_CUE = re.compile(
+    r'\b(?:multiples?|comparables?|valuations?|(?:enterprise|equity)[\s-]+value|EV\s*/\s*\w+'
+    r'|(?:would|could|might|may)\s+(?:be\s+(?:worth|valued\s+at)|value)'
+    r'|spans?\b[^;\n]*?\bdepending\s+on)\b',
     re.IGNORECASE,
 )
-_VALUATION_INFERENCE_CONTEXT = re.compile(
-    rf'\b(?:{_VALUATION_VALUE}|comparables?|multiples|(?:the|this|that)\s+multiple|EV\s*/\s*(?:revenue|sales|ARR|EBITDA)'
-    r'|(?:revenue|sales|ARR|EBITDA)\s+multiples?)\b',
-    re.IGNORECASE,
-)
-
-_MULTIPLE_APPLICATION = re.compile(
-    r'\b(?:applying|using|multiplying)\b[^;\n]*?'
-    r'\b(?:gives?|yields?|suggests?|implies|imply|results?\s+in)\b',
-    re.IGNORECASE,
-)
-_CONDITIONAL_SPREAD = re.compile(r'\bspans?\s+(?:from\s+)?(?P<bounds>[^;\n]+?)\s+depending\s+on\b',
-                                  re.IGNORECASE)
+_REVENUE_BULLET = re.compile(r'^\s*(?:[-*•]+\s*)*(?:company-reported\s+)?(?:annual\s+)?(?:revenue|net sales)\b',
+                             re.IGNORECASE)
+_REVENUE_DERIVATION = re.compile(r'\bderived\s+from\b', re.IGNORECASE)
 _REPORT_INSTRUCTION_REFERENCE = re.compile(
-    r'\b(?:absolute\s+rules|(?:this|the)\s+(?:system|developer)\s+prompt'
+    r'\b(?:Zelda[’\x27]s\s+structured\s+extraction|absolute\s+rules|(?:this|the)\s+(?:system|developer)\s+prompt'
     r'|(?:per|under|following|according\s+to)\s+(?:the\s+)?'
     r'(?:(?:system|developer|above|provided)\s+(?:rules|instructions)|report\s+requirements))\b',
     re.IGNORECASE,
@@ -276,31 +264,32 @@ def _written_amounts(text):
     return {re.sub(r'[\s,]', '', match[0]).casefold() for match in MONEY_FIGURE.finditer(text)}
 
 
-def _names_model_calculation(text):
-    return bool(
-        _VALUATION_ESTIMATE.search(text)
-        or (_INFERRED_AMOUNT.search(text)
-            and (_PRIOR_REVENUE.search(text) or _VALUATION_INFERENCE_CONTEXT.search(text) or _SINGLE.search(text)))
-        or (_SINGLE.search(text) and _MULTIPLE_APPLICATION.search(text))
-        or any(MONEY_FIGURE.match(match['bounds']) and len(list(MONEY_FIGURE.finditer(match['bounds']))) == 2
-               for match in _CONDITIONAL_SPREAD.finditer(text))
-    )
+def _needs_amount_check(text):
+    return bool(_VALUATION_CUE.search(text) or _SINGLE.search(text)
+                or (_INFERRED_AMOUNT.search(text) and _PRIOR_REVENUE.search(text)))
 
 
-def _clean_model_narrative(text, stated_customer_amounts):
-    """Backstop recognizable calculations and prompt references in model-written prose."""
+def _strip_unsupported_derivation(sentence, source_text):
+    body, punctuation, space = _SENTENCE_END.fullmatch(sentence).groups()
+    claim = _REVENUE_DERIVATION.search(body)
+    if claim and monetary_values(body[:claim.start()]) and _normal(body[claim.start():]) not in source_text:
+        return body[:claim.start()].rstrip(' ,:;–—-(') + (punctuation or '.') + space
+    return sentence
+
+
+def _clean_model_narrative(text, stated_customer_amounts, supported_amounts, source_text):
+    """Check monetary claims in valuation prose and remove unsupported revenue derivations."""
     lines = []
     for line in text.splitlines():
         kept = []
         for sentence in _SENTENCE.findall(line):
             if _REPORT_INSTRUCTION_REFERENCE.search(sentence):
                 continue
-            amounts = _written_amounts(sentence)
-            if amounts and (
-                _names_model_calculation(sentence)
-                or (_PER_CUSTOMER_METRIC.search(sentence) and not amounts <= stated_customer_amounts)
-            ):
+            if ((_PER_CUSTOMER_METRIC.search(sentence) and not _written_amounts(sentence) <= stated_customer_amounts)
+                    or (_needs_amount_check(sentence) and monetary_values(sentence) - supported_amounts)):
                 continue
+            if source_text is not None and _REVENUE_BULLET.match(sentence):
+                sentence = _strip_unsupported_derivation(sentence, source_text)
             kept.append(sentence)
         remainder = ''.join(kept).strip()
         # A removed risk sentence can leave only its list marker.
@@ -317,14 +306,23 @@ def gate_valuation(sections, facts, statement, raw_text):
     # Model-written text first; the deterministic sections written below
     # carry their own citations.
     stated_customer_amounts = None
+    supported_amounts = monetary_values(raw_text)
+    for line in facts.get('verified_financials') or ():
+        supported_amounts.update(monetary_values(line))
+    if statement:
+        supported_amounts.update(figure.value for figures in statement.figures.values() for figure in figures)
     for field in MODEL_SECTIONS:
         if isinstance(sections.get(field), str):
             text = sections[field]
             per_customer = _PER_CUSTOMER_METRIC.search(text)
             if per_customer and stated_customer_amounts is None:
                 stated_customer_amounts = _stated_customer_amounts(raw_text)
-            if per_customer or _names_model_calculation(text) or _REPORT_INSTRUCTION_REFERENCE.search(text):
-                text = _clean_model_narrative(text, stated_customer_amounts or set())
+            revenue_derivation = field == 'financial_summary' and _REVENUE_DERIVATION.search(text)
+            if per_customer or _needs_amount_check(text) or _REPORT_INSTRUCTION_REFERENCE.search(text) or revenue_derivation:
+                text = _clean_model_narrative(
+                    text, stated_customer_amounts or set(), supported_amounts,
+                    _normal(raw_text) if revenue_derivation else None,
+                )
             sections[field] = govern_net_margin(text, statement)
     if statement:
         sections['financial_summary'] = '\n'.join([

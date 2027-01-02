@@ -305,10 +305,18 @@ class ValuationNarrativeGuardTests(SimpleTestCase):
             'The comparable yields an enterprise value of $960,000.',
             'The estimate spans $480,000 to $4,800,000 depending on the basis.',
             'Using the 2x–4x range on the $1,200,000 ARR suggests $2,400,000 to $4,800,000.',
+            'At a 3x multiple, that is roughly $720,000.',
+            'Multiplied by the 2x–4x comparables, $240,000 translates to $480,000–$960,000.',
+            'A 2x–4x multiple on $240,000 puts the business at $480,000 to $960,000.',
+            'The cited range would put enterprise value between $480,000 and $960,000.',
+            'That would value Harbor Tools at $480,000 to $960,000.',
+            'Buyers paying 2x–4x revenue would pay $480,000 to $960,000 for the business.',
+            'Against the $1,200,000 ARR, the same multiples point to $2.4 million–$4.8 million.',
         ):
             with self.subTest(sentence=sentence):
                 risk = 'The ARR period is unclear.'
-                report = gate_valuation({'risk_report': f'{sentence} {risk}'}, {}, None, '')
+                source = 'FY2025 revenue was $240,000. The deck separately shows $1,200,000 of ARR.'
+                report = gate_valuation({'risk_report': f'{sentence} {risk}'}, {}, None, source)
                 self.assertEqual(report['risk_report'], risk)
                 self.assertIsNone(report['valuation_low'])
                 self.assertIsNone(report['valuation_high'])
@@ -326,6 +334,28 @@ class ValuationNarrativeGuardTests(SimpleTestCase):
             with self.subTest(sentence=sentence):
                 report = gate_valuation({'financial_summary': sentence}, {}, None, sentence)
                 self.assertEqual(report['financial_summary'], sentence)
+
+    def test_grounded_amounts_survive_reformatting_and_multiple_language(self):
+        source = ('Revenue was $120,000 in FY2024 and $240,000 in FY2025. '
+                  'The seed round closed at a $3,000,000 post-money valuation.')
+        facts = {'verified_financials': ['Filed annual revenue was $1,200,000.']}
+        for sentence in (
+            'Revenue rose 2x from $120,000 in 2024 to $240,000 in 2025, which implies strong demand.',
+            'The 2x historical comparison uses annual revenue of $1.2 million.',
+            'The round closed at a valuation of $3 million.',
+            'The round closed at a US$3M post-money valuation.',
+        ):
+            with self.subTest(sentence=sentence):
+                report = gate_valuation({'risk_report': sentence}, facts, None, source)
+                self.assertEqual(report['risk_report'], sentence)
+
+    def test_revenue_bullet_keeps_stated_amount_and_source_stated_derivation(self):
+        sentence = 'Revenue (2025): $240,000, derived from 400 shops on a $49 plan.'
+        source = 'In 2025, 400 shops paid for our $49 plan, for revenue of $240,000.'
+        report = gate_valuation({'financial_summary': sentence}, {}, None, source)
+        self.assertEqual(report['financial_summary'], 'Revenue (2025): $240,000.')
+        report = gate_valuation({'financial_summary': sentence}, {}, None, sentence)
+        self.assertEqual(report['financial_summary'], sentence)
 
 
 class ValuationReportGateTests(TestCase):
