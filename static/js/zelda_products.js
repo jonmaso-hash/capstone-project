@@ -173,6 +173,21 @@
 
             syncSharedDocument(panel);
 
+            const webNotice = panel.querySelector('.zelda-public-web-notice');
+            if (webNotice) {
+                const choice = panel.querySelector('.zelda-public-web-choice');
+                const publicSubject = Boolean(evidence?.public_web_by_default);
+                webNotice.hidden = !publicSubject;
+                choice.hidden = !evidence || publicSubject;
+                const permission = choice.querySelector('[name="public-web"]');
+                if (evidence && choice.dataset.documentId !== String(evidence.document_id)) {
+                    choice.dataset.documentId = evidence.document_id;
+                    permission.checked = false;
+                }
+                const terms = panel.querySelector('.zelda-companyenrich-terms');
+                if (terms) terms.hidden = !companyEnrichTerms(panel);
+            }
+
             const awaitingEvidence = !evidence || Boolean(upload) || pendingEvidence > 0;
             const checkout = panel.querySelector('.zelda-product-checkout');
             if (checkout) {
@@ -194,6 +209,14 @@
             const creditPack = panel.querySelector('.zelda-credit-pack-checkout');
             if (creditPack) creditPack.disabled = pendingEvidence > 0;
         });
+    }
+
+    function companyEnrichTerms(panel) {
+        if (!evidence || !config.dataset.companyenrichTerms) return undefined;
+        if (evidence.public_web_by_default || (evidence.company_website && panel.querySelector('[name="public-web"]')?.checked)) {
+            return config.dataset.companyenrichTerms;
+        }
+        return undefined;
     }
 
     async function post(url, body, json=false) {
@@ -287,6 +310,8 @@
                             panels.forEach(p => {
                                 const companyInput = p.querySelector('[name="company"]');
                                 if (companyInput) companyInput.value = evidence.company;
+                                const websiteInput = p.querySelector('[name="company_website"]');
+                                if (websiteInput) websiteInput.value = '';
                             });
                             statusBox.className = 'small text-success';
                             select.textContent = 'Company selected';
@@ -313,7 +338,7 @@
     }
 
     panels.forEach(panel => {
-        panel.querySelectorAll('[name="pack-report"]').forEach(input => input.addEventListener('change', sync));
+        panel.querySelectorAll('[name="pack-report"], [name="public-web"]').forEach(input => input.addEventListener('change', sync));
 
         const uploadForm = panel.querySelector('.zelda-product-upload');
         if (uploadForm) {
@@ -342,6 +367,7 @@
                     uploadForms.forEach(other => {
                         other.elements.file.value = '';
                         other.elements.company.value = evidence.company;
+                        if (other.elements.company_website) other.elements.company_website.value = '';
                         const otherStatus = other.querySelector('.zelda-upload-status');
                         if (other !== form && otherStatus) otherStatus.hidden = true;
                     });
@@ -402,6 +428,8 @@
                                 panels.forEach(p => {
                                     const companyInput = p.querySelector('[name="company"]');
                                     if (companyInput) companyInput.value = evidence.company;
+                                    const websiteInput = p.querySelector('[name="company_website"]');
+                                    if (websiteInput) websiteInput.value = '';
                                 });
                                 select.textContent = 'Company selected';
                                 status(panel, `Found: ${evidence.company}${sentencePunctuation(evidence.company)} Review the evidence and any upload requirements below.`, 'success', 'search');
@@ -436,7 +464,10 @@
                     const data = await post(config.dataset.checkoutUrl, {
                         product: panel.dataset.product,
                         document_id: evidence.document_id,
-                        public_web: panel.querySelector('[name="public-web"]')?.checked === true,
+                        public_web: evidence.public_web_by_default
+                            ? undefined : panel.querySelector('[name="public-web"]')?.checked === true,
+                        companyenrich_terms: companyEnrichTerms(panel),
+                        company_website: evidence.company_website || undefined,
                         reports,
                     }, true);
                     window.location.assign(data.checkout_url || data.order_url);
@@ -478,7 +509,10 @@
                 try {
                     const data = await post(config.dataset.creditRedeemUrl, {
                         document_id: evidence.document_id,
-                        public_web: panel.querySelector('[name="public-web"]')?.checked === true,
+                        public_web: evidence.public_web_by_default
+                            ? undefined : panel.querySelector('[name="public-web"]')?.checked === true,
+                        companyenrich_terms: companyEnrichTerms(panel),
+                        company_website: evidence.company_website || undefined,
                     }, true);
                     window.location.assign(data.order_url);
                 } catch (error) {

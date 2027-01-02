@@ -158,6 +158,7 @@ def external_search(request):
 @login_required
 @require_POST
 def product_intake(request):
+    from .company_context import public_domain
     from zelda_api.vector_models import DocumentSource
     from zelda_api.utils import extract_text_from_file, has_usable_text, ExtractionError, strip_page_markers
     from zelda_api.valuation_gate import valuation_evidence_warning
@@ -216,6 +217,8 @@ def product_intake(request):
         return JsonResponse({'error': 'The server could not save your document. Please try again shortly. Nothing was purchased.'}, status=503)
     return JsonResponse({
         'document_id': doc.id, 'company': name, 'evidence': evidence_label,
+        'public_web_by_default': bool(doc.external_cik),
+        'company_website': public_domain(request.POST.get('company_website')) if file else '',
         # The accepted file's name as stored, so every product tab can show
         # which document it will use. Empty for an SEC registration snapshot.
         'filename': filename if file else '',
@@ -225,6 +228,20 @@ def product_intake(request):
     }, status=201)
 
 
+def _public_web_request(document, data):
+    """Use the public SEC identity by default and honor explicit choices."""
+    from .company_context import requested_snapshot
+
+    choice = data.get('public_web')
+    if not (choice is True or (choice is None and document.external_cik)):
+        return {}
+    context = {'status': 'requested'}
+    company = requested_snapshot(document, data)
+    if company is not None:
+        context['companyenrich'] = company
+    return context
+
+
 @login_required
 @require_POST
 def product_checkout(request):
@@ -232,7 +249,6 @@ def product_checkout(request):
     try:
         data = json.loads(request.body)
         product = data['product']
-        web_context = {'status': 'requested'} if data.get('public_web') is True else {}
         reports = selected_reports(product, data.get('reports', []))
         if product not in ALL_STRIPE_PRODUCTS or product == 'truth_delta_credit_pack':
             raise ValueError()
@@ -281,7 +297,7 @@ def product_checkout(request):
                 if not order:
                     order = ZeldaOrder.objects.create(user=request.user, source_document=doc, product=product,
                                                      reports=reports, amount=ALL_STRIPE_PRODUCTS[product][1],
-                                                     public_web_context=web_context)
+                                                     public_web_context=_public_web_request(doc, data))
             if not order.stripe_session_id:
                 break
             # A saved URL can outlive its Checkout session. Ask Stripe before
@@ -557,7 +573,7 @@ def redeem_truth_delta_credit(request):
             source_document=doc,
             product='truth_delta_diligence',
             reports=['truth_delta'],
-            public_web_context={'status': 'requested'} if data.get('public_web') is True else {},
+            public_web_context=_public_web_request(doc, data),
             amount=0,
             status='paid',
             paid_at=timezone.now(),
@@ -759,6 +775,7 @@ def purchased_report_content(order, report_key, principal, *, analysis_generated
 
 @login_required
 def purchased_report(request, order_id, report_key):
+    from .company_context import report_section as company_context_section
     from .report_feedback import feedback_url
     order = get_object_or_404(ZeldaOrder, pk=order_id, user=request.user, status='ready', paid_at__isnull=False)
     if report_key not in order.reports:
@@ -773,6 +790,9 @@ def purchased_report(request, order_id, report_key):
     sections, chart, events = purchased_report_content(
         order, report_key, Principal.from_request(request, 'purchased Zelda report'), **dates,
     )
+    company_context = company_context_section(order.public_web_context.get('companyenrich', {})) if not download else None
+    if company_context:
+        sections.append(company_context)
     response = render(request, 'billing/zelda_report.html', {
         'order': order, 'report_name': REPORTS[report_key][0], **dates,
         'sections': sections, 'report_chart': chart, 'report_timeline': events,

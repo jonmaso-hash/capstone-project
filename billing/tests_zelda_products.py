@@ -218,12 +218,36 @@ class ZeldaProductTests(TestCase):
         self.assertEqual(response.status_code, 201)
         evidence = response.json()
         self.assertEqual(evidence['valuation_block_reason'], '')
+        self.assertTrue(evidence['public_web_by_default'])
         with mock.patch('billing.zelda_views.stripe_price', return_value='price_valuation'), \
                 mock.patch('stripe.checkout.Session.create', return_value={
                     'id': 'cs_valuation', 'url': 'https://checkout.stripe.com/c/valuation',
                 }) as create:
             self.assertEqual(self.checkout(document_id=evidence['document_id'], product='valuation').status_code, 200)
         create.assert_called_once()
+        self.assertEqual(ZeldaOrder.objects.get().public_web_context, {'status': 'requested'})
+
+    def test_checkout_respects_public_web_choice_for_public_and_private_subjects(self):
+        public = self.registration_snapshot()
+        self.assertTrue(public['public_web_by_default'])
+        cases = (
+            (self.source.id, {}, {}),
+            (self.source.id, {'public_web': True}, {'status': 'requested'}),
+            (public['document_id'], {}, {'status': 'requested'}),
+            (public['document_id'], {'public_web': False}, {}),
+        )
+        for index, (document_id, payload, expected) in enumerate(cases):
+            with self.subTest(document_id=document_id, payload=payload):
+                with mock.patch('billing.zelda_views.stripe_price', return_value='price_entity'), \
+                        mock.patch('stripe.checkout.Session.create', return_value={
+                            'id': f'cs_entity_{index}', 'url': 'https://checkout.stripe.com/c/entity',
+                        }):
+                    response = self.checkout(document_id=document_id, product='entity', **payload)
+                self.assertEqual(response.status_code, 200)
+                order = ZeldaOrder.objects.get(source_document_id=document_id, status='awaiting_payment')
+                self.assertEqual(order.public_web_context, expected)
+                order.status = 'canceled'
+                order.save(update_fields=['status'])
 
     def test_upload_and_resumed_order_warn_about_a_rejected_revenue_table(self):
         response = self.client.post(reverse('billing:zelda_intake'), {
@@ -348,6 +372,60 @@ class ZeldaProductTests(TestCase):
         search.assert_called_once_with(self.source.source_entity)
         opted_in.refresh_from_db()
         self.assertEqual(opted_in.public_web_context, snapshot)
+
+    @override_settings(ZELDA_COMPANYENRICH_REPORTS_ENABLED=True)
+    def test_companyenrich_runs_after_payment_and_is_visible_only_to_report_owner(self):
+        from .company_context import TERMS_VERSION
+        from .tasks import fulfill_zelda_order
+
+        intake = self.client.post(reverse('billing:zelda_intake'), {
+            'file': SimpleUploadedFile('company.txt', b'External Example makes machine tools for factories. ' * 12),
+            'company': self.source.source_entity,
+            'company_website': 'https://www.external-example.com/private',
+        })
+        self.assertEqual(intake.status_code, 201)
+        evidence = intake.json()
+        self.assertEqual(evidence['company_website'], 'external-example.com')
+        with mock.patch('billing.zelda_views.stripe_price', return_value='price_ic_memo'), \
+                mock.patch('stripe.checkout.Session.create', return_value={
+                    'id': 'cs_enrichment', 'url': 'https://checkout.stripe.com/c/enrichment',
+                }):
+            response = self.checkout(
+                document_id=evidence['document_id'], public_web=True, companyenrich_terms=TERMS_VERSION,
+                company_website=evidence['company_website'],
+            )
+        self.assertEqual(response.status_code, 200)
+        order = ZeldaOrder.objects.get()
+        self.assertEqual(order.public_web_context['companyenrich']['status'], 'requested')
+
+        with mock.patch('zelda_api.firecrawl.search_company', return_value={'status': 'no_results'}) as search, \
+                mock.patch('zelda_api.companyenrich.company_footprint', return_value={
+                    'domain': 'external-example.com', 'industry': 'Industrial tooling',
+                }) as lookup, \
+                mock.patch('zelda_api.tasks.process_document_pipeline.delay'), \
+                mock.patch('billing.tasks.monitor_zelda_order.delay'):
+            fulfill_zelda_order.run(str(order.id))
+            lookup.assert_not_called()
+            order.status, order.paid_at = 'paid', timezone.now()
+            order.save(update_fields=['status', 'paid_at'])
+            fulfill_zelda_order.run(str(order.id))
+            fulfill_zelda_order.run(str(order.id))
+        lookup.assert_called_once_with('external-example.com')
+        search.assert_called_once_with(self.source.source_entity)
+        order.refresh_from_db()
+        self.assertEqual(order.public_web_context['status'], 'no_results')
+        self.assertEqual(order.public_web_context['companyenrich']['status'], 'found')
+
+        order.status = 'ready'
+        order.save(update_fields=['status'])
+        IntelligenceMemo.objects.create(document=order.analysis_document, executive_summary='Grounded summary')
+        url = reverse('billing:zelda_report', args=[order.id, 'ic_memo'])
+        self.assertContains(self.client.get(url), 'Company profile from CompanyEnrich')
+        self.assertContains(self.client.get(url), 'Industry: Industrial tooling')
+        with override_settings(ZELDA_COMPANYENRICH_REPORTS_ENABLED=False):
+            self.assertNotContains(self.client.get(url), 'Company profile from CompanyEnrich')
+        self.client.force_login(self.other)
+        self.assertEqual(self.client.get(url).status_code, 404)
 
     def test_payment_redirect_and_other_users_do_not_unlock_reports(self):
         order=self.order()
