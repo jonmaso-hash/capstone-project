@@ -2290,15 +2290,13 @@ class ZeldaIntelligencePipelineV2:
     4. If information is missing, write exactly: "Not disclosed in submitted documents."
     5. Write as a skeptical but fair analyst — evidence-driven, not promotional.
     6. Every section must be grounded in the provided insights or facts.
-    7. valuation_low and valuation_high MUST be plain numbers (no currency symbols, no commas)
-    derived from standard valuation methods (revenue multiple, EBITDA multiple, etc.) applied
-    to the disclosed financials — never guess a number with no basis in the source data.
-    8. A multiple needs a basis stated in the submitted documents. Zelda computes any range itself,
-    only from an enterprise-value-to-revenue (EV/Revenue or EV/Sales) multiple the documents state;
-    your valuation_low and valuation_high are not used. If the insights quote such a sentence, copy
-    it verbatim into multiple_basis; otherwise set multiple_basis to null. Never use a "typical" or
-    assumed multiple, and never apply a multiple of another metric (EBITDA, earnings, ARR) to revenue.
-    Do not state valuation figures in valuation_summary; Zelda writes them from its computation.
+    7. Set valuation_low and valuation_high to null. Leave numeric valuation to Zelda in every section,
+    including the risk report. Do not present a valuation amount, implied spread, or calculation from
+    a multiple in any section, including when a source figure has an unstated or incomplete period.
+    8. Zelda computes any range itself from verified annual net sales for a completed period
+    and an enterprise-value-to-revenue (EV/Revenue or EV/Sales) multiple stated in the submitted documents.
+    If the insights quote such a multiple, copy the sentence verbatim into multiple_basis.
+    Otherwise set multiple_basis to null.
     9. When verified_financials are present, use those figures exactly as given, with their periods.
     Deferred revenue is never revenue, and a figure with no stated period is never annual revenue.
     verified_financials list only what Zelda verified; never say the documents omit a figure
@@ -2358,12 +2356,10 @@ class ZeldaIntelligencePipelineV2:
     risk_report: List 3-5 specific risks based on what the documents reveal AND omit.
     Omissions are risk signals. Be specific to this business, not generic.
 
-    valuation_summary: Explain the valuation method(s) used (e.g. revenue multiple) and how
-    they were applied to the disclosed financials to reach the low/high range. If insufficient
-    data exists to estimate a valuation, say so explicitly and explain what's missing.
+    valuation_summary: Describe the available valuation inputs and any missing information in words.
+    Zelda writes the final valuation summary.
 
-    valuation_low / valuation_high: plain numbers (e.g. 250000), not strings with currency
-    symbols. Use null for both if there isn't enough disclosed financial data to estimate a range.
+    valuation_low / valuation_high: null for both.
 
     confidence: integer 0-100 reflecting how much of the valuation is grounded in real disclosed
     numbers versus assumption.

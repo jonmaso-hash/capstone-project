@@ -18,7 +18,9 @@ from django.test import SimpleTestCase, TestCase
 from django.urls import reverse
 from django.utils import timezone
 
-from .financial_statements import inspect_income_statement, names_deferred_revenue, read_income_statement
+from .financial_statements import (
+    inspect_income_statement, names_deferred_revenue, names_forecast, read_income_statement, valuation_historical_text,
+)
 from .intelligence_pipeline import ZeldaIntelligencePipelineV2
 from .utils import page_marker, split_pages
 from .valuation_gate import govern_net_margin
@@ -1139,12 +1141,77 @@ class ValuationReportGateTests(TestCase):
                 self.assertIn(f'\n{actual}\n', prompt)
 
     @mock.patch('zelda_api.financial_statements.timezone.localdate', return_value=date(2027, 1, 1))
+    def test_pricing_plans_do_not_mark_historical_valuation_pages_as_filtered(self, _localdate):
+        standalone_revenue = 'In 2025 revenue was $240,000.'
+        for body in (
+            'In 2025, 400 shops paid for our $49 plan, for revenue of $240,000.',
+            f'Shops subscribe to our $49 plan.\n{standalone_revenue}',
+            f'We sell $49 and $199 plans.\n{standalone_revenue}',
+            f'Most customers choose the $99 plan.\n{standalone_revenue}',
+            f'Shops subscribe to our $49/month plan.\n{standalone_revenue}',
+            'In 2025 we beat our $200,000 goal with revenue of $240,000.',
+        ):
+            with self.subTest(body=body):
+                slide = f'Traction\n{body}'
+                self.assertFalse(names_forecast(body))
+                self.assertEqual(valuation_historical_text(slide), (slide, False))
+                raw = f'{page_marker("page", 2)}\n{slide}'
+                _, prompt = self.generate(raw, claude_reply())
+                self.assertIn(f'\n{slide}\n', prompt)
+
+    @mock.patch('zelda_api.financial_statements.timezone.localdate', return_value=date(2027, 1, 1))
+    def test_saved_revenue_insight_that_mentions_a_plan_price_reaches_the_prompt(self, _localdate):
+        sentence = 'Revenue of $240,000 in 2025 from 400 shops on the $49 plan.'
+        doc = DocumentSource.objects.create(
+            filename='pricing.pdf', source_entity='Harbor Tools', uploaded_by=self.user,
+            document_type='business_valuation', raw_text_full=f'{page_marker("page", 2)}\nTraction\n{sentence}',
+        )
+        chunk = DocumentChunk.objects.create(
+            document=doc, chunk_index=0, page_number=2, token_count=20, raw_text=sentence,
+        )
+        insight = IntelligenceInsight.objects.create(
+            document=doc, category='Revenue', confidence_score=95, insight_text=sentence,
+        )
+        insight.source_chunks.add(chunk)
+        with mock.patch('anthropic.Anthropic') as anthropic:
+            anthropic.return_value.messages.create.return_value = claude_reply()
+            result = self.pipeline._generate_valuation_report(doc, {'confidence': 0.5})
+            request = anthropic.return_value.messages.create.call_args.kwargs
+        self.assertNotIn('error', result)
+        self.assertIn(f'[Revenue | 95% confidence] {sentence}', request['messages'][0]['content'])
+        self.assertNotIn('Zelda filtered forecasts', request['system'])
+
+    @mock.patch('zelda_api.financial_statements.timezone.localdate', return_value=date(2027, 1, 1))
+    def test_comparable_multiples_do_not_put_implied_valuations_in_report_prose(self, _localdate):
+        actual = 'In 2025 we sold $240,000 of tooling with ARR of $1,200,000.'
+        raw = (f'{page_marker("page", 2)}\nTraction\n{actual}\n'
+               'Comparable transactions closed at 2x to 4x EV/Revenue.')
+        reply = claude_reply(
+            business_overview='The business sells tooling. Estimated enterprise value is $4,800,000.',
+            financial_summary='Company-reported 2025 sales were $240,000. The multiples imply $2,400,000.',
+            risk_report='The 2x to 4x comparable implies a valuation range of $480,000 to $4,800,000. '
+                        'The ARR period is unclear.',
+            valuation_summary='Indicative valuation of $4,800,000.',
+            valuation_low=480000, valuation_high=4800000,
+        )
+        report, prompt = self.generate(raw, reply)
+        self.assertIn(actual, prompt)
+        self.assertIn('The business sells tooling.', report.business_overview)
+        self.assertIn('$240,000', report.financial_summary)
+        self.assertIn('The ARR period is unclear.', report.risk_report)
+        for field in ('business_overview', 'financial_summary', 'risk_report', 'valuation_summary'):
+            for estimate in ('$480,000', '$2,400,000', '$4,800,000'):
+                self.assertNotIn(estimate, getattr(report, field))
+        self.assertIsNone(report.valuation_low)
+        self.assertIsNone(report.valuation_high)
+
+    @mock.patch('zelda_api.financial_statements.timezone.localdate', return_value=date(2027, 1, 1))
     def test_forward_labels_after_an_amount_do_not_erase_the_historical_clause(self, _localdate):
         actual = 'In 2025 we sold $240,000 of tooling'
         for forecast in (
             'revenue of $1.2M target',
             'revenue of $1,200,000 goal',
-            'revenue of $1,200,000 plan',
+            'revenue of $1,200,000 planned',
             'revenue of $1,200,000 projected',
             'with ARR of $1,200,000 (target for FY2027)',
             'revenue of $1,200,000 — goal for 2027',

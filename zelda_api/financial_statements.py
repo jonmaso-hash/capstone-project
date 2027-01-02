@@ -311,7 +311,7 @@ _FOLLOWING_FORWARD_PERIOD = re.compile(
     re.IGNORECASE,
 )
 _FOLLOWING_FORECAST_LABEL = re.compile(
-    r'[ \t]*(?:[\[(,–—-][ \t]*)?(?:targets?|goals?|plans?|projected)\b'
+    r'[ \t]*(?:[\[(,–—-][ \t]*)?(?:targets?|goals?|planned|projected)\b'
     r'(?=[ \t]*(?:$|[.,;:!?)}\]/|]|\b(?:for|by|in|next)\b))',
     re.IGNORECASE,
 )
@@ -382,7 +382,12 @@ def names_forecast(text):
                 or _FUTURE_STATEMENT.search(text) or _BUDGET_LABEL.match(text)
                 or _PROSPECTIVE_CLAUSE.match(text) or _PROSPECTIVE_BREAK.search(text)
                 or _NEXT_YEAR.search(text)
-                or (_FORWARD_STATEMENT.search(text) and _COLUMN_YEAR_HINT.search(text))
+                or (_FORWARD_STATEMENT.search(text) and _COLUMN_YEAR_HINT.search(text)))
+
+
+def _names_valuation_forecast(text):
+    """Recognize additional forecast labels when selecting valuation excerpts."""
+    return bool(names_forecast(text) or _FORECAST_TARGET.search(text)
                 or any(_FOLLOWING_FORECAST_LABEL.match(text, amount.end())
                        for amount in _PROSE_AMOUNT.finditer(text)))
 
@@ -709,7 +714,7 @@ def _historical_heading(line, body, current_year):
         if (_heading_text(following) or _HISTORICAL_HEADING.fullmatch(following.strip(' #:'))
                 or _forecast_heading(following.strip(), current_year)):
             break
-        if names_forecast(following) or _FORECAST_TARGET.search(following):
+        if _names_valuation_forecast(following):
             return True, None
         years.update(_result_years(following))
         label, value = _label(_HEADING_YEAR.sub('', following).strip())
@@ -758,7 +763,7 @@ def valuation_historical_text(text):
             under_historical_heading, heading_year = False, None
         # Keep the verbatim historical clause when an inline forecast is
         # joined to it with punctuation or a conjunction.
-        split = not heading and (names_forecast(line) or _FORECAST_TARGET.search(line))
+        split = not heading and _names_valuation_forecast(line)
         parts = _VALUATION_SENTENCE_BREAK.split(line) if split else [line]
         dated = split and _COLUMN_YEAR_HINT.search(line)
         clauses = []
@@ -774,7 +779,7 @@ def valuation_historical_text(text):
             label = part.strip().lstrip('*•- ')
             forecast_title = _forecast_heading(heading or label, current_year)
             dated_forecast = dated and _FORWARD_STATEMENT.search(label)
-            if forecast_title or names_forecast(label) or _FORECAST_TARGET.search(label) or dated_forecast:
+            if forecast_title or _names_valuation_forecast(label) or dated_forecast:
                 omitted = True
                 if forecast_title or not _INLINE_FIGURE.search(label):
                     in_forecast_section = True

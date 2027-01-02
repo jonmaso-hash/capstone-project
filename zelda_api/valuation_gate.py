@@ -185,11 +185,23 @@ _PER_CUSTOMER_METRIC = re.compile(
     r'\b(?:per\s+(?:paying\s+)?(?:customer|client|account|user|(?:machine\s+)?shop)s?|ARPC|ARPU)\b',
     re.IGNORECASE,
 )
-_INFERRED_AMOUNT = re.compile(r'\b(?:impl(?:ied|ies|ying)|infer(?:red|s|ring)|back[- ]?calculat\w*|works?\s+back)\b',
+_INFERRED_AMOUNT = re.compile(r'\b(?:impl(?:y|ied|ies|ying)|infer(?:red|s|ring)|back[- ]?calculat\w*|works?\s+back)\b',
                               re.IGNORECASE)
 _PRIOR_REVENUE = re.compile(
     r'\b(?:(?:prior|previous|last)[-‐‑– ]year(?:[’\x27]s)?\s+(?:annual\s+)?(?:revenue|sales)'
     r'|(?:revenue|sales)\s+(?:for|in|from)\s+(?:the\s+)?(?:prior|previous|last)[-‐‑– ]year)\b',
+    re.IGNORECASE,
+)
+
+_VALUATION_VALUE = r'(?:valuation|(?:enterprise|equity)[\s-]+values?)'
+_VALUATION_ESTIMATE = re.compile(
+    rf'\b(?:(?:implied|indicative|illustrative|estimated)\s+{_VALUATION_VALUE}'
+    rf'|{_VALUATION_VALUE}\s+(?:range|estimate))\b',
+    re.IGNORECASE,
+)
+_VALUATION_INFERENCE_CONTEXT = re.compile(
+    rf'\b(?:{_VALUATION_VALUE}|comparables?|multiples|(?:the|this|that)\s+multiple|EV\s*/\s*(?:revenue|sales|ARR|EBITDA)'
+    r'|(?:revenue|sales|ARR|EBITDA)\s+multiples?)\b',
     re.IGNORECASE,
 )
 
@@ -248,15 +260,23 @@ def _written_amounts(text):
     return {re.sub(r'[\s,]', '', match[0]).casefold() for match in MONEY_FIGURE.finditer(text)}
 
 
-def _omit_inferred_figures(text, stated_customer_amounts):
-    """Drop unsupported customer ratios and back-calculated prior-year amounts."""
+def _names_model_calculation(text):
+    return bool(
+        _VALUATION_ESTIMATE.search(text)
+        or (_INFERRED_AMOUNT.search(text)
+            and (_PRIOR_REVENUE.search(text) or _VALUATION_INFERENCE_CONTEXT.search(text) or _SINGLE.search(text)))
+    )
+
+
+def _omit_model_calculations(text, stated_customer_amounts):
+    """Remove model valuation figures and unsupported calculations from narrative sections."""
     lines = []
     for line in text.splitlines():
         kept = []
         for sentence in _SENTENCE.findall(line):
             amounts = _written_amounts(sentence)
             if amounts and (
-                (_INFERRED_AMOUNT.search(sentence) and _PRIOR_REVENUE.search(sentence))
+                _names_model_calculation(sentence)
                 or (_PER_CUSTOMER_METRIC.search(sentence) and not amounts <= stated_customer_amounts)
             ):
                 continue
@@ -279,10 +299,11 @@ def gate_valuation(sections, facts, statement, raw_text):
     for field in MODEL_SECTIONS:
         if isinstance(sections.get(field), str):
             text = sections[field]
-            if _PER_CUSTOMER_METRIC.search(text) or (_INFERRED_AMOUNT.search(text) and _PRIOR_REVENUE.search(text)):
-                if stated_customer_amounts is None:
-                    stated_customer_amounts = _stated_customer_amounts(raw_text)
-                text = _omit_inferred_figures(text, stated_customer_amounts)
+            per_customer = _PER_CUSTOMER_METRIC.search(text)
+            if per_customer and stated_customer_amounts is None:
+                stated_customer_amounts = _stated_customer_amounts(raw_text)
+            if per_customer or _names_model_calculation(text):
+                text = _omit_model_calculations(text, stated_customer_amounts or set())
             sections[field] = govern_net_margin(text, statement)
     if statement:
         sections['financial_summary'] = '\n'.join([
