@@ -264,6 +264,28 @@ class FindingsTests(_Businesses):
         self.assertEqual(rows['founding_year']['result'], 'public_record')
         self.assertIn('2019', rows['founding_year']['evidence'])
 
+    @override_settings(ZELDA_RDAP_ENABLED=True)
+    def test_rdap_domain_row_has_registry_evidence_and_timeline(self):
+        from django.core.cache import cache
+        from zelda_api import rdap
+        from zelda_api.tests_rdap import BOOTSTRAP, RECORD, REGISTRY
+
+        cache.delete(rdap.BOOTSTRAP_KEY)
+        cache.delete(rdap.RECORD_KEY + 'acmerobotics.com')
+        self.addCleanup(cache.delete, rdap.BOOTSTRAP_KEY)
+        self.addCleanup(cache.delete, rdap.RECORD_KEY + 'acmerobotics.com')
+        query = f'{REGISTRY}domain/acmerobotics.com'
+        responses = [(rdap.BOOTSTRAP_URL, BOOTSTRAP), (query, {**RECORD, 'ldhName': 'ACMEROBOTICS.COM'})]
+        with mock.patch('zelda_api.rdap.fetch_public_json', side_effect=responses):
+            row = self._collect()['founding_year']
+        self.assertEqual(row['source_url'], query)
+        self.assertIn('Registrar: Example Registrar', row['evidence'])
+        self.assertIn('Registry expiry: May 01, 2030', row['evidence'])
+        self.assertIn(('Domain registered (RDAP)', '2019-05-01'), row['events'])
+        self.assertIn(('Domain registration record updated (RDAP)', '2020-05-01'), row['events'])
+        self.assertNotIn('Private Name', row['evidence'])
+        self.whois.assert_not_called()
+
     def test_a_failed_domain_lookup_couldnt_be_checked(self):
         rows = self._collect(domain_date=None, whois_error='Domain lookup unavailable right now.')
         self.assertEqual(rows['founding_year']['result'], 'couldnt_check')
