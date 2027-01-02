@@ -283,7 +283,8 @@ _REVENUE_AMOUNT_PREFIX = re.compile(
     rf'\b{_REVENUE_METRIC}\s*(?:(?:of|was|were|totaled|totalled|reached)\s+|:\s*)?$',
     re.IGNORECASE,
 )
-_METRIC_END = r'\s*(?:of\s*|:\s*)?$'
+_METRIC_PREDICATE = r'(?:was|were|totaled|totalled|reached)'
+_METRIC_END = rf'(?:\s+(?:of|{_METRIC_PREDICATE}))?\s*:?\s*$'
 _DETACHED_METRIC = re.compile(rf'\b{_METRIC_NAME}{_METRIC_END}', re.IGNORECASE)
 _PROJECTED_METRIC = re.compile(
     rf'\b(?:(?:for|with|and|bringing)\s+)?'
@@ -296,7 +297,7 @@ _LINKED_ACTUAL_METRIC = re.compile(
     rf'(?P<verb>(?:(?:we|it|the company|our team)\s+)?(?:(?:then|also)\s+)?'
     rf'(?:{_REALIZED_VERB}|had\b|reported\b|posted\b|incurred\b)\s+)?'
     rf'(?:(?:a|an|the|our|its)\s+)?(?P<metric>{_METRIC_NAME})'
-    r'(?:\s+(?:(?P<of>of)|(?P<predicate>was|were|totaled|totalled|reached)))?\s*:?\s*$',
+    rf'(?:\s+(?:(?P<of>of)|(?P<predicate>{_METRIC_PREDICATE})))?\s*:?\s*$',
     re.IGNORECASE,
 )
 _ENDS_WITH_PERIOD = re.compile(
@@ -307,6 +308,11 @@ _FOLLOWING_FORWARD_PERIOD = re.compile(
     rf'\s*[,(-]?\s*(?:(?:in|by|during|for|as of)\s+)?'
     rf'(?:(?:next|(?:the\s+)?(?:coming|upcoming))\s+(?:fiscal\s+|calendar\s+)?year\b'
     rf'|(?:FY\s*)?(?P<year>{_COLUMN_YEAR})(?=[EPF]?\b))',
+    re.IGNORECASE,
+)
+_FOLLOWING_FORECAST_LABEL = re.compile(
+    r'[ \t]*(?:[\[(,–—-][ \t]*)?(?:targets?|goals?|plans?|projected)\b'
+    r'(?=[ \t]*(?:$|[.,;:!?)}\]/|]|\b(?:for|by|in|next)\b))',
     re.IGNORECASE,
 )
 _DATED_AMOUNT_DETAIL = re.compile(r'^\s*,?\s*(?:with|including|or|representing|an average of|averaging)\b'
@@ -376,7 +382,9 @@ def names_forecast(text):
                 or _FUTURE_STATEMENT.search(text) or _BUDGET_LABEL.match(text)
                 or _PROSPECTIVE_CLAUSE.match(text) or _PROSPECTIVE_BREAK.search(text)
                 or _NEXT_YEAR.search(text)
-                or (_FORWARD_STATEMENT.search(text) and _COLUMN_YEAR_HINT.search(text)))
+                or (_FORWARD_STATEMENT.search(text) and _COLUMN_YEAR_HINT.search(text))
+                or any(_FOLLOWING_FORECAST_LABEL.match(text, amount.end())
+                       for amount in _PROSE_AMOUNT.finditer(text)))
 
 
 def projection_page(text):
@@ -499,12 +507,14 @@ def _links_actual_metric(match, *, has_money, previous_value, value, after_perio
     metric = label.lower()
     connector = (match['connector'] or match['punctuation']).lower()
     if _REVENUE_LABEL.fullmatch(metric):
-        if match['verb'] or match['predicate']:
+        if match['verb']:
             return True
-        if match['of']:
-            # Capitalized labels such as "Revenue of" can start a merged column.
-            # ARR and MRR are normally capitalized in prose.
-            return label[0].islower() or label in ('ARR', 'MRR')
+        if match['of'] and metric in ('arr', 'mrr'):
+            # These acronyms are uppercase in prose. Punctuation alone
+            # cannot distinguish their labels from a merged column.
+            return bool(match['connector'])
+        if match['of'] or match['predicate']:
+            return label[0].islower()
         return not has_money
     if metric.endswith('pipeline'):
         return False
@@ -519,8 +529,10 @@ def _links_actual_metric(match, *, has_money, previous_value, value, after_perio
     )
 
 
-def _amount_has_forward_period(line, amount, stop, current_year):
+def _amount_is_forward_looking(line, amount, stop, current_year):
     end = _amount_detail_end(line, amount.end(), stop)
+    if _FOLLOWING_FORECAST_LABEL.match(line, end, stop):
+        return True
     period = _FOLLOWING_FORWARD_PERIOD.match(line, end, stop)
     return bool(period and (period['year'] is None or int(period['year']) >= current_year))
 
@@ -546,7 +558,7 @@ def _completed_sentence_amounts(line, amounts, current_year):
             # A forward period on a later amount does not erase the dated prefix.
             forward = next(
                 (amount for index, amount in enumerate(covered[1:], start=1)
-                 if _amount_has_forward_period(
+                 if _amount_is_forward_looking(
                      line, amount, covered[index + 1].start() if index + 1 < len(covered) else end, current_year,
                  )),
                 None,
@@ -563,7 +575,7 @@ def _completed_sentence_amounts(line, amounts, current_year):
             detached = _PROJECTED_METRIC.search(gap) or (None if attached else metric or _DETACHED_METRIC.search(gap))
             separate = (
                 detached or _CLAUSE_BREAK.search(gap) or names_forecast(gap) or _FORECAST_TARGET.search(gap)
-                or _amount_has_forward_period(line, right, next_start, current_year)
+                or _amount_is_forward_looking(line, right, next_start, current_year)
             )
             if not separate and (
                 attached or _AMOUNT_LINK.search(gap) or right[0].lstrip().startswith('(')
@@ -628,7 +640,7 @@ def _dated_amount_clauses(line, current_year):
             periods.add(int(suffix['year'] or suffix['parenthesized']))
             end += suffix.end()
         previous_end = _amount_detail_end(line, end, next_start)
-        if _amount_has_forward_period(line, amount, next_start, current_year):
+        if _amount_is_forward_looking(line, amount, next_start, current_year):
             continue
         if not periods and last_dated_end == incoming_start == start:
             attached = _links_actual_metric(

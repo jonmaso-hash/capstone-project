@@ -1104,6 +1104,59 @@ class ValuationReportGateTests(TestCase):
                 self.assertIn(f'\n{actual}\n', prompt)
                 self.assertNotIn('$1,200,000', prompt)
 
+    @mock.patch('zelda_api.financial_statements.timezone.localdate', return_value=date(2027, 1, 1))
+    def test_capitalized_revenue_predicates_and_punctuation_only_acronyms_start_columns(self, _localdate):
+        actual = 'In 2025 we sold $240,000 of tooling'
+        for tail in (
+            ', Revenue was $1,200,000',
+            ', Revenue totaled $1,200,000',
+            ', Annual Revenue totalled $1,200,000',
+            ' Revenue reached $1,200,000',
+            ', ARR of $1,200,000',
+            ': MRR of $1,200,000',
+        ):
+            with self.subTest(tail=tail):
+                raw = f'{page_marker("page", 2)}\nTraction\n{actual}{tail}'
+                report, prompt = self.generate(raw, claude_reply(
+                    financial_summary='The company reports $240,000 in 2025 tooling sales (page 2).',
+                ))
+                self.assertIn(f'\n{actual}\n', prompt)
+                self.assertNotIn('$1,200,000', prompt)
+                self.assertIsNone(report.valuation_low)
+
+    @mock.patch('zelda_api.financial_statements.timezone.localdate', return_value=date(2027, 1, 1))
+    def test_connected_revenue_predicates_and_acronyms_keep_the_historical_clause(self, _localdate):
+        for actual in (
+            'In 2025 we took a $50,000 loan and our revenue was $240,000.',
+            'In 2025 we signed a $35,000 lease, and revenue totaled $240,000.',
+            'In 2025 we won a $100,000 contract, with ARR of $240,000.',
+            'In 2025 our typical order was $2,800 and MRR of $20,000.',
+            'In 2025 we sold $240,000 and recorded ARR of $240,000.',
+        ):
+            with self.subTest(actual=actual):
+                raw = f'{page_marker("page", 2)}\nTraction\n{actual}'
+                _, prompt = self.generate(raw, claude_reply())
+                self.assertIn(f'\n{actual}\n', prompt)
+
+    @mock.patch('zelda_api.financial_statements.timezone.localdate', return_value=date(2027, 1, 1))
+    def test_forward_labels_after_an_amount_do_not_erase_the_historical_clause(self, _localdate):
+        actual = 'In 2025 we sold $240,000 of tooling'
+        for forecast in (
+            'revenue of $1.2M target',
+            'revenue of $1,200,000 goal',
+            'revenue of $1,200,000 plan',
+            'revenue of $1,200,000 projected',
+            'with ARR of $1,200,000 (target for FY2027)',
+            'revenue of $1,200,000 — goal for 2027',
+        ):
+            for separator in (', ', '\n'):
+                with self.subTest(forecast=forecast, separator=separator):
+                    raw = f'{page_marker("page", 2)}\nTraction\n{actual}{separator}{forecast}'
+                    _, prompt = self.generate(raw, claude_reply())
+                    self.assertIn(f'\n{actual}\n', prompt)
+                    self.assertNotIn('$1,200,000', prompt)
+                    self.assertNotIn('$1.2M', prompt)
+
     @mock.patch('zelda_api.financial_statements.timezone.localdate', return_value=date(2026, 12, 31))
     def test_forward_period_applies_only_to_its_own_amount(self, _localdate):
         sales = 'In 2025 we sold $240,000'
