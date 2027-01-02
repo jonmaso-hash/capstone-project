@@ -26,7 +26,6 @@ env = environ.Env(
     # Absent means the integration is off, never an import failure --
     # see pages/tests_settings_contract.py.
     COMPANYENRICH_API_KEY=(str, ''),
-    CORESIGNAL_API_KEY=(str, ''),
     FILED_API_KEY=(str, ''),
     DATA4B2B_API_KEY=(str, ''),
     STREAM_API_KEY=(str, ''),
@@ -583,8 +582,6 @@ FIRECRAWL_API_KEY = env('FIRECRAWL_API_KEY').strip()
 RESEND_API_KEY = env('RESEND_API_KEY')
 COMPANYENRICH_API_KEY = env('COMPANYENRICH_API_KEY').strip()
 ZELDA_COMPANYENRICH_REPORTS_ENABLED = env.bool('ZELDA_COMPANYENRICH_REPORTS_ENABLED', default=False)
-CORESIGNAL_API_KEY = env('CORESIGNAL_API_KEY').strip()
-ZELDA_CORESIGNAL_REPORTS_ENABLED = env.bool('ZELDA_CORESIGNAL_REPORTS_ENABLED', default=False)
 
 # Filed: business-entity records. Empty default on purpose -- the settings
 # contract forbids an env() call that is required at import, and an absent key

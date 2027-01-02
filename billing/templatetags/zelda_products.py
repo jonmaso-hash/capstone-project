@@ -78,9 +78,3 @@ def truth_delta_credit_balance(context):
 def zelda_companyenrich_terms():
     from billing.company_context import TERMS_VERSION
     return TERMS_VERSION if settings.ZELDA_COMPANYENRICH_REPORTS_ENABLED else ''
-
-
-@register.simple_tag
-def zelda_coresignal_notice():
-    from billing.company_context import CORESIGNAL_NOTICE_VERSION
-    return CORESIGNAL_NOTICE_VERSION if settings.ZELDA_CORESIGNAL_REPORTS_ENABLED else ''
