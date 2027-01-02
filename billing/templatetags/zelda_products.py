@@ -33,9 +33,15 @@ def zelda_individual_reports():
 
 
 @register.simple_tag
-def valuation_range_disclosure():
+def valuation_range_disclosure(preview=False):
     from zelda_api.disclaimers import valuation_range_copy
-    return valuation_range_copy()
+    return valuation_range_copy(preview=preview)
+
+
+@register.simple_tag
+def valuation_preview_checkout_closed():
+    from billing.zelda_catalog import valuation_preview_checkout_closed
+    return valuation_preview_checkout_closed()
 
 
 @register.simple_tag(takes_context=True)
