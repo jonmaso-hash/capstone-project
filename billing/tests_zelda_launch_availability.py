@@ -236,6 +236,30 @@ class ServerBlockTests(Base):
         self.assertEqual(order.public_web_context, {'status': 'requested'})
         fulfill.assert_called_once_with(str(order.id))
 
+    @override_settings(ZELDA_COMPANYENRICH_REPORTS_ENABLED=True)
+    def test_redeemed_credit_records_companyenrich_consent_and_normalized_domain(self):
+        from .company_context import TERMS_VERSION
+
+        user = self.user('buyer')
+        self.client.force_login(user)
+        document = self.evidence(user)
+        TruthDeltaCreditWallet.objects.create(user=user, balance=1)
+        with mock.patch('billing.tasks.fulfill_zelda_order.delay') as fulfill:
+            with self.captureOnCommitCallbacks(execute=True):
+                response = self.client.post(reverse('billing:truth_delta_credit_redeem'), {
+                    'document_id': document.pk,
+                    'public_web': True,
+                    'companyenrich_terms': TERMS_VERSION,
+                    'company_website': 'https://www.acme.com/company?campaign=x',
+                }, content_type='application/json')
+
+        self.assertEqual(response.status_code, 200)
+        order = ZeldaOrder.objects.get(user=user)
+        self.assertEqual(order.public_web_context['companyenrich'], {
+            'status': 'requested', 'domain': 'acme.com', 'terms': TERMS_VERSION,
+        })
+        fulfill.assert_called_once_with(str(order.id))
+
     def test_preview_valuation_unlock_checkout_is_blocked(self):
         user = self.user('founder'); self.client.force_login(user)
         doc = DocumentSource.objects.create(uploaded_by=user, source_entity='Unlock Co', filename='v.txt',
