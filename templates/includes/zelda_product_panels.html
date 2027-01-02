@@ -152,10 +152,15 @@
 
     <div class="zelda-card p-3">
         {% if not product.coming_soon or product.key == 'truth_delta_diligence' and truth_delta_credit_balance %}
-        <label class="d-flex gap-2 small mb-2">
-            <input type="checkbox" class="form-check-input flex-shrink-0" name="public-web">
-            <span>Add public web sources. Zelda sends the company name to Firecrawl to find public pages.</span>
-        </label>
+        <p class="small text-muted mb-2 zelda-public-web-notice" hidden>
+            Your report includes public web sources when available. Zelda sends the public company name to Firecrawl.
+        </p>
+        <div class="zelda-public-web-choice" hidden>
+            <label class="d-flex gap-2 small mb-2">
+                <input type="checkbox" class="form-check-input flex-shrink-0" name="public-web">
+                <span>Include public web sources in this report. Zelda sends the company name to Firecrawl.</span>
+            </label>
+        </div>
         {% endif %}
         {% if not product.coming_soon %}{% if product.key == 'valuation' or product.key == 'complete_bundle' or product.key == 'three_pack' %}
         <p class="small mb-2 zelda-valuation-range-disclosure">

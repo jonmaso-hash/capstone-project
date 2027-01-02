@@ -218,12 +218,36 @@ class ZeldaProductTests(TestCase):
         self.assertEqual(response.status_code, 201)
         evidence = response.json()
         self.assertEqual(evidence['valuation_block_reason'], '')
+        self.assertTrue(evidence['public_web_by_default'])
         with mock.patch('billing.zelda_views.stripe_price', return_value='price_valuation'), \
                 mock.patch('stripe.checkout.Session.create', return_value={
                     'id': 'cs_valuation', 'url': 'https://checkout.stripe.com/c/valuation',
                 }) as create:
             self.assertEqual(self.checkout(document_id=evidence['document_id'], product='valuation').status_code, 200)
         create.assert_called_once()
+        self.assertEqual(ZeldaOrder.objects.get().public_web_context, {'status': 'requested'})
+
+    def test_checkout_respects_public_web_choice_for_public_and_private_subjects(self):
+        public = self.registration_snapshot()
+        self.assertTrue(public['public_web_by_default'])
+        cases = (
+            (self.source.id, {}, {}),
+            (self.source.id, {'public_web': True}, {'status': 'requested'}),
+            (public['document_id'], {}, {'status': 'requested'}),
+            (public['document_id'], {'public_web': False}, {}),
+        )
+        for index, (document_id, payload, expected) in enumerate(cases):
+            with self.subTest(document_id=document_id, payload=payload):
+                with mock.patch('billing.zelda_views.stripe_price', return_value='price_entity'), \
+                        mock.patch('stripe.checkout.Session.create', return_value={
+                            'id': f'cs_entity_{index}', 'url': 'https://checkout.stripe.com/c/entity',
+                        }):
+                    response = self.checkout(document_id=document_id, product='entity', **payload)
+                self.assertEqual(response.status_code, 200)
+                order = ZeldaOrder.objects.get(source_document_id=document_id, status='awaiting_payment')
+                self.assertEqual(order.public_web_context, expected)
+                order.status = 'canceled'
+                order.save(update_fields=['status'])
 
     def test_upload_and_resumed_order_warn_about_a_rejected_revenue_table(self):
         response = self.client.post(reverse('billing:zelda_intake'), {

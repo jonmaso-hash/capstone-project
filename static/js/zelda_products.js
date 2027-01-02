@@ -173,6 +173,18 @@
 
             syncSharedDocument(panel);
 
+            const webNotice = panel.querySelector('.zelda-public-web-notice');
+            if (webNotice) {
+                const choice = panel.querySelector('.zelda-public-web-choice');
+                const publicSubject = Boolean(evidence?.public_web_by_default);
+                webNotice.hidden = !publicSubject;
+                choice.hidden = !evidence || publicSubject;
+                if (evidence && choice.dataset.documentId !== String(evidence.document_id)) {
+                    choice.dataset.documentId = evidence.document_id;
+                    choice.querySelector('[name="public-web"]').checked = false;
+                }
+            }
+
             const awaitingEvidence = !evidence || Boolean(upload) || pendingEvidence > 0;
             const checkout = panel.querySelector('.zelda-product-checkout');
             if (checkout) {
@@ -436,7 +448,8 @@
                     const data = await post(config.dataset.checkoutUrl, {
                         product: panel.dataset.product,
                         document_id: evidence.document_id,
-                        public_web: panel.querySelector('[name="public-web"]')?.checked === true,
+                        public_web: evidence.public_web_by_default
+                            ? undefined : panel.querySelector('[name="public-web"]')?.checked === true,
                         reports,
                     }, true);
                     window.location.assign(data.checkout_url || data.order_url);
@@ -478,7 +491,8 @@
                 try {
                     const data = await post(config.dataset.creditRedeemUrl, {
                         document_id: evidence.document_id,
-                        public_web: panel.querySelector('[name="public-web"]')?.checked === true,
+                        public_web: evidence.public_web_by_default
+                            ? undefined : panel.querySelector('[name="public-web"]')?.checked === true,
                     }, true);
                     window.location.assign(data.order_url);
                 } catch (error) {

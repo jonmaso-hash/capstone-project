@@ -208,7 +208,33 @@ class ServerBlockTests(Base):
         order = ZeldaOrder.objects.get(user=user)
         self.assertEqual((order.product, order.status, order.amount), ('truth_delta_diligence', 'paid', 0))
         fulfill.assert_called_once_with(str(order.id))
+        self.assertEqual(order.public_web_context, {})
         self.assertEqual(TruthDeltaCreditWallet.objects.get(user=user).balance, 1)
+
+    def test_credit_redemption_includes_web_sources_for_a_selected_sec_company(self):
+        from django.core import signing
+
+        user = self.user('buyer')
+        self.client.force_login(user)
+        token = signing.dumps({'name': 'Apple Inc.', 'cik': '0000320193'}, salt='zelda-company-selection')
+        with mock.patch('zelda_api.sec_identity.company_record', return_value={'name': 'Apple Inc.'}):
+            intake = self.client.post(reverse('billing:zelda_intake'), {'subject_token': token})
+        self.assertEqual(intake.status_code, 201)
+        evidence = intake.json()
+        self.assertTrue(evidence['public_web_by_default'])
+        TruthDeltaCreditWallet.objects.create(user=user, balance=1)
+
+        with mock.patch('billing.tasks.fulfill_zelda_order.delay') as fulfill:
+            with self.captureOnCommitCallbacks(execute=True):
+                response = self.client.post(
+                    reverse('billing:truth_delta_credit_redeem'), {'document_id': evidence['document_id']},
+                    content_type='application/json',
+                )
+
+        self.assertEqual(response.status_code, 200)
+        order = ZeldaOrder.objects.get(user=user)
+        self.assertEqual(order.public_web_context, {'status': 'requested'})
+        fulfill.assert_called_once_with(str(order.id))
 
     def test_preview_valuation_unlock_checkout_is_blocked(self):
         user = self.user('founder'); self.client.force_login(user)

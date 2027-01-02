@@ -216,6 +216,7 @@ def product_intake(request):
         return JsonResponse({'error': 'The server could not save your document. Please try again shortly. Nothing was purchased.'}, status=503)
     return JsonResponse({
         'document_id': doc.id, 'company': name, 'evidence': evidence_label,
+        'public_web_by_default': bool(doc.external_cik),
         # The accepted file's name as stored, so every product tab can show
         # which document it will use. Empty for an SEC registration snapshot.
         'filename': filename if file else '',
@@ -225,6 +226,13 @@ def product_intake(request):
     }, status=201)
 
 
+def _public_web_request(document, choice):
+    """Use the public SEC identity by default and honor explicit choices."""
+    if choice is True or (choice is None and document.external_cik):
+        return {'status': 'requested'}
+    return {}
+
+
 @login_required
 @require_POST
 def product_checkout(request):
@@ -232,7 +240,6 @@ def product_checkout(request):
     try:
         data = json.loads(request.body)
         product = data['product']
-        web_context = {'status': 'requested'} if data.get('public_web') is True else {}
         reports = selected_reports(product, data.get('reports', []))
         if product not in ALL_STRIPE_PRODUCTS or product == 'truth_delta_credit_pack':
             raise ValueError()
@@ -281,7 +288,7 @@ def product_checkout(request):
                 if not order:
                     order = ZeldaOrder.objects.create(user=request.user, source_document=doc, product=product,
                                                      reports=reports, amount=ALL_STRIPE_PRODUCTS[product][1],
-                                                     public_web_context=web_context)
+                                                     public_web_context=_public_web_request(doc, data.get('public_web')))
             if not order.stripe_session_id:
                 break
             # A saved URL can outlive its Checkout session. Ask Stripe before
@@ -557,7 +564,7 @@ def redeem_truth_delta_credit(request):
             source_document=doc,
             product='truth_delta_diligence',
             reports=['truth_delta'],
-            public_web_context={'status': 'requested'} if data.get('public_web') is True else {},
+            public_web_context=_public_web_request(doc, data.get('public_web')),
             amount=0,
             status='paid',
             paid_at=timezone.now(),
