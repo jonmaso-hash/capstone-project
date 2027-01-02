@@ -1149,6 +1149,8 @@ class ValuationReportGateTests(TestCase):
             f'We sell $49 and $199 plans.\n{standalone_revenue}',
             f'Most customers choose the $99 plan.\n{standalone_revenue}',
             f'Shops subscribe to our $49/month plan.\n{standalone_revenue}',
+            'Revenue of $240,000 in 2025 from 400 shops on the $49 plan.',
+            'In 2025 revenue was $240,000 from 400 shops on the $49/month plan.',
             'In 2025 we beat our $200,000 goal with revenue of $240,000.',
         ):
             with self.subTest(body=body):

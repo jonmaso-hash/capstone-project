@@ -358,6 +358,12 @@ _COUNT_UNIT = re.compile(
     r'(?:shops|customers|clients|buyers|users|orders|contracts|employees|units|distributors|resellers)\b',
     re.IGNORECASE,
 )
+_PLAN_PRICE_LINK = re.compile(
+    rf'(?:{_COUNT_UNIT.pattern}\s+on|\b(?:subscribed?|signed\s+up)\s+to)'
+    r'\s+(?:(?:the|our|a|an|its)\s+)?$',
+    re.IGNORECASE,
+)
+_PLAN_PRICE_DETAIL = re.compile(r'(?:\s*/\s*(?:month|year|quarter|week|day))?\s+plans?\b', re.IGNORECASE)
 _AMOUNT_KIND_DETAIL = re.compile(r'\s+(?:of|in)\s+(?:net\s+)?(?:revenue|sales)\b', re.IGNORECASE)
 _AMOUNT_COUNT_DETAIL = re.compile(rf'\s+(?:sold\s+)?(?:to|from|across|among)\s+{_NUMBER}\b', re.IGNORECASE)
 _AMOUNT_RATE_DETAIL = re.compile(r'\s+(?:per\s+(?:month|year|quarter|week|day|shop|customer|unit)|each|apiece)\b',
@@ -495,6 +501,14 @@ def _amount_detail_end(line, end, stop):
     return end
 
 
+def _linked_plan_price(line, start, amount, stop):
+    """Keep a quoted subscription price when the preceding text links customers to the plan."""
+    if ((amount['currency_prefix'] or amount['currency_suffix'])
+            and _PLAN_PRICE_LINK.search(line[start:amount.start()])):
+        return _PLAN_PRICE_DETAIL.match(line, amount.end(), stop)
+    return None
+
+
 def _is_monetary_amount(line, amount, start, stop):
     """Recognize currency-marked or explicitly labeled amounts, independent of their purpose."""
     return bool(
@@ -584,6 +598,7 @@ def _completed_sentence_amounts(line, amounts, current_year):
             )
             if not separate and (
                 attached or _AMOUNT_LINK.search(gap) or right[0].lstrip().startswith('(')
+                or _linked_plan_price(line, left.end(), right, next_start)
                 or (gap.strip() == ',' and right[0].rstrip().endswith('%'))
             ):
                 continue
@@ -653,7 +668,10 @@ def _dated_amount_clauses(line, current_year):
                 previous_value=amounts[index - 1][0], value=amount[0],
                 after_period=bool(_ENDS_WITH_PERIOD.search(line[last_dated_start:start])),
             )
-            if attached or _DATED_AMOUNT_DETAIL.fullmatch(before):
+            plan_price = _linked_plan_price(line, last_dated_start, amount, next_start)
+            if attached or plan_price or _DATED_AMOUNT_DETAIL.fullmatch(before):
+                if plan_price:
+                    previous_end = max(previous_end, plan_price.end())
                 detail = line[last_dated_start:previous_end].strip(' ,.;|')
                 if not (names_forecast(detail) or _FORECAST_TARGET.search(detail)):
                     clauses[-1] = detail
