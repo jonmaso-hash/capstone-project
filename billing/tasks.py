@@ -69,11 +69,6 @@ def fulfill_zelda_order(order_id):
             from .company_context import collect_snapshot
 
             context['companyenrich'] = collect_snapshot(order.source_document, company)
-        workforce = context.get('coresignal', {})
-        if workforce.get('status') in ('requested', 'unavailable'):
-            from .company_context import collect_workforce_snapshot
-
-            context['coresignal'] = collect_workforce_snapshot(order.source_document, workforce)
         if context != order.public_web_context:
             order.public_web_context = context
             order.save(update_fields=['public_web_context'])

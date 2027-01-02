@@ -17,7 +17,7 @@
     {% endif %}
     {% include 'includes/report_visuals.html' %}
     {% for section in sections %}
-    <section class="card rounded-4 p-4 mb-3{% if section.screen_only %} d-print-none{% endif %}">
+    <section class="card rounded-4 p-4 mb-3{% if section.companyenrich %} d-print-none{% endif %}">
         <h2 class="h5">{{ section.title }}</h2>
         {% if section.searched_on %}<p class="small text-muted mb-1">Firecrawl search · {{ section.searched_on }}</p>{% endif %}
         <div>{{ section.text|linebreaks }}</div>
