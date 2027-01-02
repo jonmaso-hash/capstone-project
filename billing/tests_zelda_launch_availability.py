@@ -32,7 +32,7 @@ FAKE_STRIPE = dict(STRIPE_SECRET_KEY='sk_test_launch_only', STRIPE_WEBHOOK_SECRE
                    STRIPE_VALUATION_FIRM_OVERAGE_PRICE_ID='price_val_firm')
 # Every class states the release flags it asserts against. The launch configuration keeps all six
 # products Coming soon; the release configuration opens the standalone IC Memo only.
-LAUNCH_DEFAULTS = dict(ZELDA_IC_MEMO_ENABLED=False)
+LAUNCH_DEFAULTS = dict(ZELDA_IC_MEMO_ENABLED=False, ZELDA_VALUATION_ENABLED=False)
 QA_RELEASE = dict(ZELDA_IC_MEMO_ENABLED=True, RELEASE_SHA='a' * 40)
 
 
@@ -123,6 +123,38 @@ class ServerBlockTests(Base):
                     create.assert_not_called(); price.assert_not_called()
                     # Checked inside the savepoint, before it is rolled back.
                     self.assertFalse(ZeldaOrder.objects.filter(user=user).exists())
+
+    @override_settings(ZELDA_VALUATION_ENABLED=True)
+    def test_valuation_release_opens_only_the_standalone_catalog_checkout(self):
+        user = self.user('founder')
+        self.client.force_login(user)
+        doc = self.evidence(user)
+        self.assertEqual({key for key in PRODUCTS if is_coming_soon(key)}, SIX - {'valuation'})
+        products = self.client.get(reverse('billing:zelda_catalog')).json()['products']
+        valuation = next(product for product in products if product['key'] == 'valuation')
+        self.assertFalse(valuation['coming_soon'])
+        self.assertEqual(valuation['amount'], 99)
+        with mock.patch('billing.zelda_views.stripe_price', return_value='price_valuation') as price, \
+                mock.patch('stripe.checkout.Session.create', return_value={
+                    'id': 'cs_valuation_release', 'url': 'https://checkout.stripe.com/c/valuation',
+                }) as create:
+            response = self.checkout('valuation', doc)
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.json()['checkout_url'], 'https://checkout.stripe.com/c/valuation')
+            price.assert_called_once_with('valuation')
+            self.assertEqual(create.call_args.kwargs['line_items'], [{'price': 'price_valuation', 'quantity': 1}])
+            order = ZeldaOrder.objects.get(user=user)
+            self.assertEqual((order.product, order.reports, order.amount), ('valuation', ['valuation'], 99))
+            preview = DocumentSource.objects.create(
+                uploaded_by=user, source_entity='Preview Example', filename='preview.txt',
+                raw_text_full='Preview evidence. ' * 30, document_type='business_valuation',
+            )
+            response = self.client.post(
+                reverse('billing:create_valuation_purchase_checkout_session'),
+                {'document_id': preview.pk}, follow=True,
+            )
+            self.assertIn('coming soon', ' '.join(str(m) for m in response.context['messages']).lower())
+            create.assert_called_once()
 
     def test_entity_checkout_still_opens_for_founder_and_seller(self):
         for role in ('founder', 'seller'):

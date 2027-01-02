@@ -136,7 +136,7 @@ def build_valuation_response(doc, report, insights, confidence_breakdown, overal
     limited_report = report.financial_summary == UNVERIFIED_STATEMENT_SUMMARY
     response['range_available'] = range_available
     response['no_range_note'] = '' if range_available else NO_RANGE_PREVIEW
-    response['range_disclosure'] = valuation_range_copy()
+    response['range_disclosure'] = valuation_range_copy(preview=True)
     response['unlock_includes'] = ['What evidence is missing'] if limited_report else unlock_includes(range_available)
     if limited_report:
         response['valuation_warning'] = VALUATION_REJECTED_TABLE_NOTICE

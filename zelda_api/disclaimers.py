@@ -44,10 +44,12 @@ VALUATION_RANGE_RULE = (
 VALUATION_RANGE_DISCLOSURE = VALUATION_RANGE_RULE + " The price is the same either way."
 
 
-def valuation_range_copy():
-    """The disclosure for the current launch state: no price sentence while purchases are paused."""
-    from billing.zelda_catalog import is_coming_soon
-    return VALUATION_RANGE_RULE if is_coming_soon('valuation') else VALUATION_RANGE_DISCLOSURE
+def valuation_range_copy(*, preview=False):
+    """The disclosure for the current purchase path."""
+    from billing.zelda_catalog import is_coming_soon, valuation_preview_checkout_closed
+
+    closed = valuation_preview_checkout_closed() if preview else is_coming_soon('valuation')
+    return VALUATION_RANGE_RULE if closed else VALUATION_RANGE_DISCLOSURE
 
 # The preview of a finished report that has no range says so before the unlock.
 NO_RANGE_PREVIEW = (

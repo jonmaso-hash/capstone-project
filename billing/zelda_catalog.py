@@ -102,11 +102,18 @@ def is_coming_soon(product_key):
     """No new checkout can start. True for paused products too."""
     if product_key == 'entity':
         return is_paused(product_key)
+    if product_key == 'valuation' and settings.ZELDA_VALUATION_ENABLED:
+        return False
     if product_key == 'ic_memo' and settings.ZELDA_IC_MEMO_ENABLED:
         from zelda_api.ic_memo_readiness import ic_memo_checkout_open
         if ic_memo_checkout_open():
             return False
     return product_key in COMING_SOON_PRODUCTS
+
+
+def valuation_preview_checkout_closed():
+    """Availability for the separately priced unlock of an existing Lite report."""
+    return 'valuation' in COMING_SOON_PRODUCTS
 
 
 def coming_soon_message(product_key):

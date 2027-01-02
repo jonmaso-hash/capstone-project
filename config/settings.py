@@ -307,6 +307,8 @@ AUTH_PASSWORD_VALIDATORS = [
 # (zelda_api/evidence_memo) instead of the generated text. Both off by default; with the renderer off the generated
 # path runs.
 ZELDA_IC_MEMO_ENABLED = env.bool('ZELDA_IC_MEMO_ENABLED', default=False)
+# Enable the standalone Business Valuation in the Zelda catalog after production verification.
+ZELDA_VALUATION_ENABLED = env.bool('ZELDA_VALUATION_ENABLED', default=False)
 # Entity Integrity purchase switch (web). On by default: Entity Integrity stays on sale. Off puts it on the Coming
 # Soon path with the other paused products: no new checkout starts (no order is written and Stripe is not called),
 # while paid orders, fulfillment, retries and saved reports carry on unchanged.

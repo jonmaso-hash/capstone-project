@@ -24,16 +24,18 @@ def public_benefits():
     from matchmaking.views import FREE_CRM_LEAD_LIMIT
     ai = f'{quotas.PREMIUM_CREDITS} AI analyses per rolling {quotas.CREDIT_WINDOW_DAYS} days, subject to a rolling {quotas.WEEKLY_WINDOW_DAYS}-day allowance'
     highlight = f'{int(HIGHLIGHT_DURATION.total_seconds() / 3600)}-hour Highlight, available every {HIGHLIGHT_COOLDOWN.days} days'
-    from .zelda_catalog import is_coming_soon, launch_reports
+    from .zelda_catalog import is_coming_soon, launch_reports, valuation_preview_checkout_closed
     # Launch copy follows the catalog's Coming Soon list, so it cannot drift
     # from what checkout actually allows.
-    unlock_paused = is_coming_soon('valuation')
+    unlock_paused = valuation_preview_checkout_closed()
     reports_paused = is_coming_soon('intelligence_memo')
     valuation = (f'{quotas.VALUATION_INVESTOR_BUYER_MONTHLY_LIMIT} full valuation requests per rolling {quotas.CREDIT_WINDOW_DAYS} days'
                  + ('; unlocking previews beyond the allowance is coming soon with Zelda 2.0' if unlock_paused
                     else '; optional paid preview unlock after the allowance'))
     free_valuation = ('Free valuation previews; full reports arrive with Zelda 2.0' if unlock_paused
                       else 'Free valuation previews; full access requires a separate unlock')
+    if unlock_paused and not is_coming_soon('valuation'):
+        free_valuation = 'Free valuation previews; paid preview unlocks are coming soon with Zelda 2.0'
     seller_reports = (f"No included full-valuation allowance. {launch_reports()['summary']} Other Zelda reports arrive with Zelda 2.0"
                       if reports_paused else 'No included full-valuation allowance; Zelda reports are separate purchases')
     founder_memo = ('Full own-company IC Memo view from existing analyzed evidence; new paid IC Memos arrive with Zelda 2.0'
