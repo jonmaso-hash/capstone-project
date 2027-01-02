@@ -230,7 +230,7 @@ def product_intake(request):
 
 def _public_web_request(document, data):
     """Use the public SEC identity by default and honor explicit choices."""
-    from .company_context import requested_snapshot
+    from .company_context import requested_snapshot, requested_workforce_snapshot
 
     choice = data.get('public_web')
     if not (choice is True or (choice is None and document.external_cik)):
@@ -239,6 +239,9 @@ def _public_web_request(document, data):
     company = requested_snapshot(document, data)
     if company is not None:
         context['companyenrich'] = company
+    workforce = requested_workforce_snapshot(document, data)
+    if workforce is not None:
+        context['coresignal'] = workforce
     return context
 
 
@@ -776,6 +779,7 @@ def purchased_report_content(order, report_key, principal, *, analysis_generated
 @login_required
 def purchased_report(request, order_id, report_key):
     from .company_context import report_section as company_context_section
+    from .company_context import workforce_report_section
     from .report_feedback import feedback_url
     order = get_object_or_404(ZeldaOrder, pk=order_id, user=request.user, status='ready', paid_at__isnull=False)
     if report_key not in order.reports:
@@ -790,9 +794,11 @@ def purchased_report(request, order_id, report_key):
     sections, chart, events = purchased_report_content(
         order, report_key, Principal.from_request(request, 'purchased Zelda report'), **dates,
     )
-    company_context = company_context_section(order.public_web_context.get('companyenrich', {})) if not download else None
-    if company_context:
-        sections.append(company_context)
+    if not download:
+        for provider, section in (('companyenrich', company_context_section), ('coresignal', workforce_report_section)):
+            context_section = section(order.public_web_context.get(provider, {}))
+            if context_section:
+                sections.append(context_section)
     response = render(request, 'billing/zelda_report.html', {
         'order': order, 'report_name': REPORTS[report_key][0], **dates,
         'sections': sections, 'report_chart': chart, 'report_timeline': events,

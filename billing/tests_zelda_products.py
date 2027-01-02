@@ -373,9 +373,9 @@ class ZeldaProductTests(TestCase):
         opted_in.refresh_from_db()
         self.assertEqual(opted_in.public_web_context, snapshot)
 
-    @override_settings(ZELDA_COMPANYENRICH_REPORTS_ENABLED=True)
-    def test_companyenrich_runs_after_payment_and_is_visible_only_to_report_owner(self):
-        from .company_context import TERMS_VERSION
+    @override_settings(ZELDA_COMPANYENRICH_REPORTS_ENABLED=True, ZELDA_CORESIGNAL_REPORTS_ENABLED=True)
+    def test_company_data_runs_after_payment_and_is_visible_only_to_report_owner(self):
+        from .company_context import CORESIGNAL_NOTICE_VERSION, TERMS_VERSION
         from .tasks import fulfill_zelda_order
 
         intake = self.client.post(reverse('billing:zelda_intake'), {
@@ -392,29 +392,37 @@ class ZeldaProductTests(TestCase):
                 }):
             response = self.checkout(
                 document_id=evidence['document_id'], public_web=True, companyenrich_terms=TERMS_VERSION,
-                company_website=evidence['company_website'],
+                company_website=evidence['company_website'], coresignal_notice=CORESIGNAL_NOTICE_VERSION,
             )
         self.assertEqual(response.status_code, 200)
         order = ZeldaOrder.objects.get()
         self.assertEqual(order.public_web_context['companyenrich']['status'], 'requested')
+        self.assertEqual(order.public_web_context['coresignal']['status'], 'requested')
 
         with mock.patch('zelda_api.firecrawl.search_company', return_value={'status': 'no_results'}) as search, \
                 mock.patch('zelda_api.companyenrich.company_footprint', return_value={
                     'domain': 'external-example.com', 'industry': 'Industrial tooling',
                 }) as lookup, \
+                mock.patch('zelda_api.coresignal.company_workforce', return_value=('found', {
+                    'website_domain': 'external-example.com', 'company_name': 'External Example',
+                    'employees_count': 31, 'active_job_postings_count': 2,
+                })) as workforce, \
                 mock.patch('zelda_api.tasks.process_document_pipeline.delay'), \
                 mock.patch('billing.tasks.monitor_zelda_order.delay'):
             fulfill_zelda_order.run(str(order.id))
             lookup.assert_not_called()
+            workforce.assert_not_called()
             order.status, order.paid_at = 'paid', timezone.now()
             order.save(update_fields=['status', 'paid_at'])
             fulfill_zelda_order.run(str(order.id))
             fulfill_zelda_order.run(str(order.id))
         lookup.assert_called_once_with('external-example.com')
+        workforce.assert_called_once_with('external-example.com')
         search.assert_called_once_with(self.source.source_entity)
         order.refresh_from_db()
         self.assertEqual(order.public_web_context['status'], 'no_results')
         self.assertEqual(order.public_web_context['companyenrich']['status'], 'found')
+        self.assertEqual(order.public_web_context['coresignal']['status'], 'found')
 
         order.status = 'ready'
         order.save(update_fields=['status'])
@@ -422,8 +430,12 @@ class ZeldaProductTests(TestCase):
         url = reverse('billing:zelda_report', args=[order.id, 'ic_memo'])
         self.assertContains(self.client.get(url), 'Company profile from CompanyEnrich')
         self.assertContains(self.client.get(url), 'Industry: Industrial tooling')
+        self.assertContains(self.client.get(url), 'Professional profiles linked to the company: 31')
+        self.assertContains(self.client.get(url), 'Active job postings tracked by Coresignal: 2')
         with override_settings(ZELDA_COMPANYENRICH_REPORTS_ENABLED=False):
             self.assertNotContains(self.client.get(url), 'Company profile from CompanyEnrich')
+        with override_settings(ZELDA_CORESIGNAL_REPORTS_ENABLED=False):
+            self.assertNotContains(self.client.get(url), 'Workforce and hiring signals')
         self.client.force_login(self.other)
         self.assertEqual(self.client.get(url).status_code, 404)
 

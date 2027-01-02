@@ -185,7 +185,9 @@
                     permission.checked = false;
                 }
                 const terms = panel.querySelector('.zelda-companyenrich-terms');
-                if (terms) terms.hidden = !companyEnrichTerms(panel);
+                if (terms) terms.hidden = !domainSourceNotice(panel, config.dataset.companyenrichTerms);
+                const workforceNotice = panel.querySelector('.zelda-coresignal-notice');
+                if (workforceNotice) workforceNotice.hidden = !domainSourceNotice(panel, config.dataset.coresignalNotice);
             }
 
             const awaitingEvidence = !evidence || Boolean(upload) || pendingEvidence > 0;
@@ -211,10 +213,10 @@
         });
     }
 
-    function companyEnrichTerms(panel) {
-        if (!evidence || !config.dataset.companyenrichTerms) return undefined;
+    function domainSourceNotice(panel, version) {
+        if (!evidence || !version) return undefined;
         if (evidence.public_web_by_default || (evidence.company_website && panel.querySelector('[name="public-web"]')?.checked)) {
-            return config.dataset.companyenrichTerms;
+            return version;
         }
         return undefined;
     }
@@ -466,7 +468,8 @@
                         document_id: evidence.document_id,
                         public_web: evidence.public_web_by_default
                             ? undefined : panel.querySelector('[name="public-web"]')?.checked === true,
-                        companyenrich_terms: companyEnrichTerms(panel),
+                        companyenrich_terms: domainSourceNotice(panel, config.dataset.companyenrichTerms),
+                        coresignal_notice: domainSourceNotice(panel, config.dataset.coresignalNotice),
                         company_website: evidence.company_website || undefined,
                         reports,
                     }, true);
@@ -511,7 +514,8 @@
                         document_id: evidence.document_id,
                         public_web: evidence.public_web_by_default
                             ? undefined : panel.querySelector('[name="public-web"]')?.checked === true,
-                        companyenrich_terms: companyEnrichTerms(panel),
+                        companyenrich_terms: domainSourceNotice(panel, config.dataset.companyenrichTerms),
+                        coresignal_notice: domainSourceNotice(panel, config.dataset.coresignalNotice),
                         company_website: evidence.company_website || undefined,
                     }, true);
                     window.location.assign(data.order_url);

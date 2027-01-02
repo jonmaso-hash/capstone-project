@@ -1,9 +1,15 @@
 from types import SimpleNamespace
 from unittest import mock
 
+import requests
+from django.core.cache import cache
 from django.test import SimpleTestCase, override_settings
 
-from .company_context import TERMS_VERSION, collect_snapshot, public_domain, report_section, requested_snapshot
+from zelda_api import coresignal
+from .company_context import (
+    CORESIGNAL_NOTICE_VERSION, TERMS_VERSION, collect_snapshot, collect_workforce_snapshot,
+    public_domain, report_section, requested_snapshot, requested_workforce_snapshot, workforce_report_section,
+)
 
 
 @override_settings(ZELDA_COMPANYENRICH_REPORTS_ENABLED=True)
@@ -60,3 +66,73 @@ class CompanyContextTests(SimpleTestCase):
         self.assertIsNone(report_section(result))
         with override_settings(ZELDA_COMPANYENRICH_REPORTS_ENABLED=False):
             self.assertIsNone(report_section({'status': 'found'}))
+
+
+@override_settings(ZELDA_CORESIGNAL_REPORTS_ENABLED=True, CORESIGNAL_API_KEY='test-key')
+class WorkforceContextTests(SimpleTestCase):
+    def setUp(self):
+        cache.clear()
+        self.addCleanup(cache.clear)
+        self.document = SimpleNamespace(external_cik='', source_entity='Acme Tools, Inc.')
+        self.request = {'status': 'requested', 'domain': 'acme.com', 'terms': CORESIGNAL_NOTICE_VERSION}
+        self.record = {
+            'company_name': 'Acme Tools', 'website_domain': 'acme.com', 'is_deleted': 0,
+            'employees_count': 348, 'active_job_postings_count': 0, 'key_executives': ['Private data'],
+        }
+
+    def test_requires_disclosure_and_a_valid_website_or_sec_selection(self):
+        data = {'coresignal_notice': CORESIGNAL_NOTICE_VERSION, 'company_website': 'https://www.acme.com/path?secret=x'}
+        self.assertEqual(requested_workforce_snapshot(self.document, data), self.request)
+        self.assertIsNone(requested_workforce_snapshot(self.document, {'company_website': 'acme.com'}))
+        self.assertIsNone(requested_workforce_snapshot(self.document, {**data, 'company_website': 'http://127.0.0.1/'}))
+        with override_settings(ZELDA_CORESIGNAL_REPORTS_ENABLED=False):
+            self.assertIsNone(requested_workforce_snapshot(self.document, data))
+
+    @mock.patch('zelda_api.coresignal.requests.get')
+    def test_aggregate_only_request_and_cache_preserve_zero_postings(self, get):
+        get.return_value = mock.Mock(status_code=200, **{'json.return_value': self.record})
+        for _ in range(2):
+            snapshot = collect_workforce_snapshot(self.document, self.request)
+            self.assertEqual(snapshot['status'], 'found')
+        get.assert_called_once()
+        self.assertEqual(get.call_args.args, (coresignal.ENDPOINT,))
+        self.assertEqual(get.call_args.kwargs['params']['website'], 'acme.com')
+        self.assertEqual(get.call_args.kwargs['params']['bundle'], 'company_intelligence')
+        self.assertNotIn('key_executives', get.call_args.kwargs['params']['fields'])
+        self.assertEqual(get.call_args.kwargs['headers']['apikey'], 'test-key')
+        self.assertFalse(get.call_args.kwargs['allow_redirects'])
+        self.assertNotIn('key_executives', snapshot)
+        section = workforce_report_section(snapshot)
+        self.assertIn('Professional profiles linked to the company: 348', section['text'])
+        self.assertIn('Active job postings tracked by Coresignal: 0', section['text'])
+        self.assertTrue(section['screen_only'])
+
+    @mock.patch('billing.company_context.coresignal.company_workforce')
+    @mock.patch('billing.company_context.sec_identity.company_record', return_value={'website': 'https://acme.com'})
+    def test_sec_domain_takes_precedence_and_unrelated_deleted_or_invalid_rows_are_skipped(self, sec, lookup):
+        self.document.external_cik = '0000000001'
+        for fields in (
+            {'website_domain': 'other.com'},
+            {'company_name': 'Other Tools'},
+            {'is_deleted': 1},
+            {'employees_count': True, 'active_job_postings_count': None},
+        ):
+            with self.subTest(fields=fields):
+                lookup.return_value = ('found', {**self.record, **fields})
+                snapshot = collect_workforce_snapshot(self.document, {**self.request, 'domain': 'also-other.com'})
+                lookup.assert_called_with('acme.com')
+                self.assertIsNone(workforce_report_section(snapshot))
+        sec.assert_called_with('0000000001')
+
+    @mock.patch('zelda_api.coresignal.requests.get')
+    def test_outage_preserves_domain_for_retry_and_missing_record_is_cached(self, get):
+        get.side_effect = [requests.Timeout(), mock.Mock(status_code=404)]
+        with self.assertLogs('zelda_api.coresignal', 'WARNING'):
+            outage = collect_workforce_snapshot(self.document, self.request)
+        self.assertEqual(outage, {**self.request, 'status': 'unavailable'})
+        self.assertIsNone(workforce_report_section(outage))
+        missing = collect_workforce_snapshot(self.document, outage)
+        self.assertEqual(missing['status'], 'no_data')
+        self.assertIsNone(workforce_report_section(missing))
+        self.assertEqual(collect_workforce_snapshot(self.document, self.request), missing)
+        self.assertEqual(get.call_count, 2)

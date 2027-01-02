@@ -1,8 +1,10 @@
 {% load zelda_products static %}
 {% zelda_role_products as products %}{% zelda_individual_reports as individual_reports %}{% truth_delta_credit_balance as truth_delta_credit_balance %}{% zelda_release_opt_ins as release_opt_ins %}
 {% zelda_companyenrich_terms as companyenrich_terms %}
+{% zelda_coresignal_notice as coresignal_notice %}
 <div id="zelda-product-config" hidden
      {% if companyenrich_terms %}data-companyenrich-terms="{{ companyenrich_terms }}"{% endif %}
+     {% if coresignal_notice %}data-coresignal-notice="{{ coresignal_notice }}"{% endif %}
      data-search-url="{% url 'billing:zelda_external_search' %}"
      data-intake-url="{% url 'billing:zelda_intake' %}"
      data-checkout-url="{% url 'billing:zelda_checkout' %}"
@@ -138,7 +140,7 @@
             {% csrf_token %}
             <label class="small fw-semibold" for="product-company-{{ product.key }}">Company name</label>
             <input id="product-company-{{ product.key }}" name="company" required maxlength="255" class="form-control form-control-sm" placeholder="Company name">
-            {% if companyenrich_terms %}
+            {% if companyenrich_terms or coresignal_notice %}
             <label class="small fw-semibold" for="product-website-{{ product.key }}">Public company website (optional)</label>
             <input id="product-website-{{ product.key }}" name="company_website" maxlength="255" class="form-control form-control-sm" placeholder="example.com">
             {% endif %}
@@ -172,6 +174,11 @@
             Zelda uses CompanyEnrich to look up the public company website. By continuing, you agree to use its data only
             for internal business purposes and keep it private. If Zelda tells you to remove the data or its license ends,
             you agree to stop using it immediately and delete it within 30 days.
+        </p>
+        {% endif %}
+        {% if coresignal_notice %}
+        <p class="small text-muted mb-2 zelda-coresignal-notice" hidden>
+            Zelda sends the public website domain to Coresignal to look up workforce and hiring information.
         </p>
         {% endif %}
         {% endif %}
