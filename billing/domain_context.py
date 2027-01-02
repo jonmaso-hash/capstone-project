@@ -54,6 +54,8 @@ def collect_snapshot(document, request):
         return {'status': 'unavailable', 'domain': domain}
 
     details = rdap.registration_details(record)
+    if {'client hold', 'server hold', 'pending delete', 'redemption period'}.intersection(record.statuses):
+        details.append('The registry status warrants a check on domain continuity')
     if record.expires and record.retrieved_at:
         remaining = (record.expires - record.retrieved_at.date()).days
         if 0 <= remaining <= 30:
@@ -74,14 +76,11 @@ def _same_domain(value, domain):
     return host == domain or host.endswith(f'.{domain}')
 
 
-def _cross_references(order, domain, include_companyenrich):
+def _cross_references(order, domain):
     context = order.public_web_context
     notes = []
     if any(_same_domain(item.get('url'), domain) for item in context.get('sources', [])):
         notes.append('A Firecrawl source in this report points to this domain.')
-    company = context.get('companyenrich', {})
-    if include_companyenrich and company.get('status') == 'found' and _same_domain(company.get('domain'), domain):
-        notes.append('The CompanyEnrich profile in this report also references this domain.')
     if order.entity_report_id and any(
         row.get('check') == 'business_registration' and row.get('result') == order.entity_report.PUBLIC_RECORD
         for row in order.entity_report.findings
@@ -115,12 +114,15 @@ def report_evidence(order, history, *, include_companyenrich=False):
                 lines.append(f'The registry date is {gap} calendar years after the stated founding year. '
                              'A business can adopt a domain after it starts. Corroborate its history separately.')
     lines.extend(snapshot['details'])
-    lines.extend(_cross_references(order, domain, include_companyenrich))
+    lines.extend(_cross_references(order, domain))
+    company = order.public_web_context.get('companyenrich', {})
     lines.append('The registry describes the domain. Business ownership requires separate evidence.')
     section = {
         'title': SECTION_TITLE, 'text': '\n'.join(lines),
         'sources': [{'url': snapshot['source_url'], 'title': 'Authoritative RDAP registry record',
                      'publisher': 'Domain registry'}],
     }
+    if include_companyenrich and company.get('status') == 'found' and _same_domain(company.get('domain'), domain):
+        section['screen_note'] = 'The CompanyEnrich profile in this report also references this domain.'
     milestones = [(label, when, 'Domain registration') for label, when in snapshot['events']]
     return section, milestones

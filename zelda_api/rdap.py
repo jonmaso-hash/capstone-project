@@ -136,7 +136,7 @@ def _event_dates(events):
         if isinstance(action, str) and (action in HISTORY or action == 'expiration'):
             value = _date(event.get('eventDate'))
             if value is not None:
-                dates.setdefault(action, value)
+                dates.setdefault(action, set()).add(value)
     return dates
 
 
@@ -185,10 +185,15 @@ def _parse(domain, url, payload):
         return None
     dates = _event_dates(payload.get('events'))
     today = date.today()
-    registered = dates.get('registration')
+    registered = min(dates.get('registration', ()), default=None)
     if registered and registered > today:
         registered = None
-    change = dates.get('last changed')
+    change = max((value for value in dates.get('last changed', ()) if value <= today), default=None)
+    history = sorted(
+        {(label, value) for action, label in HISTORY.items() for value in dates.get(action, ())
+         if value <= today and (not registered or registered <= value)},
+        key=lambda event: (event[1], event[0]),
+    )
     entities = payload.get('entities')
     statuses = payload.get('status')
     organization = _entity_label(entities, 'registrant', 'org')
@@ -196,14 +201,12 @@ def _parse(domain, url, payload):
         organization = ''
     return DomainRegistration(
         domain=domain, registered=registered, protocol='RDAP', source_url=url,
-        registrar=_entity_label(entities, 'registrar', 'fn'), expires=dates.get('expiration'),
+        registrar=_entity_label(entities, 'registrar', 'fn'), expires=max(dates.get('expiration', ()), default=None),
         changed=change if change and change <= today and (not registered or registered <= change) else None,
         statuses=_statuses(statuses) if isinstance(statuses, list) else (),
         nameservers=_nameservers(payload.get('nameservers')),
         registrant_org=organization, retrieved_at=timezone.now(),
-        history=tuple((label, dates[action]) for action, label in HISTORY.items()
-                      if action in dates and dates[action] <= today
-                      and (not registered or registered <= dates[action])),
+        history=tuple(history[-24:]),
     )
 
 

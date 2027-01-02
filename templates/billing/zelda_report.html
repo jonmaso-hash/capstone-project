@@ -21,6 +21,7 @@
         <h2 class="h5">{{ section.title }}</h2>
         {% if section.searched_on %}<p class="small text-muted mb-1">Firecrawl search · {{ section.searched_on }}</p>{% endif %}
         <div>{{ section.text|linebreaks }}</div>
+        {% if section.screen_note %}<p class="small text-muted d-print-none">{{ section.screen_note }}</p>{% endif %}
         {% if section.sources %}
         <ul class="mb-0">
             {% for source in section.sources %}
