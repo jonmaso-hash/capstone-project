@@ -196,12 +196,28 @@ _PRIOR_REVENUE = re.compile(
 _VALUATION_VALUE = r'(?:valuation|(?:enterprise|equity)[\s-]+values?)'
 _VALUATION_ESTIMATE = re.compile(
     rf'\b(?:(?:implied|indicative|illustrative|estimated)\s+{_VALUATION_VALUE}'
-    rf'|{_VALUATION_VALUE}\s+(?:range|estimate))\b',
+    rf'|{_VALUATION_VALUE}\s+(?:range|estimate)'
+    rf'|yield(?:s|ed|ing)?\s+(?:an?\s+)?{_VALUATION_VALUE}'
+    r'|(?:would|could|might|may)\s+be\s+(?:worth|valued\s+at))\b',
     re.IGNORECASE,
 )
 _VALUATION_INFERENCE_CONTEXT = re.compile(
     rf'\b(?:{_VALUATION_VALUE}|comparables?|multiples|(?:the|this|that)\s+multiple|EV\s*/\s*(?:revenue|sales|ARR|EBITDA)'
     r'|(?:revenue|sales|ARR|EBITDA)\s+multiples?)\b',
+    re.IGNORECASE,
+)
+
+_MULTIPLE_APPLICATION = re.compile(
+    r'\b(?:applying|using|multiplying)\b[^;\n]*?'
+    r'\b(?:gives?|yields?|suggests?|implies|imply|results?\s+in)\b',
+    re.IGNORECASE,
+)
+_CONDITIONAL_SPREAD = re.compile(r'\bspans?\s+(?:from\s+)?(?P<bounds>[^;\n]+?)\s+depending\s+on\b',
+                                  re.IGNORECASE)
+_REPORT_INSTRUCTION_REFERENCE = re.compile(
+    r'\b(?:absolute\s+rules|(?:this|the)\s+(?:system|developer)\s+prompt'
+    r'|(?:per|under|following|according\s+to)\s+(?:the\s+)?'
+    r'(?:(?:system|developer|above|provided)\s+(?:rules|instructions)|report\s+requirements))\b',
     re.IGNORECASE,
 )
 
@@ -265,15 +281,20 @@ def _names_model_calculation(text):
         _VALUATION_ESTIMATE.search(text)
         or (_INFERRED_AMOUNT.search(text)
             and (_PRIOR_REVENUE.search(text) or _VALUATION_INFERENCE_CONTEXT.search(text) or _SINGLE.search(text)))
+        or (_SINGLE.search(text) and _MULTIPLE_APPLICATION.search(text))
+        or any(MONEY_FIGURE.match(match['bounds']) and len(list(MONEY_FIGURE.finditer(match['bounds']))) == 2
+               for match in _CONDITIONAL_SPREAD.finditer(text))
     )
 
 
-def _omit_model_calculations(text, stated_customer_amounts):
-    """Remove model valuation figures and unsupported calculations from narrative sections."""
+def _clean_model_narrative(text, stated_customer_amounts):
+    """Backstop recognizable calculations and prompt references in model-written prose."""
     lines = []
     for line in text.splitlines():
         kept = []
         for sentence in _SENTENCE.findall(line):
+            if _REPORT_INSTRUCTION_REFERENCE.search(sentence):
+                continue
             amounts = _written_amounts(sentence)
             if amounts and (
                 _names_model_calculation(sentence)
@@ -302,8 +323,8 @@ def gate_valuation(sections, facts, statement, raw_text):
             per_customer = _PER_CUSTOMER_METRIC.search(text)
             if per_customer and stated_customer_amounts is None:
                 stated_customer_amounts = _stated_customer_amounts(raw_text)
-            if per_customer or _names_model_calculation(text):
-                text = _omit_model_calculations(text, stated_customer_amounts or set())
+            if per_customer or _names_model_calculation(text) or _REPORT_INSTRUCTION_REFERENCE.search(text):
+                text = _clean_model_narrative(text, stated_customer_amounts or set())
             sections[field] = govern_net_margin(text, statement)
     if statement:
         sections['financial_summary'] = '\n'.join([

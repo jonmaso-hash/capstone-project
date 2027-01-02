@@ -23,7 +23,7 @@ from .financial_statements import (
 )
 from .intelligence_pipeline import ZeldaIntelligencePipelineV2
 from .utils import page_marker, split_pages
-from .valuation_gate import govern_net_margin
+from .valuation_gate import gate_valuation, govern_net_margin
 from .vector_models import BusinessValuationReport, DocumentChunk, DocumentSource, IntelligenceInsight
 
 FIXTURE = (Path(__file__).parent / 'fixtures' / 'sec_10k_income_statement_pages.txt').read_text(encoding='utf-8')
@@ -293,6 +293,39 @@ def claude_reply(**fields):
     response = mock.Mock()
     response.content = [mock.Mock(text=json.dumps(body))]
     return response
+
+
+class ValuationNarrativeGuardTests(SimpleTestCase):
+    def test_model_valuation_calculations_are_removed_from_risk_prose(self):
+        for sentence in (
+            'The 2x to 4x comparable implies a valuation range of $480,000 to $4,800,000.',
+            'Applying the 2x–4x multiple to $240,000 gives $480,000 to $960,000.',
+            'The business would be worth about $720,000.',
+            'The business could be valued at $720,000.',
+            'The comparable yields an enterprise value of $960,000.',
+            'The estimate spans $480,000 to $4,800,000 depending on the basis.',
+            'Using the 2x–4x range on the $1,200,000 ARR suggests $2,400,000 to $4,800,000.',
+        ):
+            with self.subTest(sentence=sentence):
+                risk = 'The ARR period is unclear.'
+                report = gate_valuation({'risk_report': f'{sentence} {risk}'}, {}, None, '')
+                self.assertEqual(report['risk_report'], risk)
+                self.assertIsNone(report['valuation_low'])
+                self.assertIsNone(report['valuation_high'])
+
+    def test_guard_keeps_disclosed_funding_terms_and_other_source_facts(self):
+        for sentence in (
+            'The financing closed at a stated $3,000,000 post-money valuation.',
+            'The SAFE specifies a $5,000,000 valuation cap.',
+            'The seller lists an asking price of $950,000.',
+            'The deck reports $240,000 in FY2025 revenue and a $49 subscription plan.',
+            'Comparable acquisitions closed at 2x to 4x EV/Revenue.',
+            'The company signed a contract worth $100,000 in 2025.',
+            'Order values span $25 to $100 across the three pricing tiers.',
+        ):
+            with self.subTest(sentence=sentence):
+                report = gate_valuation({'financial_summary': sentence}, {}, None, sentence)
+                self.assertEqual(report['financial_summary'], sentence)
 
 
 class ValuationReportGateTests(TestCase):
@@ -566,6 +599,30 @@ class ValuationReportGateTests(TestCase):
         self.assertIn('$240,000 from 85 shops', report.risk_report)
         self.assertNotIn('$2,800', report.risk_report)
         self.assertNotIn('$200,000', report.risk_report)
+
+    def test_valuation_prompt_preserves_metric_labels_and_omits_instruction_commentary(self):
+        source = ('Company-reported 2025 revenue was $240,000. '
+                  '400 shops paid for the $49 plan. '
+                  'Reported ARR was $1,200,000 with its measurement period unstated.')
+        raw = f'{page_marker("page", 2)}\nTraction\n{source}'
+        doc = DocumentSource.objects.create(filename='deck.pdf', source_entity='Subject Co',
+                                            uploaded_by=self.user, document_type='business_valuation',
+                                            raw_text_full=raw)
+        financial = ('Revenue (2025): $240,000.\nARR (period unstated): $1,200,000.\n'
+                     'Implied approximate customer/order count: Not calculated — per absolute rules, '
+                     'no derived metrics are presented.')
+        with mock.patch('anthropic.Anthropic') as anthropic:
+            anthropic.return_value.messages.create.return_value = claude_reply(financial_summary=financial)
+            result = self.pipeline._generate_valuation_report(doc, {'confidence': 0.5})
+            request = anthropic.return_value.messages.create.call_args.kwargs
+        self.assertNotIn('error', result)
+        self.assertIn('Describe a calculation only if the submitted document itself', request['system'])
+        self.assertIn('Omit all references to this prompt, its rules, its instructions', request['system'])
+        prompt = request['messages'][0]['content']
+        self.assertIn('Reserve the Revenue bullet for stated revenue or net sales.', prompt)
+        self.assertIn('"ARR (period unstated)"', prompt)
+        report = BusinessValuationReport.objects.get(document=doc)
+        self.assertEqual(report.financial_summary, 'Revenue (2025): $240,000.\nARR (period unstated): $1,200,000.')
 
     def test_forecast_sections_and_clauses_keep_separately_reported_actuals(self):
         sales = 'We sold $240,000 to 85 machine shops in 2025.'
