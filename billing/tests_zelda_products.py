@@ -225,6 +225,26 @@ class ZeldaProductTests(TestCase):
             self.assertEqual(self.checkout(document_id=evidence['document_id'], product='valuation').status_code, 200)
         create.assert_called_once()
 
+    def test_upload_and_resumed_order_warn_about_a_rejected_revenue_table(self):
+        response = self.client.post(reverse('billing:zelda_intake'), {
+            'company': 'Harbor Tools LLC',
+            'file': SimpleUploadedFile(
+                'pnl.txt', b'Harbor Tools LLC\nProfit and Loss\nYear Ended December 31, 2025\nTotal Revenue $240,000.50',
+            ),
+        })
+        self.assertEqual(response.status_code, 201)
+        evidence = response.json()
+        warning = evidence['valuation_warning']
+        self.assertIn('could not verify the revenue table', warning)
+        self.assertEqual(evidence['valuation_block_reason'], '')
+        self.assertFalse(ZeldaOrder.objects.exists())
+        order = self.order(
+            source_document_id=evidence['document_id'], product='valuation', reports=['valuation'], amount=99,
+        )
+        page = self.client.get(reverse('billing:zelda_order', args=[order.pk]))
+        self.assertContains(page, warning)
+        self.assertContains(page, 'Continue to Stripe Checkout')
+
     def test_snapshot_checkout_does_not_reopen_an_existing_unpaid_session(self):
         evidence = self.registration_snapshot()
         order = self.order(

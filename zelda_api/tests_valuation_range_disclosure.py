@@ -81,7 +81,7 @@ class PrePaymentCopyTests(TestCase):
 class PaidUnlockPreviewTests(TestCase):
     """The Lite preview sells the unlock; it must say whether this report has a range."""
 
-    def preview(self, low, high):
+    def preview(self, low, high, financial_summary='Verified.'):
         from matchmaking.models import Application
         user = User.objects.create_user(f'range_preview_{low}', password='x')
         Application.objects.create(user=user, company_name='Test Co')
@@ -90,7 +90,7 @@ class PaidUnlockPreviewTests(TestCase):
             uploaded_by=user, status='analyzed', total_pages=12, valuation_tier='preview')
         BusinessValuationReport.objects.create(
             document=doc, confidence_score=0.7, business_overview='We build tools.',
-            financial_summary='Verified.', risk_report='Risk one.', valuation_summary='Summary.',
+            financial_summary=financial_summary, risk_report='Risk one.', valuation_summary='Summary.',
             valuation_low=low, valuation_high=high)
         self.client.force_login(user)
         return self.client.get(reverse('zelda_api:document_valuation', args=[doc.id])).json()
@@ -112,6 +112,14 @@ class PaidUnlockPreviewTests(TestCase):
         self.assertIn('Estimated valuation range', data['unlock_includes'])
         self.assertNotIn('valuation_low', data)
         self.assertNotIn('1000000', str(data))
+
+    def test_rejected_statement_discloses_limited_report_before_paid_unlock(self):
+        from .disclaimers import UNVERIFIED_STATEMENT_SUMMARY, VALUATION_REJECTED_TABLE_NOTICE
+
+        data = self.preview(None, None, financial_summary=UNVERIFIED_STATEMENT_SUMMARY)
+        self.assertEqual(data['valuation_warning'], VALUATION_REJECTED_TABLE_NOTICE)
+        self.assertFalse(data['range_available'])
+        self.assertEqual(data['unlock_includes'], ['What evidence is missing'])
 
     def full_report(self, summary):
         from matchmaking.models import InvestorApplication

@@ -160,6 +160,7 @@ def external_search(request):
 def product_intake(request):
     from zelda_api.vector_models import DocumentSource
     from zelda_api.utils import extract_text_from_file, has_usable_text, ExtractionError, strip_page_markers
+    from zelda_api.valuation_gate import valuation_evidence_warning
     from shared_utils.upload_limits import PITCH_ANALYSIS_MAX_MB, MB
     from zelda_api.sec_identity import company_record, SecUnavailable
     name = request.POST.get('company', '').strip()[:255]
@@ -220,6 +221,7 @@ def product_intake(request):
         'filename': filename if file else '',
         'pitch_deck_block_reason': PITCH_DECK_REQUIRED if not file else '',
         'valuation_block_reason': VALUATION_EVIDENCE_REQUIRED if _is_sec_registration_snapshot(doc) else '',
+        'valuation_warning': valuation_evidence_warning(raw) if file else '',
     }, status=201)
 
 
@@ -659,7 +661,14 @@ def order_status(request, order_id):
 @login_required
 def order_page(request, order_id):
     order = get_object_or_404(ZeldaOrder, pk=order_id, user=request.user)
-    return render(request, 'billing/zelda_order.html', {'order': order, 'product_name': ALL_STRIPE_PRODUCTS[order.product][0]})
+    warning = ''
+    if order.status in ('awaiting_payment', 'canceled') and not is_coming_soon(order.product) and 'valuation' in order.reports:
+        from zelda_api.valuation_gate import valuation_evidence_warning
+        warning = (VALUATION_EVIDENCE_REQUIRED if _is_sec_registration_snapshot(order.source_document)
+                   else valuation_evidence_warning(order.source_document.raw_text_full))
+    return render(request, 'billing/zelda_order.html', {
+        'order': order, 'product_name': ALL_STRIPE_PRODUCTS[order.product][0], 'valuation_warning': warning,
+    })
 
 
 @login_required

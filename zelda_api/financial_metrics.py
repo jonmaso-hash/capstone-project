@@ -27,6 +27,7 @@ Do not unify them.
 """
 import re
 import math
+from decimal import Decimal
 
 _IS_ARR = re.compile(r"\bARR\b|annual\s+recurring", re.IGNORECASE)
 _IS_MRR = re.compile(r"\bMRR\b|monthly\s+recurring", re.IGNORECASE)
@@ -191,6 +192,16 @@ def currency_amount(text):
     codes = {currency_code(token) for token in (match['prefix'], match['suffix'], match['suffix_only'])
              if token and currency_code(token)}
     return value, next(iter(codes)) if len(codes) == 1 else ''
+
+
+def monetary_values(text):
+    """Return currency-marked amounts in base units, independent of scale notation."""
+    values = set()
+    for match in MONEY_FIGURE.finditer(text or ''):
+        digits = match['amount'] or match['suffix_amount']
+        scale = (match['scale'] or match['suffix_scale'] or '').lower()
+        values.add(Decimal(digits.replace(',', '')) * _MULTIPLIER.get(scale, 1))
+    return values
 
 
 def currency_comparison_reason(category, claim_currency, observed_currency):
