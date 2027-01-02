@@ -373,6 +373,60 @@ class ZeldaProductTests(TestCase):
         opted_in.refresh_from_db()
         self.assertEqual(opted_in.public_web_context, snapshot)
 
+    @override_settings(ZELDA_COMPANYENRICH_REPORTS_ENABLED=True)
+    def test_companyenrich_runs_after_payment_and_is_visible_only_to_report_owner(self):
+        from .company_context import TERMS_VERSION
+        from .tasks import fulfill_zelda_order
+
+        intake = self.client.post(reverse('billing:zelda_intake'), {
+            'file': SimpleUploadedFile('company.txt', b'External Example makes machine tools for factories. ' * 12),
+            'company': self.source.source_entity,
+            'company_website': 'https://www.external-example.com/private',
+        })
+        self.assertEqual(intake.status_code, 201)
+        evidence = intake.json()
+        self.assertEqual(evidence['company_website'], 'external-example.com')
+        with mock.patch('billing.zelda_views.stripe_price', return_value='price_ic_memo'), \
+                mock.patch('stripe.checkout.Session.create', return_value={
+                    'id': 'cs_enrichment', 'url': 'https://checkout.stripe.com/c/enrichment',
+                }):
+            response = self.checkout(
+                document_id=evidence['document_id'], public_web=True, companyenrich_terms=TERMS_VERSION,
+                company_website=evidence['company_website'],
+            )
+        self.assertEqual(response.status_code, 200)
+        order = ZeldaOrder.objects.get()
+        self.assertEqual(order.public_web_context['companyenrich']['status'], 'requested')
+
+        with mock.patch('zelda_api.firecrawl.search_company', return_value={'status': 'no_results'}) as search, \
+                mock.patch('zelda_api.companyenrich.company_footprint', return_value={
+                    'domain': 'external-example.com', 'industry': 'Industrial tooling',
+                }) as lookup, \
+                mock.patch('zelda_api.tasks.process_document_pipeline.delay'), \
+                mock.patch('billing.tasks.monitor_zelda_order.delay'):
+            fulfill_zelda_order.run(str(order.id))
+            lookup.assert_not_called()
+            order.status, order.paid_at = 'paid', timezone.now()
+            order.save(update_fields=['status', 'paid_at'])
+            fulfill_zelda_order.run(str(order.id))
+            fulfill_zelda_order.run(str(order.id))
+        lookup.assert_called_once_with('external-example.com')
+        search.assert_called_once_with(self.source.source_entity)
+        order.refresh_from_db()
+        self.assertEqual(order.public_web_context['status'], 'no_results')
+        self.assertEqual(order.public_web_context['companyenrich']['status'], 'found')
+
+        order.status = 'ready'
+        order.save(update_fields=['status'])
+        IntelligenceMemo.objects.create(document=order.analysis_document, executive_summary='Grounded summary')
+        url = reverse('billing:zelda_report', args=[order.id, 'ic_memo'])
+        self.assertContains(self.client.get(url), 'Company profile from CompanyEnrich')
+        self.assertContains(self.client.get(url), 'Industry: Industrial tooling')
+        with override_settings(ZELDA_COMPANYENRICH_REPORTS_ENABLED=False):
+            self.assertNotContains(self.client.get(url), 'Company profile from CompanyEnrich')
+        self.client.force_login(self.other)
+        self.assertEqual(self.client.get(url).status_code, 404)
+
     def test_payment_redirect_and_other_users_do_not_unlock_reports(self):
         order=self.order()
         self.assertEqual(self.client.get(reverse('billing:zelda_order',args=[order.id])).status_code,200)

@@ -59,10 +59,18 @@ def fulfill_zelda_order(order_id):
                 order.entity_report = None
             order.status, order.finished_at = 'processing', None
             order.save()
-        if order.public_web_context.get('status') in ('requested', 'unavailable'):
+        context = order.public_web_context.copy()
+        if context.get('status') in ('requested', 'unavailable'):
             from zelda_api.firecrawl import search_company
 
-            order.public_web_context = search_company(order.source_document.source_entity)
+            context.update(search_company(order.source_document.source_entity))
+        company = context.get('companyenrich', {})
+        if company.get('status') == 'requested':
+            from .company_context import collect_snapshot
+
+            context['companyenrich'] = collect_snapshot(order.source_document, company)
+        if context != order.public_web_context:
+            order.public_web_context = context
             order.save(update_fields=['public_web_context'])
         if 'entity' in order.reports:
             order.entity_report = build_document_identity_report(order.source_document)

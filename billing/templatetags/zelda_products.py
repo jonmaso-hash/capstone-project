@@ -1,4 +1,5 @@
 from django import template
+from django.conf import settings
 from billing.zelda_catalog import catalog, role_catalog, available_first, is_coming_soon, is_paused, launch_reports, REPORTS
 
 register = template.Library()
@@ -71,3 +72,9 @@ def truth_delta_credit_balance(context):
         return 0
     from billing.models import TruthDeltaCreditWallet
     return TruthDeltaCreditWallet.objects.filter(user=user).values_list('balance', flat=True).first() or 0
+
+
+@register.simple_tag
+def zelda_companyenrich_terms():
+    from billing.company_context import TERMS_VERSION
+    return TERMS_VERSION if settings.ZELDA_COMPANYENRICH_REPORTS_ENABLED else ''
