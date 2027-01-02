@@ -236,9 +236,9 @@ class ServerBlockTests(Base):
         self.assertEqual(order.public_web_context, {'status': 'requested'})
         fulfill.assert_called_once_with(str(order.id))
 
-    @override_settings(ZELDA_COMPANYENRICH_REPORTS_ENABLED=True)
-    def test_redeemed_credit_records_companyenrich_consent_and_normalized_domain(self):
-        from .company_context import TERMS_VERSION
+    @override_settings(ZELDA_COMPANYENRICH_REPORTS_ENABLED=True, ZELDA_CORESIGNAL_REPORTS_ENABLED=True)
+    def test_redeemed_credit_records_provider_notices_and_normalized_domain(self):
+        from .company_context import CORESIGNAL_NOTICE_VERSION, TERMS_VERSION
 
         user = self.user('buyer')
         self.client.force_login(user)
@@ -250,6 +250,7 @@ class ServerBlockTests(Base):
                     'document_id': document.pk,
                     'public_web': True,
                     'companyenrich_terms': TERMS_VERSION,
+                    'coresignal_notice': CORESIGNAL_NOTICE_VERSION,
                     'company_website': 'https://www.acme.com/company?campaign=x',
                 }, content_type='application/json')
 
@@ -257,6 +258,9 @@ class ServerBlockTests(Base):
         order = ZeldaOrder.objects.get(user=user)
         self.assertEqual(order.public_web_context['companyenrich'], {
             'status': 'requested', 'domain': 'acme.com', 'terms': TERMS_VERSION,
+        })
+        self.assertEqual(order.public_web_context['coresignal'], {
+            'status': 'requested', 'domain': 'acme.com', 'terms': CORESIGNAL_NOTICE_VERSION,
         })
         fulfill.assert_called_once_with(str(order.id))
 
